@@ -7,6 +7,7 @@ import { withDiffArtifacts } from "./diffArtifacts";
 import { decodePng, type DecodedImage } from "./oracle/decodePng";
 import realSurface from "./fixtures/oracle-aquilo-real-surface.seed123456.json";
 import realEntities from "./fixtures/oracle-aquilo-real-surface-entities.seed123456.json";
+import unforcedEntities from "./fixtures/oracle-aquilo-real-surface-entities-unforced.seed123456.json";
 import {
   consultedCount,
   expectFrozen,
@@ -471,10 +472,14 @@ const shownIn = (view: RealEntityView, name: EntityName): boolean =>
  * to `ceil(right) - 1`, the higher paint rank first. A pixel where this
  * differs from our view render is a misplaced, missing or extra entity.
  */
-function terrainWithGameEntities(terrain: Uint8ClampedArray, view: RealEntityView): DecodedImage {
+function terrainWithGameEntities(
+  terrain: Uint8ClampedArray,
+  view: RealEntityView,
+  gameEntities: readonly (readonly (string | number)[])[] = realEntities.entities,
+): DecodedImage {
   const rgb = new Uint8Array(SIZE * SIZE * 3);
   for (let i = 0; i < SIZE * SIZE; i++) rgb.set(terrain.subarray(i * 4, i * 4 + 3), i * 3);
-  const list = realEntities.entities
+  const list = gameEntities
     .map(([name, x, y]) => {
       const spec = REAL_ENTITY_SPECS[name as string];
       if (!spec) throw new Error(`unknown entity ${String(name)}`);
@@ -582,6 +587,93 @@ describe("the WASM engine draws the wells and icebergs a real surface holds (#55
     expect(tiles).toHaveLength(64);
     expect(stitchTiles(full, tiles)).toEqual(whole);
   }, 300000);
+});
+
+describe("the wells and icebergs a PACED game holds, for reference only (#589)", () => {
+  /**
+   * **A reference, not a target. These counts say how far a player's paced
+   * generation sits from the preview, and nothing here grades the engine.
+   * Do not bend the engine to lower them.** The target is the forced capture
+   * above, and this block checks that it is still exact.
+   *
+   * A real game forces nothing: it queues the request and the engine finishes
+   * it over ticks, one chunk after another in columns order. Captured that
+   * way over the same window (`oracle-aquilo-real-surface-entities-unforced`,
+   * `FMW_UNFORCED=1` in `scripts/probes/aquilo-real-surface-entities`), the
+   * map is deterministic (two runs are byte-identical) and differs from the
+   * forced one only through the wells' tile rewrite, the random snow and ice
+   * explosions of #586: with the rewrite removed, paced equals forced
+   * exactly. A later chunk's queue sees the tiles an earlier well rewrote,
+   * which shifts the iceberg and crude-oil draws, so the paced game has 18
+   * entities the engine does not draw and the engine draws 19 the paced game
+   * does not (about 3% of 634). The engine cannot reproduce the explosions,
+   * and a player who explores on foot gets a different order again: a
+   * walking arm measured 95 to 122 of 637 entities differing (#589).
+   *
+   * Frozen on 2026-11-28 at 2.1.23, from the engine as it ships:
+   *
+   * - 616 of the game's 634 window entities are ours, 635 are drawn (the Rust
+   *   test `aquilo_entities_whole_window_unforced_reference` holds those);
+   * - pixels that differ from our terrain with the paced game's entities
+   *   painted on it: `all` 140, `resources` 45, `rocks` 95, of 1,048,576;
+   * - the wells' rewrite touched 2,797 tiles of the window paced, 2,756
+   *   forced, and no render draws either.
+   */
+  const PACED_DIFFERING_PX = { all: 140, resources: 45, rocks: 95 } as const;
+
+  const inWindow = (e: readonly (string | number)[]): boolean =>
+    Math.floor(e[1] as number) >= -512 &&
+    Math.floor(e[1] as number) < 512 &&
+    Math.floor(e[2] as number) >= -512 &&
+    Math.floor(e[2] as number) < 512;
+
+  it("the paced capture is the same surface at 2.1.23, generated unforced", () => {
+    expect(unforcedEntities.surfaceSeed).toBe(SEED0);
+    expect(unforcedEntities.buildLine).toContain("Version: 2.1.23 ");
+    expect(unforcedEntities.window).toEqual(realEntities.window);
+    expect(unforcedEntities.generation.forced).toBe(false);
+    expect(unforcedEntities.generatedChunks).toEqual(realEntities.generatedChunks);
+    expect(unforcedEntities.totals).toEqual({
+      "crude-oil": 59,
+      "fluorine-vent": 16,
+      "lithium-brine": 51,
+      "lithium-iceberg-big": 460,
+      "lithium-iceberg-huge": 48,
+    });
+    // The rewrite is the only difference, and it touches more tiles paced.
+    expect(unforcedEntities.wellTileRewrite.tiles).toBe(2797);
+    expect(realEntities.wellTileRewrite.tiles).toBe(2756);
+  });
+
+  it("the paced game holds 18 entities the forced one does not, and lacks 19 it has", () => {
+    const key = (e: readonly (string | number)[]): string => JSON.stringify(e);
+    const forced = realEntities.entities.filter(inWindow);
+    const paced = unforcedEntities.entities.filter(inWindow);
+    const forcedKeys = new Set(forced.map(key));
+    const pacedKeys = new Set(paced.map(key));
+    expect(forced).toHaveLength(635);
+    expect(paced).toHaveLength(634);
+    expect(forced.filter((e) => pacedKeys.has(key(e)))).toHaveLength(616);
+    expect(paced.filter((e) => !forcedKeys.has(key(e)))).toHaveLength(18);
+    expect(forced.filter((e) => !pacedKeys.has(key(e)))).toHaveLength(19);
+  });
+
+  it.each(["all", "resources", "rocks"] as const)(
+    "the %s view: still exact against the forced capture, and the paced game's distance from it",
+    async (view) => {
+      const terrain = await pngWindowRender("terrain, levers neutral", { view: "terrain" });
+      const ours = await pngWindowRender(`${view}, levers neutral`, { view });
+      // The target stays exact. Without this the block could pass while the
+      // engine had drifted, because the paced count is only a distance.
+      expect(countDiffering(terrainWithGameEntities(terrain, view), ours)).toBe(0);
+      const paced = countDiffering(
+        terrainWithGameEntities(terrain, view, unforcedEntities.entities),
+        ours,
+      );
+      expect(paced).toBe(PACED_DIFFERING_PX[view]);
+    },
+    300000,
+  );
 });
 
 describe("the game's full preview PNG, for reference only", () => {

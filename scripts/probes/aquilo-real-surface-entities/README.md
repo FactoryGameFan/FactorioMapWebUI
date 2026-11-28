@@ -49,3 +49,40 @@ stops unless each report's `buildLine` names 2.1.23. It writes
   outer explosion is a random `cluster` of seven, so the engine cannot
   reproduce it and does not draw it.
 - **Re-running it wrote a byte-identical file** (`cmp`).
+
+## The unforced arm, `FMW_UNFORCED=1` (#589)
+
+```bash
+FMW_UNFORCED=1 node --experimental-strip-types scripts/probes/aquilo-real-surface-entities/capture.ts
+```
+
+It writes `test/fixtures/oracle-aquilo-real-surface-entities-unforced.seed123456.json`
+and takes about 16 seconds.
+
+A real game forces nothing. It queues a request and the engine finishes it
+over ticks. This arm does the same, in two stages:
+
+1. **Create.** The same `factorio-oracle` create run, with a control script
+   that only makes Aquilo's surface. The save has no chunk on it.
+2. **Tick.** `factorio --benchmark` loads that save and runs 6,000 ticks. On
+   the first tick the script queues the same `request_to_generate_chunks`
+   without `force_generate_chunk_requests`. It checks every 10 ticks whether
+   all 1,369 chunks exist (they do about 1,270 ticks in), waits 600 more
+   ticks, then makes the same reads as the forced arm.
+
+Both arms (shipped and stripped) run here too. Before it writes, the script
+checks that the **stripped** unforced entities equal the forced fixture's
+exactly. That is the control: with the wells' rewrite removed, paced equals
+forced, so the rewrite is the only difference. The script reads the forced
+fixture for this, so capture that one first.
+
+- **Result (2026-11-28, 2.1.23 build 87750):** 634 entities in the window
+  (59 `crude-oil`, 16 `fluorine-vent`, 51 `lithium-brine`, 460
+  `lithium-iceberg-big`, 48 `lithium-iceberg-huge`), against the forced 635.
+  The wells rewrite 2,797 tiles of the window, 2,169 of them outside every
+  well's 3 x 3, at most 5 tiles from a well.
+- **Re-running it wrote a byte-identical file** (`cmp`). Re-running the forced
+  arm after the Lua was shared between the two arms did too.
+- **It is a reference, not a target.** The engine draws the forced map. The
+  paced capture says how far a player's map sits from it: 616 of 634 window
+  entities match, 635 are drawn. `docs/noise/aquilo-NOTES.md` has the table.
