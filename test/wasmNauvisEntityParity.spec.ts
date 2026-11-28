@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { withDiffArtifacts } from "./diffArtifacts";
 import treesArm from "./fixtures/oracle-nauvis-real-surface-trees.seed123456.json";
 import defaultArm from "./fixtures/oracle-nauvis-real-surface-entities-default.seed123456.json";
+import enemiesArm from "./fixtures/oracle-nauvis-real-surface-enemies.seed123456.json";
 import { planTiles, stitchTiles, type ImageBox } from "../src/noise/preview/tiling";
 import {
   compileEngine,
@@ -33,10 +34,18 @@ import type { NauvisRenderRequest } from "../src/noise/wasm/request";
  * same surface: `nauvis_trees_replay_the_real_surface` in
  * `crates/fmw-noise/src/fixtures/nauvis_entities.rs`.
  *
+ * The enemies arm, `oracle-nauvis-real-surface-enemies.seed123456.json`, is
+ * the same surface with the enemy control at its default (#16, slice 2): the
+ * spawners and worms too, painted solid over their collision boxes. Its
+ * trees differ from the trees arm's by one: a spawner of an earlier chunk
+ * blocks a tree-09, and a dead-dry-hairy-tree stands there instead.
+ *
  * The default arm, `oracle-nauvis-real-surface-entities-default.seed123456.json`,
  * is the map a player gets. Its trees and rocks differ from the trees arm
  * where its cliffs block them and its ores remove trees, neither of which the
- * engine does yet, so against it the counts below are frozen, not zero.
+ * engine does yet, so against it the counts below are frozen, not zero. So do
+ * four of its spawners and worms, which stand where an ore removed the trees
+ * that block them in the enemies arm.
  */
 const wasmPath = join(import.meta.dirname, "..", "src", "noise", "wasm", "engine.wasm");
 
@@ -108,10 +117,15 @@ const TREES_WINDOW = {
   ],
 } as const satisfies NauvisRenderRequest;
 
+/** The enemies arm: the resources and cliffs off, the enemies on. */
+const ENEMIES_WINDOW = { ...TREES_WINDOW, enemySize: 1 } as const satisfies NauvisRenderRequest;
+
 /** The chart's default tree colour, blended at 102 / 256 once per tree. */
 const TREE_BLEND: readonly number[] = [48, 99, 48];
 /** The three rocks' `map_color`, painted solid. */
 const ROCK: readonly number[] = [129, 105, 78];
+/** The Nauvis enemy colour, `ENEMY_MAP_COLOR`, painted solid over a spawner or worm. */
+const ENEMY: readonly number[] = [255, 26, 26];
 
 type Autoplacer = { name: string; type: string; collisionBox: number[] };
 type Fixture = { names: string[]; entities: number[][]; autoplacers: Autoplacer[] };
@@ -125,20 +139,21 @@ const BOXES = new Map(
 );
 const isTree = (name: string) => BOXES.get(name)?.tree === true;
 const isRock = (name: string) => ["huge-rock", "big-rock", "big-sand-rock"].includes(name);
+const isEnemy = (name: string) => name.endsWith("-spawner") || name.endsWith("-worm-turret");
 
 /**
- * `terrain` with a fixture's trees (when `trees`) then rocks (when `rocks`)
- * painted on it, each over the tiles `floor(left)` to `ceil(right) - 1` of
- * its collision box, as the module paints them: trees first, blended, then
- * rocks, solid.
+ * `terrain` with a fixture's trees (when `trees`), then rocks (when `rocks`),
+ * then spawners and worms (when `enemies`) painted on it, each over the tiles
+ * `floor(left)` to `ceil(right) - 1` of its collision box, as the module
+ * paints them: trees first, blended, then rocks and enemies, solid.
  */
 function expectedFrom(
   f: Fixture,
   terrain: Uint8ClampedArray,
-  { trees, rocks }: { trees: boolean; rocks: boolean },
+  { trees, rocks, enemies = false }: { trees: boolean; rocks: boolean; enemies?: boolean },
 ): Uint8ClampedArray {
   const out = terrain.slice();
-  const paint = (keep: (name: string) => boolean, blend: boolean) => {
+  const paint = (keep: (name: string) => boolean, blend: boolean, solid = ROCK) => {
     for (const [k, x, y] of f.entities) {
       const name = f.names[k as number] as string;
       if (!keep(name)) continue;
@@ -151,7 +166,7 @@ function expectedFrom(
         for (let tx = Math.max(fx0, X0); tx <= Math.min(fx1, X0 + SIDE - 1); tx++) {
           const p = ((ty - X0) * SIDE + (tx - X0)) * 4;
           for (let c = 0; c < 3; c++) {
-            const want = (blend ? TREE_BLEND : ROCK)[c] as number;
+            const want = (blend ? TREE_BLEND : solid)[c] as number;
             out[p + c] = blend ? ((256 - 102) * (out[p + c] as number) + 102 * want) >> 8 : want;
           }
         }
@@ -160,6 +175,7 @@ function expectedFrom(
   };
   if (trees) paint(isTree, true);
   if (rocks) paint(isRock, false);
+  if (enemies) paint(isEnemy, false, ENEMY);
   return out;
 }
 
@@ -257,6 +273,68 @@ describe("Nauvis rocks and trees against a real surface", () => {
     );
   }, 300000);
 
+  it("is the same surface with the enemies on", () => {
+    expect(enemiesArm.surfaceSeed).toBe(SEED0);
+    expect(enemiesArm.buildLine).toContain("Version: 2.1.23 ");
+    const controls = enemiesArm.controls as Record<string, { size: number }>;
+    expect(controls["enemy-base"]?.size).toBe(1);
+    for (const n of ["nauvis_cliff", "coal", "copper-ore", "iron-ore", "stone", "crude-oil"]) {
+      expect(controls[n]?.size, n).toBe(0);
+    }
+  });
+
+  it("draws every spawner and worm the game placed, at every pixel", async () => {
+    const terrain = await render({ ...ENEMIES_WINDOW, view: "terrain" });
+    const ours = await render({ ...ENEMIES_WINDOW, view: "enemies" });
+    const want = expectedFrom(enemiesArm as Fixture, terrain, {
+      trees: false,
+      rocks: false,
+      enemies: true,
+    });
+    // Non-vacuity: 46 spawners and 45 worms.
+    expect(differing(terrain, want)).toBe(ENEMY_ARM_ENEMY_PX);
+    grade("enemies-arm-enemies", want, ours, 0);
+  }, 300000);
+
+  it("draws the trees, rocks and enemies of the enemies arm in the all view", async () => {
+    const terrain = await render({ ...ENEMIES_WINDOW, view: "terrain" });
+    const ours = await render({ ...ENEMIES_WINDOW, view: "all" });
+    const want = expectedFrom(enemiesArm as Fixture, terrain, {
+      trees: true,
+      rocks: true,
+      enemies: true,
+    });
+    grade("enemies-arm-all", want, ours, 0);
+    // The trees view places the enemies too: one of its trees is the one a
+    // spawner's earlier chunk leaves room for.
+    const trees = await render({ ...ENEMIES_WINDOW, view: "trees" });
+    grade(
+      "enemies-arm-trees",
+      expectedFrom(enemiesArm as Fixture, terrain, { trees: true, rocks: false }),
+      trees,
+      0,
+    );
+    expect(differing(trees, await render(TREES_WINDOW))).toBeGreaterThan(0);
+  }, 300000);
+
+  it("differs from the default map's spawners and worms only where its ores removed trees", async () => {
+    const terrain = await render({ ...DEFAULT_WINDOW, view: "terrain" });
+    const ours = await render({ ...DEFAULT_WINDOW, view: "enemies" });
+    const want = expectedFrom(defaultArm as unknown as Fixture, terrain, {
+      trees: false,
+      rocks: false,
+      enemies: true,
+    });
+    grade("default-arm-enemies", want, ours, DEFAULT_ENEMY_PX);
+  }, 300000);
+
+  it("draws no spawner or worm with the enemy control at size 0", async () => {
+    const terrain = await render({ ...DEFAULT_WINDOW, view: "terrain" });
+    expect(
+      differing(terrain, await render({ ...DEFAULT_WINDOW, view: "enemies", enemySize: 0 })),
+    ).toBe(0);
+  }, 300000);
+
   it("draws no tree with the trees control at size 0, and no rock with the rocks control at size 0", async () => {
     const terrain = await render({ ...DEFAULT_WINDOW, view: "terrain" });
     expect(differing(terrain, await render({ ...DEFAULT_WINDOW, treesSize: 0 }))).toBe(0);
@@ -267,16 +345,22 @@ describe("Nauvis rocks and trees against a real surface", () => {
 });
 
 /** Pixels where the default map's trees differ from ours. */
-const DEFAULT_TREE_PX = 3040;
+const DEFAULT_TREE_PX = 3034;
 /** Pixels where the default map's rocks differ from ours. */
 const DEFAULT_ROCK_PX = 78;
+/** Pixels the enemies arm's 91 spawners and worms cover. */
+const ENEMY_ARM_ENEMY_PX = 1466;
+/** Pixels where the default map's spawners and worms differ from ours. */
+const DEFAULT_ENEMY_PX = 65;
 
 /**
  * Pixels where each Fast view differs from the real surface (#589): the
  * trees arm's `trees`, `rocks` and `all` (High: 0 each), and the default
  * map's trees (High: `DEFAULT_TREE_PX`).
  */
-const FAST_PX = { trees: 307, rocks: 35, all: 329, defaultTrees: 3341 } as const;
+const FAST_PX = { trees: 307, rocks: 35, all: 329, defaultTrees: 3335 } as const;
+/** The same for the enemies arm's `enemies` and `all` views (High: 0 each). */
+const FAST_ENEMY_PX = { enemies: 8, all: 329 } as const;
 /** Pixels where sixteen Fast 256-pixel tiles differ from one Fast render. */
 const FAST_SEAM_PX_256 = { trees: 1273, rocks: 155 } as const;
 
@@ -296,6 +380,21 @@ describe("the Fast accuracy setting", () => {
         rocks: view !== "trees",
       });
       expect(differing(want, fast)).toBe(FAST_PX[view]);
+    },
+    300000,
+  );
+
+  it.each(["enemies", "all"] as const)(
+    "the %s view differs from the enemies arm at its frozen count",
+    async (view) => {
+      const terrain = await render({ ...ENEMIES_WINDOW, view: "terrain" });
+      const fast = await render({ ...ENEMIES_WINDOW, view, accuracy: "fast" });
+      const want = expectedFrom(enemiesArm as Fixture, terrain, {
+        trees: view === "all",
+        rocks: view === "all",
+        enemies: true,
+      });
+      expect(differing(want, fast)).toBe(FAST_ENEMY_PX[view]);
     },
     300000,
   );
@@ -354,6 +453,7 @@ describe("tiling the whole window at the app's tile sizes", () => {
   for (const [view, size] of [
     ["trees", 128],
     ["rocks", 256],
+    ["enemies", 256],
   ] as const) {
     it(`stitches ${String(size)}-pixel tiles of the ${view} view to the whole render`, async () => {
       const e = await engine();

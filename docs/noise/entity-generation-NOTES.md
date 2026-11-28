@@ -697,12 +697,39 @@ grades.
   the autoplace carries, and a control the probability reads but the
   autoplace does not carry drops nothing.
 
+## Nauvis (2026-11-28): spawners, worms, and ores that always roll
+
+Graded against `oracle-nauvis-real-surface-enemies.seed123456.json`
+(cliffs and resources off, enemies on); the port doc's "Nauvis spawners and
+worms against a real surface (#16, slice 2)" has the grades.
+
+- **The ores' group runs with every resource at size 0.** Read at runtime,
+  the autoplace of coal, copper-ore, iron-ore and stone names no `control`
+  (it is nil), so section 1's size-0 drop does not apply: the probability
+  `(size > 0) * clamp(...)` is just 0. Every land tile still wins with a
+  finite value and draws one roll, and a resource draws nothing on success.
+  MEASURED: the enemies arm's 91 spawners and worms stand at the default
+  map's own positions, which they could not if the group had drawn nothing;
+  with the group dropped, 1 of 14 lands right in one window.
+- **Grid snapping, a second case.** A spawner is not `placeable-off-grid`,
+  and its collision box (+-2.2) is 5 tiles wide, an odd number; it stands at
+  its tile's centre (MEASURED, 46 of 46). The fish's box is 2 tiles wide and
+  stands at the corner. So the snap follows the collision box's width in
+  tiles, as `buildPosition` is expected to, though it was not read.
+- **Each prototype's `random_penalty` is its own batch.** The six enemy
+  probabilities pass `x + seed` with six different seeds, so the six batches
+  seed from six first positions. MEASURED: all 91 placed; the batch at `x`
+  alone places 11 of 41 in the graded windows.
+- **A spawner of one chunk blocks a tree of the next** (MEASURED, once in
+  the window): spawners and worms share the rocks' and trees' layers, so the
+  later chunk's tree is tested against the spawner's collision box.
+
 ## What `generate.rs` does not port, and why each is unreachable today
 
 - **`placement_density`.** The attempt count per tile. No entity prototype
   sets it (only decoratives do), so it is the default 1.
-- **Grid snapping** (`buildPosition`), for entities that are neither
-  resources nor off-grid. No caller has one.
+- **Grid snapping** (`buildPosition`) beyond its two measured cases, the
+  tile corner for an even-width collision box and the centre for an odd one.
 - **`tile_restriction`** is the caller's: Gleba's yumako tree and jellystem
   check it in `placement::gleba`'s `ChunkInputs::candidate`.
 

@@ -20,6 +20,7 @@ use fmw_noise::cliffs::vulcanus_fields::{
 };
 use fmw_noise::cliffs::vulcanus_ore_rejection::VulcanusOreRejection;
 use fmw_noise::distance_from_nearest_point::Point as NauvisPoint;
+use fmw_noise::enemies::autoplace::NauvisEnemyFields;
 use fmw_noise::enemies::catalog::{EnemyControls, ENEMY_MAP_COLOR};
 use fmw_noise::enemies::field::{EnemyBaseField, EnemyFieldParams};
 use fmw_noise::enemies::placement::NauvisEnemyPlacement;
@@ -57,8 +58,8 @@ use fmw_noise::placement::gleba_cliffs::{
     gleba_cliffs, stone_tiles, GlebaCliffControls, GlebaCliffObstacles, GLEBA_CLIFF_COLOR,
 };
 use fmw_noise::placement::nauvis::{
-    columns as nauvis_columns, nauvis_groups, place_chunks, NauvisEntityFields, NauvisPlaced,
-    NAUVIS_ENTITY_RING_CHUNKS,
+    columns as nauvis_columns, nauvis_groups, place_chunks, NauvisEntityFields, NauvisGroups,
+    NauvisPlaced, NAUVIS_ENTITY_RING_CHUNKS,
 };
 use fmw_noise::placement::roll::PLACEMENT_MARK_RADIUS_PX;
 use fmw_noise::resources::aquilo_wells::AquiloWell;
@@ -1453,11 +1454,12 @@ const NAUVIS_KEPT_CHUNKS_MAX: i64 = 324;
 /// (`fmw_noise::placement::nauvis`) run over the window's chunks and
 /// [`NAUVIS_ENTITY_RING_CHUNKS`] around them, in COLUMNS order, on the
 /// corrected tiles of all of them (tile correction over that area plus its
-/// own margin). Over the 1024 window at seed 123456, with the resources,
-/// enemies and cliffs off, that places all 33,481 of the game's fish, rocks
-/// and trees at its positions and nothing else. The resources, enemies and
-/// cliffs come later in the stream or apply step, and their effect on the
-/// trees and rocks (cliffs blocking them, ores removing trees) is not here yet.
+/// own margin). Over the 1024 window at seed 123456, with the resources and
+/// cliffs off, that places all 33,572 of the game's fish, rocks, trees,
+/// spawners and worms at its positions and nothing else (#16, slices 1 and
+/// 2). The resources and cliffs come later in the stream or the apply step,
+/// and their effect on the others (cliffs blocking them, ores removing trees
+/// and so leaving room for a spawner) is not here yet.
 struct NauvisRealSurface {
     /// The corrected tiles of the generated area, row-major from `(ox, oy)`.
     tiles: Vec<NauvisTile>,
@@ -1537,11 +1539,27 @@ impl NauvisRealSurface {
             .clone_from(&ctx.starting_positions);
         let rocks = NauvisRockFields::new(&rock_params);
 
+        // The spawners and worms come last in each chunk's stream, but a
+        // spawner of one chunk can block a tree of the next, so every entity
+        // view places them when the enemy control is on.
+        let mut enemy_params = EnemyFieldParams::defaults(req.seed0);
+        enemy_params.controls = ctx.enemy_controls;
+        enemy_params.starting_area_radius = ctx.starting_area_radius;
+        enemy_params
+            .starting_positions
+            .clone_from(&ctx.starting_positions);
+        let enemy_field = EnemyBaseField::new(&enemy_params);
+        let enemies = NauvisEnemyFields {
+            field: &enemy_field,
+            starting_area_radius: ctx.starting_area_radius,
+        };
+
         let sources = NauvisEntityFields {
             trees: &trees,
             rocks: &rocks,
             exact: false,
             climate: kept.as_ref(),
+            enemies: Some(&enemies),
         };
         #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
         let at = |tx: i64, ty: i64| {
@@ -1549,8 +1567,14 @@ impl NauvisRealSurface {
                 .then(|| tiles[((ty - oy) * aw + (tx - ox)) as usize])
         };
         // A control at size 0 drops its own autoplacers, which then spend no
-        // draws (`docs/noise/entity-generation-NOTES.md`, section 1).
-        let groups = nauvis_groups(ctx.rock_controls.size > 0.0, ctx.trees_size > 0.0);
+        // draws (`docs/noise/entity-generation-NOTES.md`, section 1). The
+        // ores' autoplace names no control, so their group always runs.
+        let groups = nauvis_groups(NauvisGroups {
+            rocks: ctx.rock_controls.size > 0.0,
+            trees: ctx.trees_size > 0.0,
+            ores: true,
+            enemies: ctx.enemy_controls.size > 0.0,
+        });
         let placed = place_chunks(&sources, &at, &nauvis_columns(cx, cy), &groups);
         Self {
             tiles,
@@ -1582,7 +1606,11 @@ impl NauvisRealSurface {
     /// to the window: a tree blends toward the chart's default tree colour,
     /// `{0.19, 0.39, 0.19, 0.40}` (trees have no `map_color`), at 102 / 256,
     /// once per tree, so overlapping trees compound, as Gleba's ten trees do;
-    /// a rock paints its `map_color` (129, 105, 78) solid.
+    /// a rock paints its `map_color` (129, 105, 78) solid; a spawner or worm,
+    /// which has no `map_color`, paints the enemy colour the other Nauvis
+    /// enemy overlay uses, [`ENEMY_MAP_COLOR`], solid. (The game's Gleba
+    /// preview draws its nests at (255, 25, 25), the same `{1, 0.1, 0.1}`
+    /// truncated where this one rounds; Nauvis keeps one colour at every zoom.)
     fn paint(&self, req: &Request, out: &mut [u8], which: fn(&NauvisPlaced) -> bool) {
         let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
         let (w, h) = (i64::from(req.width), i64::from(req.height));
@@ -1597,6 +1625,8 @@ impl NauvisRealSurface {
                         for (p, c) in px.iter_mut().zip(TREE_MAP_COLOR) {
                             *p = (((256 - a) * i32::from(*p) + a * i32::from(c)) >> 8) as u8;
                         }
+                    } else if e.is_enemy() {
+                        px.copy_from_slice(&ENEMY_MAP_COLOR);
                     } else {
                         px.copy_from_slice(&ROCK_MAP_COLOR);
                     }
@@ -1622,18 +1652,18 @@ fn render_nauvis(req: &Request, p: &NauvisParams, out: &mut [u8]) {
     let stack = NauvisStack::new(&ctx);
     let catalog = NauvisTileCatalog::new(req.seed0);
 
-    // At one tile per pixel on a whole-tile origin, the rocks and trees are
-    // the ones a REAL surface places (#16): the per-chunk generator over the
-    // window's chunks and a ring, on the corrected tiles of all of them, then
-    // the apply step. The window's terrain is read out of the same corrected
-    // area.
+    // At one tile per pixel on a whole-tile origin, the rocks, trees,
+    // spawners and worms are the ones a REAL surface places (#16): the
+    // per-chunk generator over the window's chunks and a ring, on the
+    // corrected tiles of all of them, then the apply step. The window's
+    // terrain is read out of the same corrected area.
     let whole = |v: f64| v.fract() == 0.0 && v.abs() < f64::from(i32::MAX / 2);
     let real = (req.tiles_per_pixel == 1.0
         && whole(req.origin_x)
         && whole(req.origin_y)
         && req.width > 0
         && req.height > 0
-        && matches!(req.view, VIEW_TREES | VIEW_ROCKS | VIEW_ALL))
+        && matches!(req.view, VIEW_TREES | VIEW_ROCKS | VIEW_ENEMIES | VIEW_ALL))
     .then(|| NauvisRealSurface::new(req, &ctx, &stack, &catalog));
 
     // The terrain grid is the window, plus the old rock pass's sweep halo when
@@ -1708,7 +1738,10 @@ fn render_nauvis(req: &Request, p: &NauvisParams, out: &mut [u8]) {
         }
     }
     if matches!(req.view, VIEW_ENEMIES | VIEW_ALL) {
-        paint_nauvis_enemies(req, p, &stack, &catalog, &ctx, out);
+        match &real {
+            Some(r) => r.paint(req, out, NauvisPlaced::is_enemy),
+            None => paint_nauvis_enemies(req, p, &stack, &catalog, &ctx, out),
+        }
     }
 }
 

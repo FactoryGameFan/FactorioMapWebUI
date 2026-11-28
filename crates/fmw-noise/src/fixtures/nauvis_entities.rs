@@ -13,12 +13,16 @@
 
 use super::{count_exact_bits, load_captured_at};
 use crate::at::At;
+use crate::enemies::autoplace::NauvisEnemyFields;
+use crate::enemies::catalog::DEFAULT_STARTING_AREA_RADIUS;
+use crate::enemies::field::{EnemyBaseField, EnemyFieldParams};
 use crate::expressions::nauvis_climate::{Aux, AuxParams};
 use crate::expressions::nauvis_stack::{NauvisCtx, NauvisStack};
 use crate::placement::generate::{Positioning, FIXED_ONE};
 use crate::placement::nauvis::{
     apply, collision_box, columns, nauvis_groups, queue_chunks, rows, Apply, NauvisEntityFields,
-    FIRST_TREE, FISH, NAUVIS_AUTOPLACERS, NAUVIS_ENTITY_COUNT, NAUVIS_ENTITY_NAMES, NAUVIS_GROUPS,
+    NauvisGroups, FIRST_ENEMY, FIRST_TREE, FISH, NAUVIS_AUTOPLACERS, NAUVIS_ENTITY_COUNT,
+    NAUVIS_ENTITY_NAMES, NAUVIS_GROUPS, ORE_DRAWS,
 };
 use crate::rocks::field::{NauvisRockFields, RockFieldParams};
 use crate::test_json::Json;
@@ -181,32 +185,56 @@ fn nauvis_autoplacer_facts_match_the_game() {
         .collect();
     orders.sort();
     let names: Vec<&str> = orders.iter().map(|(_, n)| n.as_str()).collect();
-    let mut want: Vec<&str> = NAUVIS_ENTITY_NAMES.to_vec();
-    want.extend([
-        "coal",
-        "copper-ore",
-        "iron-ore",
-        "stone",
-        "biter-spawner",
-        "spitter-spawner",
-        "behemoth-worm-turret",
-        "big-worm-turret",
-        "medium-worm-turret",
-        "small-worm-turret",
-        "crude-oil",
-        "uranium-ore",
-    ]);
+    let mut want: Vec<&str> = NAUVIS_ENTITY_NAMES[..FIRST_ENEMY].to_vec();
+    want.extend(ORES);
+    want.extend(&NAUVIS_ENTITY_NAMES[FIRST_ENEMY..]);
+    want.extend(["crude-oil", "uranium-ore"]);
     assert_eq!(names, want);
-    // Our groups are the runs of equal `order` among the first 24.
+    // Our groups are the runs of equal `order` before crude oil, with the
+    // four ores one stand-in, [`ORE_DRAWS`].
+    let index = |name: &str| {
+        if ORES.contains(&name) {
+            ORE_DRAWS
+        } else {
+            NAUVIS_ENTITY_NAMES
+                .iter()
+                .position(|n| *n == name)
+                .expect("a placed name")
+        }
+    };
     let mut groups: Vec<Vec<usize>> = Vec::new();
-    for (k, (order, _)) in orders.iter().take(NAUVIS_ENTITY_COUNT).enumerate() {
+    let mut last = "";
+    for (order, name) in orders.iter().take(NAUVIS_ENTITY_COUNT + ORES.len()) {
+        let k = index(name);
         match groups.last_mut() {
-            Some(g) if orders[g[0]].0 == *order => g.push(k),
+            Some(g) if last == order => {
+                if k != ORE_DRAWS {
+                    g.push(k);
+                }
+            }
             _ => groups.push(vec![k]),
         }
+        last = order;
     }
     let ours: Vec<Vec<usize>> = NAUVIS_GROUPS.iter().map(|g| g.to_vec()).collect();
     assert_eq!(groups, ours);
+    // The four ores are resources on the `resource` layer alone, with no
+    // tile restriction and no control: the stand-in's rule.
+    for name in ORES {
+        let a = fact(name);
+        assert_eq!(a.get("type").as_str(), "resource", "{name}");
+        assert_eq!(a.get("order").as_str(), "b", "{name}");
+        // No control: a size-0 resource control does not drop the group.
+        assert_eq!(a.get("control").as_str(), "", "{name}");
+        let layers: Vec<&str> = a
+            .get("collisionLayers")
+            .as_array()
+            .iter()
+            .map(Json::as_str)
+            .collect();
+        assert_eq!(layers, ["resource"], "{name}");
+        assert_eq!(a.get("tileRestriction"), &Json::Obj(Vec::new()), "{name}");
+    }
 
     for (k, name) in NAUVIS_ENTITY_NAMES.iter().enumerate() {
         let a = fact(name);
@@ -216,6 +244,15 @@ fn nauvis_autoplacer_facts_match_the_game() {
             ap.positioning == Positioning::OffGrid,
             "{name}"
         );
+        // A grid entity snaps by its collision box's width in tiles: even to
+        // the tile corner (fish, 1.5 tiles, so 2), odd to the centre (the
+        // spawners, 4.4 tiles, so 5).
+        if ap.positioning != Positioning::OffGrid {
+            let cb = a.get("collisionBox").as_array();
+            let tiles = (cb[2].as_f64() - cb[0].as_f64()).ceil();
+            let odd = tiles % 2.0 == 1.0;
+            assert_eq!(ap.positioning == Positioning::GridCentre, odd, "{name}");
+        }
         assert_ne!(a.get("type").as_str(), "resource", "{name}");
         let fixed = |v: &Json| (v.as_f64() * FIXED_ONE as f64) as i64;
         let boxed = |key: &str| {
@@ -264,12 +301,24 @@ fn nauvis_autoplacer_facts_match_the_game() {
                 "{name}"
             );
             assert!(!flags.get("collidingWithTilesOnly").as_bool());
-            let control = if k < FIRST_TREE { "rocks" } else { "trees" };
+            let control = if k < FIRST_TREE {
+                "rocks"
+            } else if k < FIRST_ENEMY {
+                "trees"
+            } else {
+                "enemy-base"
+            };
             assert_eq!(a.get("control").as_str(), control, "{name}");
         }
     }
-    assert_eq!(nauvis_groups(true, true), NAUVIS_GROUPS);
-    assert_eq!(nauvis_groups(false, false), [&[FISH][..]]);
+    assert_eq!(nauvis_groups(NauvisGroups::ALL), NAUVIS_GROUPS);
+    let none = NauvisGroups {
+        rocks: false,
+        trees: false,
+        ores: false,
+        enemies: false,
+    };
+    assert_eq!(nauvis_groups(none), [&[FISH][..]]);
 
     // The tiles: land is `ground_tile` alone, and both waters carry the
     // layers that block a rock or a tree and none that blocks a fish.
@@ -336,28 +385,43 @@ pub(super) fn inside(ex: i64, ey: i64, x: (i64, i64), y: (i64, i64)) -> bool {
     (x.0..x.1).contains(&tx) && (y.0..y.1).contains(&ty)
 }
 
+/// The four ores of the resource group, by name.
+const ORES: [&str; 4] = ["coal", "copper-ore", "iron-ore", "stone"];
+
 /// Everything one replay needs, built once.
-struct Replay {
+pub(super) struct Replay {
     stack: NauvisStack,
     catalog: NauvisTileCatalog,
     base: TreeBase,
     rocks: NauvisRockFields,
+    enemy: EnemyBaseField,
 }
 
 impl Replay {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             stack: NauvisStack::new(&NauvisCtx::defaults(SEED)),
             catalog: NauvisTileCatalog::new(SEED),
             base: TreeBase::new(&TreeFieldParams::defaults(SEED)),
             rocks: NauvisRockFields::new(&RockFieldParams::defaults(SEED)),
+            enemy: EnemyBaseField::new(&EnemyFieldParams::defaults(SEED)),
         }
+    }
+
+    /// The enemy-base field, the default map's.
+    pub(super) fn enemy(&self) -> &EnemyBaseField {
+        &self.enemy
     }
 
     /// Our entities over a window: the window's chunks plus `case.ring`
     /// chunks on each side, generated and applied as `case` says. Returns
     /// (name, x, y) for each one whose tile is in the window.
-    fn place(&self, x: (i64, i64), y: (i64, i64), case: Case) -> BTreeSet<(String, i64, i64)> {
+    pub(super) fn place(
+        &self,
+        x: (i64, i64),
+        y: (i64, i64),
+        case: Case,
+    ) -> BTreeSet<(String, i64, i64)> {
         let ring = case.ring;
         let cx = (x.0.div_euclid(32) - ring, (x.1 - 1).div_euclid(32) + ring);
         let cy = (y.0.div_euclid(32) - ring, (y.1 - 1).div_euclid(32) + ring);
@@ -387,18 +451,23 @@ impl Replay {
         };
         let fields = TreeFields::new(&self.base);
         let trees = NauvisTreeProbabilities::new(&fields);
+        let enemies = NauvisEnemyFields {
+            field: &self.enemy,
+            starting_area_radius: DEFAULT_STARTING_AREA_RADIUS,
+        };
         let sources = NauvisEntityFields {
             trees: &trees,
             rocks: &self.rocks,
             exact: case.exact,
             climate: None,
+            enemies: Some(&enemies),
         };
         let chunks = if case.rows {
             rows(cx, cy)
         } else {
             columns(cx, cy)
         };
-        let groups: Vec<&[usize]> = nauvis_groups(true, true)
+        let groups: Vec<&[usize]> = nauvis_groups(case.groups)
             .into_iter()
             .filter(|g| !(case.no_fish && g[0] == FISH))
             .collect();
@@ -411,36 +480,49 @@ impl Replay {
     }
 }
 
-/// How one replay is run. [`Case::GAME`] is what a real surface does; each
-/// control changes one thing.
+/// How one replay is run. [`Case::GAME`] is what a real surface does with
+/// the trees arm's controls; each control changes one thing.
 #[derive(Clone, Copy)]
-struct Case {
-    ring: i64,
-    rule: Apply,
-    rows: bool,
-    raw: bool,
-    no_fish: bool,
-    exact: bool,
+pub(super) struct Case {
+    pub(super) ring: i64,
+    pub(super) rule: Apply,
+    pub(super) rows: bool,
+    pub(super) raw: bool,
+    pub(super) no_fish: bool,
+    pub(super) exact: bool,
+    /// The groups the arm's controls leave on.
+    pub(super) groups: NauvisGroups,
 }
 
 impl Case {
-    const GAME: Self = Self {
+    /// The trees arm: the enemies off (the resource group runs, as it always
+    /// does, but its rolls come after the trees).
+    pub(super) const GAME: Self = Self {
         ring: 1,
         rule: Apply::RealSurface,
         rows: false,
         raw: false,
         no_fish: false,
         exact: false,
+        groups: NauvisGroups {
+            rocks: true,
+            trees: true,
+            ores: true,
+            enemies: false,
+        },
     };
 }
 
 /// (matched, ours, game) over every name.
-fn total(ours: &BTreeSet<(String, i64, i64)>, game: &BTreeSet<(String, i64, i64)>) -> [usize; 3] {
+pub(super) fn total(
+    ours: &BTreeSet<(String, i64, i64)>,
+    game: &BTreeSet<(String, i64, i64)>,
+) -> [usize; 3] {
     [ours.intersection(game).count(), ours.len(), game.len()]
 }
 
 /// Per-name (name, matched, ours, game), and the total last.
-fn score(
+pub(super) fn score(
     ours: &BTreeSet<(String, i64, i64)>,
     game: &BTreeSet<(String, i64, i64)>,
 ) -> Vec<(&'static str, usize, usize, usize)> {
