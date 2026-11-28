@@ -318,7 +318,13 @@ describe("the Fast accuracy setting", () => {
   for (const view of ["trees", "rocks"] as const) {
     it(`stitches sixteen 256-pixel tiles of the ${view} view to the frozen seam count`, async () => {
       const e = await engine();
-      const FULL: ImageBox = { originX: X0, originY: X0, width: SIDE, height: SIDE, tilesPerPixel: 1 };
+      const FULL: ImageBox = {
+        originX: X0,
+        originY: X0,
+        width: SIDE,
+        height: SIDE,
+        tilesPerPixel: 1,
+      };
       const req = { ...DEFAULT_WINDOW, view, accuracy: "fast", ...FULL } as const;
       const whole = await render(req);
       const tiles = planTiles(FULL, 256).map((t) => ({
