@@ -241,7 +241,8 @@ ${CHUNK_BOX_LUA}
   local n = e.tick - st.t0
   if n > GIVE_UP then error("the request did not finish by tick " .. n) end
   if not st.done_at then
-    if n % POLL == 0 and count_generated(s, c0, c1) == (c1 - c0 + 1) * (c1 - c0 + 1) then st.done_at = n end
+    local r = math.max(-c0, c1)  -- the request square is -r..r, wider than the read box on the high side
+    if n % POLL == 0 and count_generated(s, -r, r) == (2 * r + 1) * (2 * r + 1) then st.done_at = n end
     return
   end
   if n - st.done_at < SETTLE then return end

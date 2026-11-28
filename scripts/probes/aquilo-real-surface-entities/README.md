@@ -67,7 +67,7 @@ over ticks. This arm does the same, in two stages:
 2. **Tick.** `factorio --benchmark` loads that save and runs 6,000 ticks. On
    the first tick the script queues the same `request_to_generate_chunks`
    without `force_generate_chunk_requests`. It checks every 10 ticks whether
-   all 1,369 chunks exist (they do about 1,270 ticks in), waits 600 more
+   all 1,369 chunks exist (they do 1,300 ticks in), waits 600 more
    ticks, then makes the same reads as the forced arm.
 
 Both arms (shipped and stripped) run here too. Before it writes, the script
