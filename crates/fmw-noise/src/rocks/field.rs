@@ -179,13 +179,20 @@ impl NauvisRockFields {
     /// [`Self::at`] at an [`At`].
     #[must_use]
     pub fn probabilities_at(&self, at: At) -> RockProbabilities {
+        self.probabilities_with(at, None)
+    }
+
+    /// [`Self::probabilities_at`], reading `(moisture, aux)` from `climate`
+    /// when given (the values the tile pass already read at `at`) rather than
+    /// evaluating them.
+    #[must_use]
+    pub fn probabilities_with(&self, at: At, climate: Option<(f64, f64)>) -> RockProbabilities {
         let rock_density = self.rock_density_at(at);
         let size = self.size;
 
-        let m = self.moisture.eval_at(at);
+        let (m, a) = climate.unwrap_or_else(|| (self.moisture.eval_at(at), self.aux.eval_at(at)));
         let moist_band = range_select_base_f32(m, 0.35, 1.0, 0.2, -10.0, 0.0);
 
-        let a = self.aux.eval_at(at);
         let sand_band = min2(
             range_select_base_f32(a, 0.3, 1.0, 0.3, -10.0, 0.0),
             range_select_base_f32(m, 0.0, 0.3, 0.2, -10.0, 0.0),

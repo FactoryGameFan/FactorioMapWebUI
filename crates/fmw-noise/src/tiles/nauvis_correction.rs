@@ -27,7 +27,7 @@ use crate::at::At;
 use crate::expressions::nauvis_stack::NauvisStack;
 use crate::tiles::correction::{correct_window_reading_out, Neighbours, TileWorld};
 use crate::tiles::nauvis_catalog::{NauvisTile, NauvisTileCatalog, TILE_ORDER};
-use crate::tiles::nauvis_resolve::{is_water_tile, nauvis_tile};
+use crate::tiles::nauvis_resolve::{is_water_tile, nauvis_tile, nauvis_tile_and_climate};
 
 /// The margin, in chunks, [`nauvis_corrected_tiles`] corrects around a window
 /// for the renderer. See `nauvis_corrected_tiles_against_the_real_surface` in
@@ -158,6 +158,85 @@ pub fn nauvis_corrected_tiles_reading_out(
     out: ((i32, i32), (u32, u32)),
 ) -> Vec<NauvisTile> {
     corrected(stack, catalog, origin, size, margin_chunks, out, true)
+}
+
+/// The `(moisture, aux)` of the land tiles of a rectangle of chunks, as a
+/// correction pass reads them ([`nauvis_corrected_tiles_keeping`]).
+///
+/// The same idea as Gleba's `KeptInputs` and Aquilo's `KeptFields`: the
+/// real-surface entity render corrects every tile of its chunks, and the
+/// rock and tree fields then read `moisture_nauvis` (both) and `aux_nauvis`
+/// (the rocks) at the same tiles, so they read these instead of evaluating
+/// them again. A tile the pass did not resolve, or resolved as water, has
+/// none, and the fields evaluate their own; the values are the same.
+pub struct KeptClimate {
+    cx0: i32,
+    cy0: i32,
+    chunks_wide: i32,
+    chunks_high: i32,
+    climate: Vec<Option<(f64, f64)>>,
+}
+
+impl KeptClimate {
+    /// Room for chunks `cx0..=cx1` by `cy0..=cy1`.
+    #[must_use]
+    pub fn new((cx0, cx1): (i32, i32), (cy0, cy1): (i32, i32)) -> Self {
+        let (chunks_wide, chunks_high) = (cx1 - cx0 + 1, cy1 - cy0 + 1);
+        Self {
+            cx0,
+            cy0,
+            chunks_wide,
+            chunks_high,
+            climate: vec![None; (chunks_wide * chunks_high * 1024) as usize],
+        }
+    }
+
+    fn slot(&self, x: i32, y: i32) -> Option<usize> {
+        let (i, j) = (x - self.cx0 * 32, y - self.cy0 * 32);
+        ((0..self.chunks_wide * 32).contains(&i) && (0..self.chunks_high * 32).contains(&j))
+            .then(|| (j * self.chunks_wide * 32 + i) as usize)
+    }
+
+    /// The `(moisture, aux)` at tile `(x, y)`, if the pass resolved it as land.
+    #[must_use]
+    pub fn get(&self, x: i32, y: i32) -> Option<(f64, f64)> {
+        self.slot(x, y).and_then(|k| self.climate[k])
+    }
+}
+
+/// [`nauvis_corrected_tiles`], keeping the climate of every land tile the
+/// pass resolves inside `keep`'s chunks. The tiles are the same.
+#[must_use]
+pub fn nauvis_corrected_tiles_keeping(
+    stack: &NauvisStack,
+    catalog: &NauvisTileCatalog,
+    origin: (i32, i32),
+    size: (u32, u32),
+    margin_chunks: i32,
+    mut keep: Option<&mut KeptClimate>,
+) -> Vec<NauvisTile> {
+    let neighbours = nauvis_neighbours();
+    let mut raw = |x: i32, y: i32| {
+        let (tile, climate) = nauvis_tile_and_climate(stack, catalog, At::tile(x, y));
+        if let (Some(k), Some(c)) = (keep.as_deref_mut(), climate) {
+            if let Some(slot) = k.slot(x, y) {
+                k.climate[slot] = Some(c);
+            }
+        }
+        tile_id(tile)
+    };
+    correct_window_reading_out(
+        &mut raw,
+        &nauvis_layers(),
+        Some(&neighbours),
+        origin,
+        size,
+        margin_chunks,
+        (origin, size),
+    )
+    .into_iter()
+    .map(|id| TILE_ORDER[usize::from(id) - 1])
+    .collect()
 }
 
 /// [`nauvis_corrected_tiles`] letting every pair touch: the control that shows

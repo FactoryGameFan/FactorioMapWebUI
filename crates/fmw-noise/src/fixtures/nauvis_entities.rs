@@ -391,6 +391,7 @@ impl Replay {
             trees: &trees,
             rocks: &self.rocks,
             exact: case.exact,
+            climate: None,
         };
         let chunks = if case.rows {
             rows(cx, cy)

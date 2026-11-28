@@ -394,3 +394,65 @@ fn halo_tiles_read_from_the_margin_match_a_window_that_holds_them() {
     // Frozen: 5 of the 1,028 halo tiles are ones correction changes.
     assert_eq!(raw_off, 5, "the raw control must miss halo tiles");
 }
+
+/// The climate the tile pass keeps (`KeptClimate`) is the climate the rock and
+/// tree fields read: over the coast window, which holds water and land,
+/// keeping changes no tile, every kept land tile gives the rock and tree
+/// fields the same probabilities, bit for bit, as evaluating their own, and
+/// only water tiles keep none.
+#[test]
+fn the_kept_climate_is_the_one_the_entity_fields_read() {
+    use crate::rocks::field::{NauvisRockFields, RockFieldParams};
+    use crate::tiles::nauvis_correction::{nauvis_corrected_tiles_keeping, KeptClimate};
+    use crate::tiles::nauvis_resolve::is_water_tile;
+    use crate::trees::entities::NauvisTreeProbabilities;
+    use crate::trees::field::{TreeBase, TreeFieldParams, TreeFields};
+
+    let real = real_grid(&load_captured_at(NAUVIS_REAL_SURFACE_COAST, "2.1.23"));
+    let (stack, catalog) = stack();
+    let (origin, size) = ((real.x0, real.y0), (real.side as u32, real.side as u32));
+    let chunk = |v: i32| v.div_euclid(32);
+    let side = real.side as i32;
+    let mut kept = KeptClimate::new(
+        (chunk(real.x0), chunk(real.x0 + side - 1)),
+        (chunk(real.y0), chunk(real.y0 + side - 1)),
+    );
+    let m = NAUVIS_CORRECTION_MARGIN_CHUNKS;
+    let tiles = nauvis_corrected_tiles_keeping(&stack, &catalog, origin, size, m, Some(&mut kept));
+    assert_eq!(
+        tiles,
+        nauvis_corrected_tiles(&stack, &catalog, origin, size, m)
+    );
+
+    let rocks = NauvisRockFields::new(&RockFieldParams::defaults(NAUVIS_SEED));
+    let base = TreeBase::new(&TreeFieldParams::defaults(NAUVIS_SEED));
+    let fields = TreeFields::new(&base);
+    let trees = NauvisTreeProbabilities::new(&fields);
+    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    let (mut land, mut water) = (0, 0);
+    for j in 0..side {
+        for i in 0..side {
+            let (x, y) = (real.x0 + i, real.y0 + j);
+            let at = At::tile(x, y);
+            let Some(climate) = kept.get(x, y) else {
+                // The pass resolves every window tile, so only water has none.
+                assert!(is_water_tile(nauvis_tile(&stack, &catalog, at)), "{x},{y}");
+                water += 1;
+                continue;
+            };
+            land += 1;
+            let r0 = rocks.probabilities_at(at);
+            let r1 = rocks.probabilities_with(at, Some(climate));
+            assert_eq!(
+                bits(&[r0.huge, r0.big, r0.sand]),
+                bits(&[r1.huge, r1.big, r1.sand])
+            );
+            assert_eq!(
+                bits(&trees.placement_at(at)),
+                bits(&trees.placement_with(at, Some(climate.0)))
+            );
+        }
+    }
+    eprintln!("kept climate: {land} land tiles, {water} water tiles");
+    assert!(land > 1000 && water > 1000, "the window must hold both");
+}

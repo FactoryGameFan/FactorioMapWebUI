@@ -44,6 +44,21 @@ pub fn nauvis_tile_at(
 /// generation, so every noise op underneath takes the grid path (#451).
 #[must_use]
 pub fn nauvis_tile(stack: &NauvisStack, catalog: &NauvisTileCatalog, at: At) -> NauvisTile {
+    nauvis_tile_and_climate(stack, catalog, at).0
+}
+
+/// [`nauvis_tile`], and the `(moisture, aux)` it read to resolve a land tile.
+/// The water early-out reads neither, so a water tile has none.
+///
+/// The real-surface entity render keeps these (`KeptClimate` in
+/// `tiles::nauvis_correction`): the rock and tree fields read the same
+/// `moisture_nauvis` and `aux_nauvis` at the same tiles.
+#[must_use]
+pub fn nauvis_tile_and_climate(
+    stack: &NauvisStack,
+    catalog: &NauvisTileCatalog,
+    at: At,
+) -> (NauvisTile, Option<(f64, f64)>) {
     let (x, y) = (at.x(), at.y());
     let elevation = stack.elevation_nauvis.eval_at(at);
     let water_influence = water_base(elevation, 0.0, 100.0);
@@ -52,20 +67,24 @@ pub fn nauvis_tile(stack: &NauvisStack, catalog: &NauvisTileCatalog, at: At) -> 
         // never lets water displace it on an exact tie. `>=` here reproduces
         // that tie-break rather than merely resembling it.
         let deep_influence = water_base(elevation, -2.0, 200.0);
-        return if deep_influence >= water_influence {
+        let tile = if deep_influence >= water_influence {
             NauvisTile::Deepwater
         } else {
             NauvisTile::Water
         };
+        return (tile, None);
     }
-    catalog.resolve(&NauvisTileFields {
+    let aux = stack.aux.eval_at(at);
+    let moisture = stack.moisture.eval_at(at);
+    let tile = catalog.resolve(&NauvisTileFields {
         x,
         y,
         elevation,
-        aux: stack.aux.eval_at(at),
-        moisture: stack.moisture.eval_at(at),
+        aux,
+        moisture,
         grid: matches!(at, At::Grid { .. }),
-    })
+    });
+    (tile, Some((moisture, aux)))
 }
 
 /// Whether a tile is one of the two water tiles.
