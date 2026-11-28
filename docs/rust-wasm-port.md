@@ -1894,7 +1894,7 @@ off. It also holds 8 fields at 1,088 positions for tier 1 (`distance`,
 | `nauvis_enemy_fields_match_the_game` | `distance` and `enemy_base_probability` at 1,088 positions; each probability exact where its source is `<= 0`, within the penalty's range where it is above 0 | 1,088 each; exact 852, 852, 1,009, 989, 920, 852 (penalised 236, 236, 79, 99, 168, 236) |
 | `nauvis_autoplacer_facts_match_the_game` | the whole stream's sort with the ores as one stand-in, boxes, layers, controls, the grid snap rule | |
 | `nauvis_enemies_replay_the_real_surface` | three 128 windows around bases, by position | enemies 14, 11, 16; everything 481, 487, 176, all exact |
-| `nauvis_enemy_replay_controls` | first window: no resource rolls; a placed entity holding its map-gen box; the preview's rule | enemies (1, 16, 14), (9, 9, 14), (14, 140, 14) |
+| `nauvis_enemy_replay_controls` | first window: no resource rolls; a placed entity holding its map-gen box; the preview's rule | enemies (1, 16, 14), (6, 9, 14), (14, 140, 14) |
 | `nauvis_enemies_whole_window` (ignored, about 5 s release) | the whole window | 33,572 of 33,572; 91 of 91 enemies |
 | `test/wasmNauvisEntityParity.spec.ts` | `enemies`, `all` and `trees` against the enemies arm | 0 px each (1,466 enemy pixels) |
 | same | `enemies` against the default map | 65 px |
@@ -1959,7 +1959,7 @@ what `trees` does, because it now places every rock and tree too (they block
 spawners); before, it read the enemy field alone. At Fast it is a little
 cheaper than the old overlay.
 
-**The module** is 593,185 bytes against `main`'s 584,475 (+8,710): the six
+**The module** is 593,211 bytes against `main`'s 584,475 (+8,736): the six
 sources and batches, the generator's new groups and the paint.
 
 ### Fulgora: the terrain view, graded against a real surface

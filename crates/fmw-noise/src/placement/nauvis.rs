@@ -257,6 +257,10 @@ const MAX_REACH: i64 = 384;
 /// How far a placed spawner's or worm's reaches. They are bucketed apart, so
 /// the many rock and tree tests do not widen their search for them.
 const ENEMY_REACH: i64 = 563;
+/// The same under [`Apply::MapGenBoxOccupied`], where a placed spawner holds
+/// its map-gen box (3.69921875 tiles). The rocks' and trees' map-gen boxes
+/// stay inside [`MAX_REACH`].
+const ENEMY_MAP_GEN_REACH: i64 = 947;
 
 /// The groups in stream order, as prototype indices.
 pub const NAUVIS_GROUPS: [&[usize]; 26] = [
@@ -570,9 +574,14 @@ impl Surface {
         if self.rule == Apply::Preview {
             return false;
         }
+        let enemy_reach = if self.rule == Apply::MapGenBoxOccupied {
+            ENEMY_MAP_GEN_REACH
+        } else {
+            ENEMY_REACH
+        };
         self.collides_in(&self.buckets, MAX_REACH, b)
             || (!self.enemy_buckets.is_empty()
-                && self.collides_in(&self.enemy_buckets, ENEMY_REACH, b))
+                && self.collides_in(&self.enemy_buckets, enemy_reach, b))
     }
 
     fn collides_in(

@@ -223,11 +223,11 @@ fn nauvis_enemy_replay_controls() {
 /// For each control of [`nauvis_enemy_replay_controls`], in order, as
 /// [enemies matched, ours, game, all matched, ours, game]: with no resource
 /// rolls 1 of 14 enemies stand where the game's do (16 placed); with a
-/// placed entity holding its map-gen box 9 of 14 (and 370 of 481 overall);
+/// placed entity holding its map-gen box 6 of 14 (and 367 of 481 overall);
 /// with no apply step all 14 are there among 140, and 836 entities in all.
 const CONTROLS: [[usize; 6]; 3] = [
     [1, 16, 14, 468, 483, 481],
-    [9, 9, 14, 370, 381, 481],
+    [6, 9, 14, 367, 381, 481],
     [14, 140, 14, 481, 836, 481],
 ];
 
