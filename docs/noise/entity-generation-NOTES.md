@@ -727,6 +727,18 @@ Two smaller gaps in the Aquilo inputs:
    `force_generate_chunk_requests()`. The order comes from the chunk
    generator's scheduling, not from this function, and was not read. A map
    explored in another order might apply chunks differently.
+
+   **Nauvis refutes row-major for a radius request (#16, 2026-11-28).** On a
+   fresh Nauvis surface from one `request_to_generate_chunks({16, 16}, 18)`,
+   the fish, rocks and trees of the 1024 window replay 33,481 of 33,481 with
+   chunks applied in COLUMNS order (x outer, y inner), and 33,474 with 6
+   extras in rows order. All 13 differing entities sit beside four chunk
+   corners, where an entity of a diagonal neighbour comes first under one
+   order and second under the other. Columns is also the order tile
+   correction runs in for the same kind of request
+   (`tile-correction-NOTES.md`). Aquilo's and Gleba's captures could not tell
+   the two orders apart, so they still apply rows; nothing there says they
+   should, and a capture that tells them apart would settle it.
 3. **The generation-time tile grid.** `buildArea` copies tiles from the
    surface (cpp:101-103). The replay shows they are the post-correction
    tiles, at least for this surface. Which stages have run on the

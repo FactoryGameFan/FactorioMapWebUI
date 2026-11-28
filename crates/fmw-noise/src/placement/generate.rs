@@ -48,8 +48,8 @@
 //!
 //! - **`placement_density`.** The attempt count per tile. No entity
 //!   prototype sets it (only decoratives do), so it is the default 1.
-//! - **Grid snapping** (`buildPosition`) for entities that are neither
-//!   resources nor off-grid. No caller has one.
+//! - **Grid snapping** (`buildPosition`) beyond [`Positioning::Grid`]'s one
+//!   measured case, the tile corner for an even-width box (Nauvis's fish).
 //! - **`tile_restriction`** is the caller's: Gleba's yumako tree and
 //!   jellystem check it in their `ChunkInputs::candidate` (`placement::gleba`).
 //!
@@ -112,6 +112,11 @@ pub enum Positioning {
     /// A `placeable-off-grid` non-resource: the tile corner plus two jitter
     /// draws.
     OffGrid,
+    /// A non-resource that is NOT `placeable-off-grid`: the tile's own
+    /// corner, no draws. Measured on Nauvis's fish (a 1.5-tile box, so an
+    /// even tile width that snaps to a tile line), which stand at whole-tile
+    /// positions on a real surface (`fixtures`).
+    Grid,
 }
 
 /// One entity autoplacer, as the generator needs it.
@@ -290,6 +295,7 @@ fn place(
             let dy = (uniform(state) * 256.0) as i64;
             ((tx * FIXED_ONE + dx) & !15, (ty * FIXED_ONE + dy) & !15)
         }
+        Positioning::Grid => (tx * FIXED_ONE, ty * FIXED_ONE),
     };
     let q = Queued { proto, x, y };
     let [left, top, right, bottom] = q.bounds(protos);

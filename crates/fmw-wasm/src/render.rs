@@ -54,6 +54,10 @@ use fmw_noise::placement::gleba::{place_chunks_with, rows, GlebaLayer, GlebaPain
 use fmw_noise::placement::gleba_cliffs::{
     gleba_cliffs, stone_tiles, GlebaCliffControls, GlebaCliffObstacles, GLEBA_CLIFF_COLOR,
 };
+use fmw_noise::placement::nauvis::{
+    columns as nauvis_columns, nauvis_groups, place_chunks, NauvisEntityFields, NauvisPlaced,
+    NAUVIS_ENTITY_RING_CHUNKS,
+};
 use fmw_noise::placement::roll::PLACEMENT_MARK_RADIUS_PX;
 use fmw_noise::resources::aquilo_wells::AquiloWell;
 use fmw_noise::resources::fulgora_catalog::{FulgoraScrapPlacement, SCRAP_MAP_COLOR};
@@ -85,6 +89,7 @@ use fmw_noise::tiles::nauvis_resolve::{is_water_tile, nauvis_tile};
 use fmw_noise::tiles::vulcanus_catalog::VulcanusTile;
 use fmw_noise::tiles::vulcanus_correction;
 use fmw_noise::trees::catalog::{TREE_MAP_COLOR, TREE_MAX_ALPHA};
+use fmw_noise::trees::entities::NauvisTreeProbabilities;
 use fmw_noise::trees::field::{TreeBase, TreeFieldParams, TreeFields};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -1362,6 +1367,149 @@ impl NauvisTerrainGrid {
     }
 }
 
+/// Nauvis's fish, rocks and trees as a REAL surface places them (#16), for a
+/// window at one tile per pixel on a whole-tile origin.
+///
+/// The game's per-chunk generator and its apply step
+/// (`fmw_noise::placement::nauvis`) run over the window's chunks and
+/// [`NAUVIS_ENTITY_RING_CHUNKS`] around them, in COLUMNS order, on the
+/// corrected tiles of all of them (tile correction over that area plus its
+/// own margin). Over the 1024 window at seed 123456, with the resources,
+/// enemies and cliffs off, that places all 33,481 of the game's fish, rocks
+/// and trees at its positions and nothing else. The resources, enemies and
+/// cliffs come later in the stream or apply step, and their effect on the
+/// trees and rocks (cliffs blocking them, ores removing trees) is not here yet.
+struct NauvisRealSurface {
+    /// The corrected tiles of the generated area, row-major from `(ox, oy)`.
+    tiles: Vec<NauvisTile>,
+    ox: i64,
+    oy: i64,
+    aw: i64,
+    placed: Vec<NauvisPlaced>,
+}
+
+impl NauvisRealSurface {
+    fn new(
+        req: &Request,
+        ctx: &NauvisCtx,
+        stack: &NauvisStack,
+        catalog: &NauvisTileCatalog,
+    ) -> Self {
+        let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
+        let (w, h) = (i64::from(req.width), i64::from(req.height));
+        let ring = NAUVIS_ENTITY_RING_CHUNKS;
+        let cx = (x0.div_euclid(32) - ring, (x0 + w - 1).div_euclid(32) + ring);
+        let cy = (y0.div_euclid(32) - ring, (y0 + h - 1).div_euclid(32) + ring);
+        let (ox, oy) = (cx.0 * 32, cy.0 * 32);
+        let (aw, ah) = ((cx.1 - cx.0 + 1) * 32, (cy.1 - cy.0 + 1) * 32);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let tiles = nauvis_corrected_tiles(
+            stack,
+            catalog,
+            (ox as i32, oy as i32),
+            (aw as u32, ah as u32),
+            NAUVIS_CORRECTION_MARGIN_CHUNKS,
+        );
+
+        let mut tree_params = TreeFieldParams::defaults(ctx.seed0);
+        tree_params.trees_frequency = ctx.trees_frequency;
+        tree_params.trees_size = ctx.trees_size;
+        tree_params.segmentation_multiplier = ctx.segmentation_multiplier;
+        tree_params.moisture_frequency = ctx.moisture_frequency;
+        tree_params.moisture_bias = ctx.moisture_bias;
+        tree_params.temperature_frequency = ctx.temperature_frequency;
+        tree_params.temperature_bias = ctx.temperature_bias;
+        tree_params.starting_area_moisture_size = ctx.starting_area_moisture_size;
+        tree_params.starting_area_moisture_frequency = ctx.starting_area_moisture_frequency;
+        tree_params
+            .starting_positions
+            .clone_from(&ctx.starting_positions);
+        let base = TreeBase::new(&tree_params);
+        let fields = TreeFields::new(&base);
+        let trees = NauvisTreeProbabilities::new(&fields);
+
+        let mut rock_params = RockFieldParams::defaults(ctx.seed0);
+        rock_params.controls = ctx.rock_controls;
+        rock_params.segmentation_multiplier = ctx.segmentation_multiplier;
+        rock_params.moisture_frequency = ctx.moisture_frequency;
+        rock_params.moisture_bias = ctx.moisture_bias;
+        rock_params.aux_frequency = ctx.aux_frequency;
+        rock_params.aux_bias = ctx.aux_bias;
+        rock_params.starting_area_moisture_size = ctx.starting_area_moisture_size;
+        rock_params.starting_area_moisture_frequency = ctx.starting_area_moisture_frequency;
+        rock_params
+            .starting_positions
+            .clone_from(&ctx.starting_positions);
+        let rocks = NauvisRockFields::new(&rock_params);
+
+        let sources = NauvisEntityFields {
+            trees: &trees,
+            rocks: &rocks,
+            exact: false,
+        };
+        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+        let at = |tx: i64, ty: i64| {
+            ((ox..ox + aw).contains(&tx) && (oy..oy + ah).contains(&ty))
+                .then(|| tiles[((ty - oy) * aw + (tx - ox)) as usize])
+        };
+        // A control at size 0 drops its own autoplacers, which then spend no
+        // draws (`docs/noise/entity-generation-NOTES.md`, section 1).
+        let groups = nauvis_groups(ctx.rock_controls.size > 0.0, ctx.trees_size > 0.0);
+        let placed = place_chunks(&sources, &at, &nauvis_columns(cx, cy), &groups);
+        Self {
+            tiles,
+            ox,
+            oy,
+            aw,
+            placed,
+        }
+    }
+
+    /// The window's own tiles, read out of the corrected area.
+    fn window_terrain(&self, req: &Request) -> NauvisTerrainGrid {
+        let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
+        let (w, h) = (i64::from(req.width), i64::from(req.height));
+        let mut tiles = Vec::with_capacity((w * h) as usize);
+        for ty in y0..y0 + h {
+            let row = ((ty - self.oy) * self.aw + (x0 - self.ox)) as usize;
+            tiles.extend_from_slice(&self.tiles[row..row + w as usize]);
+        }
+        NauvisTerrainGrid {
+            x0: 0,
+            y0: 0,
+            width: w,
+            tiles,
+        }
+    }
+
+    /// Paint every placed entity `which` selects over its footprint, clipped
+    /// to the window: a tree blends toward the chart's default tree colour,
+    /// `{0.19, 0.39, 0.19, 0.40}` (trees have no `map_color`), at 102 / 256,
+    /// once per tree, so overlapping trees compound, as Gleba's ten trees do;
+    /// a rock paints its `map_color` (129, 105, 78) solid.
+    fn paint(&self, req: &Request, out: &mut [u8], which: fn(&NauvisPlaced) -> bool) {
+        let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
+        let (w, h) = (i64::from(req.width), i64::from(req.height));
+        for e in self.placed.iter().filter(|e| which(e)) {
+            let (fx0, fx1, fy0, fy1) = e.footprint();
+            for ty in fy0.max(y0)..=fy1.min(y0 + h - 1) {
+                for tx in fx0.max(x0)..=fx1.min(x0 + w - 1) {
+                    let o = (((ty - y0) * w + (tx - x0)) * 4) as usize;
+                    let px = &mut out[o..o + 3];
+                    if e.is_tree() {
+                        let a = 102;
+                        for (p, c) in px.iter_mut().zip(TREE_MAP_COLOR) {
+                            *p = (((256 - a) * i32::from(*p) + a * i32::from(c)) >> 8) as u8;
+                        }
+                    } else {
+                        px.copy_from_slice(&ROCK_MAP_COLOR);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Sweep the window and paint each pixel's winning tile, then the overlays.
 fn render_nauvis(req: &Request, p: &NauvisParams, out: &mut [u8]) {
     // The elevation views share the planet code and nothing else: they paint a
@@ -1378,16 +1526,33 @@ fn render_nauvis(req: &Request, p: &NauvisParams, out: &mut [u8]) {
     let stack = NauvisStack::new(&ctx);
     let catalog = NauvisTileCatalog::new(req.seed0);
 
-    // The terrain grid is the window, plus the rock pass's sweep halo when that
-    // pass runs: its pre-roll water test reads the terrain one pixel past the
-    // window's edge (#566), so those tiles are resolved here too.
+    // At one tile per pixel on a whole-tile origin, the rocks and trees are
+    // the ones a REAL surface places (#16): the per-chunk generator over the
+    // window's chunks and a ring, on the corrected tiles of all of them, then
+    // the apply step. The window's terrain is read out of the same corrected
+    // area.
+    let whole = |v: f64| v.fract() == 0.0 && v.abs() < f64::from(i32::MAX / 2);
+    let real = (req.tiles_per_pixel == 1.0
+        && whole(req.origin_x)
+        && whole(req.origin_y)
+        && req.width > 0
+        && req.height > 0
+        && matches!(req.view, VIEW_TREES | VIEW_ROCKS | VIEW_ALL))
+    .then(|| NauvisRealSurface::new(req, &ctx, &stack, &catalog));
+
+    // The terrain grid is the window, plus the old rock pass's sweep halo when
+    // that pass runs: its pre-roll water test reads the terrain one pixel past
+    // the window's edge (#566), so those tiles are resolved here too.
     let rocks = matches!(req.view, VIEW_ROCKS | VIEW_ALL);
-    let terrain = NauvisTerrainGrid::new(
-        req,
-        &stack,
-        &catalog,
-        rocks.then_some(p.placement_sweep_box),
-    );
+    let terrain = match &real {
+        Some(r) => r.window_terrain(req),
+        None => NauvisTerrainGrid::new(
+            req,
+            &stack,
+            &catalog,
+            rocks.then_some(p.placement_sweep_box),
+        ),
+    };
 
     let mut offset = 0usize;
     for py in 0..req.height {
@@ -1431,14 +1596,20 @@ fn render_nauvis(req: &Request, p: &NauvisParams, out: &mut [u8]) {
         paint_nauvis_cliffs(req, p, out);
     }
     if matches!(req.view, VIEW_TREES | VIEW_ALL) {
-        paint_nauvis_trees(req, &ctx, out);
+        match &real {
+            Some(r) => r.paint(req, out, NauvisPlaced::is_tree),
+            None => paint_nauvis_trees(req, &ctx, out),
+        }
     }
     if matches!(req.view, VIEW_RESOURCES | VIEW_ALL) {
         paint_nauvis_resources(req, p, &stack, &catalog, out);
     }
     // An empty window has no terrain grid to read, so it paints no rocks.
     if matches!(req.view, VIEW_ROCKS | VIEW_ALL) && req.width > 0 && req.height > 0 {
-        paint_nauvis_rocks(req, p, &stack, &catalog, &ctx, &terrain, out);
+        match &real {
+            Some(r) => r.paint(req, out, NauvisPlaced::is_rock),
+            None => paint_nauvis_rocks(req, p, &stack, &catalog, &ctx, &terrain, out),
+        }
     }
     if matches!(req.view, VIEW_ENEMIES | VIEW_ALL) {
         paint_nauvis_enemies(req, p, &stack, &catalog, &ctx, out);

@@ -12966,3 +12966,6 @@ mod gleba_nests;
 
 // Fulgora against a real surface: the raw argmax, then tile correction.
 mod fulgora_real_surface;
+
+// Nauvis (#16): the rocks and trees against a real surface.
+mod nauvis_entities;

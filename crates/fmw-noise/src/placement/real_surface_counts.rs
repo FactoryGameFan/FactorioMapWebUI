@@ -145,6 +145,11 @@ fn nauvis_overlays_draw_the_real_surface_not_the_preview() {
         spawners_game.1
     );
 
+    // The salted rock roll, which the app now draws only off one tile per
+    // pixel. At one tile per pixel the rocks come from the real-surface
+    // stream (`placement::nauvis`, #16), graded entity by entity in
+    // `fixtures::nauvis_entities`: 816 on the default map, 807 of them the
+    // game's 809.
     let rock_fields = NauvisRockFields::new(&RockFieldParams::defaults(SEED));
     let rocks = NauvisRockPlacement::new(&rock_fields, &stack, &catalog);
     assert_closer_to_real(
