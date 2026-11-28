@@ -5,8 +5,8 @@
 //! `runRenderRequest`'s signature does not change.
 
 use crate::abi::{
-    self, AquiloParams, FulgoraParams, GlebaParams, NauvisParams, Params, Request, Status,
-    VulcanusBearing, VulcanusParams,
+    self, Accuracy, AquiloParams, FulgoraParams, GlebaParams, NauvisParams, Params, Request,
+    Status, VulcanusBearing, VulcanusParams,
 };
 use core::cell::RefCell;
 use fmw_noise::at::At;
@@ -741,6 +741,60 @@ fn render_aquilo(req: &Request, p: &AquiloParams, out: &mut [u8]) {
     }
 }
 
+/// How far past the window a real-surface entity render reaches: `ring`
+/// chunks of entities around the window's own, and tile correction reading
+/// `margin` chunks past those.
+///
+/// High is the graded render: the planet's own ring and margin, so a worker
+/// tile stitches to the whole render byte for byte. Fast is the window's own
+/// chunks only, no ring and no margin. Tile correction is most of an entity
+/// render's time (65 to 97% of a tile, measured), and the ring and margin
+/// make a tile correct about 2.9 times its own area, so Fast takes about half
+/// the time. What it gives up is measured in `docs/rust-wasm-port.md`, "Fast
+/// and High": entities and corrected tiles near a chunk at the window's edge
+/// can differ from the real surface, so worker tiles show faint seams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RealSurfaceReach {
+    ring: i64,
+    margin: i32,
+}
+
+impl RealSurfaceReach {
+    /// The reach at `accuracy`, given the planet's own High ring and margin.
+    fn at(accuracy: Accuracy, ring: i64, margin: i32) -> Self {
+        match accuracy {
+            Accuracy::High => Self { ring, margin },
+            Accuracy::Fast => Self { ring: 0, margin: 0 },
+        }
+    }
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::*;
+
+    /// High keeps each planet's own ring and margin; Fast drops both. The
+    /// pixels each gives are frozen in the parity specs; this pins the rule.
+    #[test]
+    fn high_keeps_the_planets_reach_and_fast_drops_it() {
+        for (ring, margin) in [
+            (GLEBA_ENTITY_RING_CHUNKS, CORRECTION_MARGIN_CHUNKS),
+            (AQUILO_ENTITY_RING_CHUNKS, AQUILO_CORRECTION_MARGIN_CHUNKS),
+            (NAUVIS_ENTITY_RING_CHUNKS, NAUVIS_CORRECTION_MARGIN_CHUNKS),
+        ] {
+            assert!(ring > 0 && margin > 0, "a High reach to drop");
+            assert_eq!(
+                RealSurfaceReach::at(Accuracy::High, ring, margin),
+                RealSurfaceReach { ring, margin }
+            );
+            assert_eq!(
+                RealSurfaceReach::at(Accuracy::Fast, ring, margin),
+                RealSurfaceReach { ring: 0, margin: 0 }
+            );
+        }
+    }
+}
+
 /// The most chunks an Aquilo entity render keeps fields for (about 160 KB
 /// each, so 52 MB at the cap). Sized to the app's largest worker tile with
 /// its ring: the plan gives each worker one tile (`planForPool` in
@@ -762,11 +816,17 @@ fn render_aquilo_entities(
 ) {
     let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
     let (w, h) = (i64::from(req.width), i64::from(req.height));
+    let reach = RealSurfaceReach::at(
+        req.accuracy,
+        AQUILO_ENTITY_RING_CHUNKS,
+        AQUILO_CORRECTION_MARGIN_CHUNKS,
+    );
     let surface = real_surface_window(
         stack,
         (x0, y0),
         (w, h),
-        AQUILO_ENTITY_RING_CHUNKS,
+        reach.ring,
+        reach.margin,
         KEPT_CHUNKS_MAX,
     );
     let mut offset = 0usize;
@@ -934,7 +994,12 @@ fn render_gleba(req: &Request, p: &GlebaParams, out: &mut [u8]) {
 fn render_gleba_entities(req: &Request, p: &GlebaParams, stack: &GlebaStack, out: &mut [u8]) {
     let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
     let (w, h) = (i64::from(req.width), i64::from(req.height));
-    let ring = GLEBA_ENTITY_RING_CHUNKS;
+    let reach = RealSurfaceReach::at(
+        req.accuracy,
+        GLEBA_ENTITY_RING_CHUNKS,
+        CORRECTION_MARGIN_CHUNKS,
+    );
+    let ring = reach.ring;
     // The chunks whose entities and cliffs are placed.
     let ecx = (x0.div_euclid(32) - ring, (x0 + w - 1).div_euclid(32) + ring);
     let ecy = (y0.div_euclid(32) - ring, (y0 + h - 1).div_euclid(32) + ring);
@@ -956,7 +1021,7 @@ fn render_gleba_entities(req: &Request, p: &GlebaParams, stack: &GlebaStack, out
     let tiles = stack.corrected_tiles_keeping(
         (ox as i32, oy as i32),
         (aw as u32, ah as u32),
-        CORRECTION_MARGIN_CHUNKS,
+        reach.margin,
         kept.as_mut(),
     );
     let index = |tx: i64, ty: i64| ((ty - oy) * aw + (tx - ox)) as usize;
@@ -1405,7 +1470,13 @@ impl NauvisRealSurface {
     ) -> Self {
         let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
         let (w, h) = (i64::from(req.width), i64::from(req.height));
-        let ring = NAUVIS_ENTITY_RING_CHUNKS;
+        // Fast drops the ring and the correction margin (`RealSurfaceReach`).
+        let reach = RealSurfaceReach::at(
+            req.accuracy,
+            NAUVIS_ENTITY_RING_CHUNKS,
+            NAUVIS_CORRECTION_MARGIN_CHUNKS,
+        );
+        let ring = reach.ring;
         let cx = (x0.div_euclid(32) - ring, (x0 + w - 1).div_euclid(32) + ring);
         let cy = (y0.div_euclid(32) - ring, (y0 + h - 1).div_euclid(32) + ring);
         let (ox, oy) = (cx.0 * 32, cy.0 * 32);
@@ -1416,7 +1487,7 @@ impl NauvisRealSurface {
             catalog,
             (ox as i32, oy as i32),
             (aw as u32, ah as u32),
-            NAUVIS_CORRECTION_MARGIN_CHUNKS,
+            reach.margin,
         );
 
         let mut tree_params = TreeFieldParams::defaults(ctx.seed0);
@@ -2631,8 +2702,9 @@ mod tests {
             height,
             2_967_702_466,
         );
-        b[56..64].copy_from_slice(&1.0f64.to_le_bytes());
-        b[64..72].copy_from_slice(&1.0f64.to_le_bytes());
+        let p = COMMON_BYTES;
+        b[p..p + 8].copy_from_slice(&1.0f64.to_le_bytes());
+        b[p + 8..p + 16].copy_from_slice(&1.0f64.to_le_bytes());
         b
     }
 
@@ -2653,7 +2725,7 @@ mod tests {
         );
         b[12..16].copy_from_slice(&VIEW_TERRAIN.to_le_bytes());
         // Neutral sliders: frequency and size are 1, temperature bias 0.
-        for at in [56, 64, 80, 88, 96, 104, 112, 120, 128, 136] {
+        for at in [0, 8, 24, 32, 40, 48, 56, 64, 72, 80].map(|o| COMMON_BYTES + o) {
             b[at..at + 8].copy_from_slice(&1.0f64.to_le_bytes());
         }
         let ctx = EvalCtx::new(1_249_936_247);
@@ -2748,7 +2820,7 @@ mod tests {
         let mut b = prefix(PLANET_NAUVIS, NAUVIS_PARAMS_BYTES, width, height, 123_456);
         b[12..16].copy_from_slice(&VIEW_TERRAIN.to_le_bytes());
         // water_level and the two bias levers stay 0; everything else is 1.
-        for at in [64, 72, 88, 104, 112, 120, 136] {
+        for at in [8, 16, 32, 48, 56, 64, 80].map(|o| COMMON_BYTES + o) {
             b[at..at + 8].copy_from_slice(&1.0f64.to_le_bytes());
         }
         // The game's default starting area (1) is a radius of 150. A zero here
@@ -2833,21 +2905,22 @@ mod tests {
         b[32..40].copy_from_slice(&origin.to_le_bytes());
         b[40..48].copy_from_slice(&origin.to_le_bytes());
         // trees_size, rocks, enemies, cliff frequency/continuity/richness.
-        for at in [144usize, 152, 160, 200, 208, 216, 224, 248] {
+        let p = COMMON_BYTES;
+        for at in [88usize, 96, 104, 144, 152, 160, 168, 192].map(|o| p + o) {
             b[at..at + 8].copy_from_slice(&1.0f64.to_le_bytes());
         }
-        b[232..240].copy_from_slice(&10.0f64.to_le_bytes());
-        b[240..248].copy_from_slice(&40.0f64.to_le_bytes());
+        b[p + 176..p + 184].copy_from_slice(&10.0f64.to_le_bytes());
+        b[p + 184..p + 192].copy_from_slice(&40.0f64.to_le_bytes());
         // The world box the window covers, grown well past the mark radius, for
         // the placement sweep and the cliff cell query alike. `nauvis_request`
         // renders at 8 tiles per pixel.
         let far = origin + f64::from(width) * 8.0 + 64.0;
         for (i, v) in [origin - 64.0, origin - 64.0, far, far].iter().enumerate() {
-            b[168 + i * 8..176 + i * 8].copy_from_slice(&v.to_le_bytes());
-            b[256 + i * 8..264 + i * 8].copy_from_slice(&v.to_le_bytes());
+            b[p + 112 + i * 8..p + 120 + i * 8].copy_from_slice(&v.to_le_bytes());
+            b[p + 200 + i * 8..p + 208 + i * 8].copy_from_slice(&v.to_le_bytes());
         }
         for i in 0..6 {
-            let at = 288 + i * 24;
+            let at = p + 232 + i * 24;
             for k in 0..3 {
                 b[at + k * 8..at + k * 8 + 8].copy_from_slice(&1.0f64.to_le_bytes());
             }
@@ -3087,7 +3160,7 @@ mod tests {
         // The climate levers the terrain under the overlay reads, plus the
         // segmentation multiplier the oil placement reads. The two bias levers
         // and `water_level` stay 0, which is the game's own default.
-        for at in [64usize, 72, 88, 104, 112, 120, 136] {
+        for at in [8usize, 16, 32, 48, 56, 64, 80].map(|o| COMMON_BYTES + o) {
             b[at..at + 8].copy_from_slice(&1.0f64.to_le_bytes());
         }
         let at = COMMON_BYTES + NAUVIS_STARTING_AREA_RADIUS_OFFSET;

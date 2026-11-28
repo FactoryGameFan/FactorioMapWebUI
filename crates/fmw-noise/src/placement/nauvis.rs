@@ -53,9 +53,9 @@
 //! shared layer (`EntityMapGenerationTask::apply`, see
 //! `docs/noise/entity-generation-NOTES.md`). Boxes that only touch collide,
 //! as on Aquilo and Gleba. **Chunks apply in COLUMNS order** (x outer, y
-//! inner), the order tile correction runs in: rows order, which Aquilo and
-//! Gleba use because their captures could not tell the two apart, misplaces 6
-//! of the 33,481 here, every one beside a chunk corner ([`columns`]). A
+//! inner), the order tile correction runs in, as Aquilo and Gleba do since
+//! #590: rows order misplaces 6 of the 33,481 here, every one beside a chunk
+//! corner ([`columns`]). A
 //! tree's map-gen box (+-0.8) is twice its collision box (+-0.4); the rocks
 //! declare the same box for both.
 //!
@@ -515,8 +515,7 @@ pub fn place_chunks(
 /// Nauvis surface applies them: COLUMNS, x outer and y inner.
 ///
 /// Measured on the whole 1024 window of the trees arm: columns places all
-/// 33,481 fish, rocks and trees at the game's positions; rows order (what
-/// Aquilo and Gleba use, whose captures could not tell the two apart) places
+/// 33,481 fish, rocks and trees at the game's positions; rows order places
 /// 33,474 and puts 6 elsewhere, every one of them beside a chunk corner, where
 /// an entity of a diagonal neighbour is applied first under one order and
 /// second under the other. Tile correction runs in the same columns order

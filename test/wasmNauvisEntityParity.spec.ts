@@ -271,6 +271,72 @@ const DEFAULT_TREE_PX = 3040;
 /** Pixels where the default map's rocks differ from ours. */
 const DEFAULT_ROCK_PX = 78;
 
+/**
+ * Pixels where each Fast view differs from the real surface (#589): the
+ * trees arm's `trees`, `rocks` and `all` (High: 0 each), and the default
+ * map's trees (High: `DEFAULT_TREE_PX`).
+ */
+const FAST_PX = { trees: 307, rocks: 35, all: 329, defaultTrees: 3341 } as const;
+/** Pixels where sixteen Fast 256-pixel tiles differ from one Fast render. */
+const FAST_SEAM_PX_256 = { trees: 1273, rocks: 155 } as const;
+
+/**
+ * **The app's Fast setting (#589).** Fast places only the window's own
+ * chunks, with no ring and no correction margin. Every test above grades
+ * High; these freeze what Fast gives up against the same captures.
+ */
+describe("the Fast accuracy setting", () => {
+  it.each(["trees", "rocks", "all"] as const)(
+    "the %s view differs from the trees arm at its frozen count",
+    async (view) => {
+      const terrain = await render({ ...TREES_WINDOW, view: "terrain" });
+      const fast = await render({ ...TREES_WINDOW, view, accuracy: "fast" });
+      const want = expectedFrom(treesArm as Fixture, terrain, {
+        trees: view !== "rocks",
+        rocks: view !== "trees",
+      });
+      expect(differing(want, fast)).toBe(FAST_PX[view]);
+    },
+    300000,
+  );
+
+  it("the trees view differs from the default map at its frozen count", async () => {
+    const terrain = await render({ ...DEFAULT_WINDOW, view: "terrain" });
+    const fast = await render({ ...DEFAULT_WINDOW, accuracy: "fast" });
+    const want = expectedFrom(defaultArm as unknown as Fixture, terrain, {
+      trees: true,
+      rocks: false,
+    });
+    expect(differing(want, fast)).toBe(FAST_PX.defaultTrees);
+  }, 300000);
+
+  it("leaves the terrain view as it is", async () => {
+    const req = { ...DEFAULT_WINDOW, view: "terrain", width: 256, height: 256 } as const;
+    expect(await render({ ...req, accuracy: "fast" })).toEqual(await render(req));
+  }, 300000);
+
+  for (const view of ["trees", "rocks"] as const) {
+    it(`stitches sixteen 256-pixel tiles of the ${view} view to the frozen seam count`, async () => {
+      const e = await engine();
+      const FULL: ImageBox = { originX: X0, originY: X0, width: SIDE, height: SIDE, tilesPerPixel: 1 };
+      const req = { ...DEFAULT_WINDOW, view, accuracy: "fast", ...FULL } as const;
+      const whole = await render(req);
+      const tiles = planTiles(FULL, 256).map((t) => ({
+        ...t,
+        data: renderThroughWasm(e, {
+          ...req,
+          originX: t.originX,
+          originY: t.originY,
+          width: t.width,
+          height: t.height,
+        }).slice(),
+      }));
+      expect(tiles).toHaveLength(16);
+      expect(differing(stitchTiles(FULL, tiles), whole)).toBe(FAST_SEAM_PX_256[view]);
+    }, 300000);
+  }
+});
+
 describe("tiling the whole window at the app's tile sizes", () => {
   /**
    * The app renders in worker tiles, and each generates its own ring of

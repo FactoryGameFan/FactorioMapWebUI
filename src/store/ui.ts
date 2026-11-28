@@ -1,12 +1,22 @@
 import { defineStore } from "pinia";
+import { ACCURACY_STORAGE_KEY, resolveAccuracy } from "../model/accuracy";
 import { DEV_MODE_STORAGE_KEY, resolveDevMode } from "../model/devMode";
+import type { Accuracy } from "../noise/wasm/request";
 
-function readStored(): string | null {
+function readStored(key: string): string | null {
   try {
-    return localStorage.getItem(DEV_MODE_STORAGE_KEY);
+    return localStorage.getItem(key);
   } catch {
     // Storage can throw in private-browsing modes; the flag still works in-session.
     return null;
+  }
+}
+
+function writeStored(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Storage unavailable - keep the in-session value and move on.
   }
 }
 
@@ -20,16 +30,18 @@ function readStored(): string | null {
  */
 export const useUiStore = defineStore("ui", {
   state: () => ({
-    devMode: resolveDevMode(window.location.search, readStored()),
+    devMode: resolveDevMode(window.location.search, readStored(DEV_MODE_STORAGE_KEY)),
+    /** The preview's Fast / High setting, for every planet and view. */
+    accuracy: resolveAccuracy(readStored(ACCURACY_STORAGE_KEY)),
   }),
   actions: {
     setDevMode(value: boolean) {
       this.devMode = value;
-      try {
-        localStorage.setItem(DEV_MODE_STORAGE_KEY, value ? "1" : "0");
-      } catch {
-        // Storage unavailable - keep the in-session flag and move on.
-      }
+      writeStored(DEV_MODE_STORAGE_KEY, value ? "1" : "0");
+    },
+    setAccuracy(value: Accuracy) {
+      this.accuracy = value;
+      writeStored(ACCURACY_STORAGE_KEY, value);
     },
   },
 });

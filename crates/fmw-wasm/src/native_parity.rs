@@ -106,7 +106,7 @@ fn native_fulgora_folds_match_the_frozen_wasm_folds() {
 use super::{aquilo_field_count, aquilo_fold};
 
 const AQUILO_SPEC: &str = include_str!("../../../test/wasmAquiloParity.spec.ts");
-const AQUILO_FIXTURE: &str = include_str!("../../../test/fixtures/wasm-request.v2.json");
+const AQUILO_FIXTURE: &str = include_str!("../../../test/fixtures/wasm-request.v3.json");
 
 // Inputs mirror test/wasmAquiloParity.spec.ts: the derived Aquilo surface seed
 // for map seed 123456, and the same window as Fulgora's.
@@ -154,11 +154,11 @@ fn aquilo_case_bytes(levers: [f64; 6], (x0, y0, step): (f64, f64, f64)) -> Vec<u
     put(&mut bytes, 40, y0);
     put(&mut bytes, 48, step);
     for (i, v) in levers.into_iter().enumerate() {
-        put(&mut bytes, 56 + i * 8, v);
+        put(&mut bytes, crate::abi::COMMON_BYTES + i * 8, v);
     }
     let extent = f64::from(N) * step;
     for (i, v) in [x0, y0, x0 + extent, y0 + extent].into_iter().enumerate() {
-        put(&mut bytes, 56 + 96 + i * 8, v);
+        put(&mut bytes, crate::abi::COMMON_BYTES + 96 + i * 8, v);
     }
     bytes
 }

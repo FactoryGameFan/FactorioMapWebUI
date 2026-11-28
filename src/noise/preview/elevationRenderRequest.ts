@@ -8,7 +8,7 @@ import type { Planet } from "../../model/planets";
 import type { ResourceControlLevers } from "../resources/resourceCatalog";
 import type { RockControls } from "../rocks/rockCatalog";
 import { renderThroughWasm, type EngineExports } from "../wasm/engine";
-import type { AquiloResourceControls, GlebaControls } from "../wasm/request";
+import type { Accuracy, AquiloResourceControls, GlebaControls } from "../wasm/request";
 import { RESOURCE_CATALOG } from "../resources/resourceCatalog";
 
 /** A render job posted to the worker. `id` tags the response for staleness. */
@@ -32,6 +32,12 @@ export interface ElevationRenderRequest {
   originX: number;
   originY: number;
   tilesPerPixel: number;
+  /**
+   * Fast or High, the panel's one global setting (`useUiStore().accuracy`).
+   * Sent with every planet and view; only the real-surface entity views read
+   * it. Omitted means High, the graded render, as the ABI writer defaults it.
+   */
+  accuracy?: Accuracy;
   waterLevel: number;
   segmentationMultiplier: number;
   startingPositions: Point[];
@@ -383,6 +389,7 @@ function renderVulcanusThroughWasm(
     originX: req.originX,
     originY: req.originY,
     tilesPerPixel: req.tilesPerPixel,
+    accuracy: req.accuracy,
     // Defaulted to the game's neutral 1 here, the same way the Fulgora islands
     // pair is below. These were literal 1s until the slider was wired - see
     // the field's doc on the request type.
@@ -432,6 +439,7 @@ function renderFulgoraThroughWasm(
     originX: req.originX,
     originY: req.originY,
     tilesPerPixel: req.tilesPerPixel,
+    accuracy: req.accuracy,
     islandsFrequency: req.fulgoraIslandControls?.frequency ?? 1,
     islandsSize: req.fulgoraIslandControls?.size ?? 1,
     // Passed through UNDEFAULTED on purpose. `writeFulgoraParams` is the one
@@ -467,6 +475,7 @@ function renderGlebaThroughWasm(
     originX: req.originX,
     originY: req.originY,
     tilesPerPixel: req.tilesPerPixel,
+    accuracy: req.accuracy,
     glebaControls: req.glebaControls,
   });
   const owned = new Uint8ClampedArray(pixels);
@@ -496,6 +505,7 @@ function renderAquiloThroughWasm(
     originX: req.originX,
     originY: req.originY,
     tilesPerPixel: req.tilesPerPixel,
+    accuracy: req.accuracy,
     aquiloResourceControls: req.aquiloResourceControls,
     placementSweepBox: placementMarkSweepBox(req),
   });
@@ -554,6 +564,7 @@ function renderNauvisThroughWasm(
     originX: req.originX,
     originY: req.originY,
     tilesPerPixel: req.tilesPerPixel,
+    accuracy: req.accuracy,
     waterLevel: req.waterLevel,
     segmentationMultiplier: req.segmentationMultiplier,
     // Each of these is OPTIONAL on the request and defaulted inside

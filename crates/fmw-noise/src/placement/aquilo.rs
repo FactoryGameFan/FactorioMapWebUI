@@ -616,9 +616,12 @@ impl AquiloSurfaceWindow {
 
 /// The window `origin` .. `origin + size` as a real surface holds it: tile
 /// correction over the window's chunks plus `ring` chunks on each side (and
-/// `AQUILO_CORRECTION_MARGIN_CHUNKS` read past that), then every entity of
-/// those chunks generated on the corrected tiles and applied in columns
-/// order.
+/// `margin_chunks` read past that), then every entity of those chunks
+/// generated on the corrected tiles and applied in columns order.
+///
+/// The graded render passes a ring of `AQUILO_ENTITY_RING_CHUNKS` and a
+/// margin of `AQUILO_CORRECTION_MARGIN_CHUNKS`; the app's Fast setting
+/// passes 0 and 0, the window's own chunks only.
 ///
 /// Correction evaluates every tile of the entity area, and the generator
 /// reads the same fields there, so they are kept rather than evaluated twice
@@ -630,9 +633,9 @@ pub fn real_surface_window(
     origin: (i64, i64),
     size: (i64, i64),
     ring: i64,
+    margin_chunks: i32,
     keep_max_chunks: i64,
 ) -> AquiloSurfaceWindow {
-    use crate::expressions::aquilo_stack::AQUILO_CORRECTION_MARGIN_CHUNKS;
     let cx = (
         origin.0.div_euclid(CHUNK) - ring,
         (origin.0 + size.0 - 1).div_euclid(CHUNK) + ring,
@@ -651,7 +654,7 @@ pub fn real_surface_window(
     let tiles = stack.borrow_mut().corrected_tiles_keeping(
         (area_origin.0 as i32, area_origin.1 as i32),
         (area_size.0 as u32, area_size.1 as u32),
-        AQUILO_CORRECTION_MARGIN_CHUNKS,
+        margin_chunks,
         kept.as_mut(),
     );
     let mut window = AquiloSurfaceWindow {

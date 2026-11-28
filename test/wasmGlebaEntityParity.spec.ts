@@ -804,6 +804,76 @@ describe("tiling the whole window at the app's tile size", () => {
   }, 600000);
 });
 
+/**
+ * **The app's Fast setting (#589).** Fast places only the window's own
+ * chunks, with no ring and no correction margin, so near the edge of a
+ * window an entity of the next chunk is missing, a stromatolite the chunk
+ * beside it would have blocked stands, and correction there reads no
+ * neighbour. Every test above grades High; these freeze what Fast gives up,
+ * against the same real surface.
+ */
+describe("the Fast accuracy setting", () => {
+  const FULL: ImageBox = { originX: X0, originY: X0, width: SIDE, height: SIDE, tilesPerPixel: 1 };
+  const FAST = { ...DEFAULT_WINDOW, view: "all", accuracy: "fast" } as const;
+
+  /**
+   * Frozen: the `all` view at Fast against the map a player gets, the same
+   * comparison that leaves High at `CLIFF_ARM_DIFFERING_TILES` (5 tiles).
+   */
+  it("draws the map a player gets to the frozen count of differing pixels", async () => {
+    const e = await engine();
+    const terrain = renderThroughWasm(e, { ...DEFAULT_WINDOW, view: "terrain" }).slice();
+    const want = expectedFrom(nestArm as EntityFixture, terrain, () => true, true);
+    const fast = renderThroughWasm(e, FAST).slice();
+    const high = renderThroughWasm(e, { ...FAST, accuracy: "high" }).slice();
+    expect(differing(want, high)).toBe(CLIFF_ARM_DIFFERING_TILES.length);
+    expect(differing(want, fast)).toBe(FAST_ALL_DIFFERING_PX);
+  }, 300000);
+
+  /** Terrain draws no entity, so it is the same picture at either setting. */
+  it("leaves the terrain view as it is", async () => {
+    const e = await engine();
+    const req = { ...DEFAULT_WINDOW, view: "terrain", width: 256, height: 256 } as const;
+    const high = renderThroughWasm(e, req).slice();
+    const fast = renderThroughWasm(e, { ...req, accuracy: "fast" }).slice();
+    expect(fast).toEqual(high);
+  }, 300000);
+
+  /**
+   * Frozen: the seams. Cut into the sixteen 256-pixel tiles of the app's
+   * plan, a Fast render no longer stitches to the whole Fast render; High
+   * does, byte for byte (the test above). This pins how far apart they are.
+   */
+  it("stitches sixteen 256-pixel tiles to the whole render to the frozen seam count", async () => {
+    const e = await engine();
+    const whole = renderThroughWasm(e, FAST).slice();
+    const tiles = planTiles(FULL, 256).map((t) => ({
+      ...t,
+      data: renderThroughWasm(e, {
+        ...FAST,
+        originX: t.originX,
+        originY: t.originY,
+        width: t.width,
+        height: t.height,
+      }).slice(),
+    }));
+    expect(tiles).toHaveLength(16);
+    expect(differing(stitchTiles(FULL, tiles), whole)).toBe(FAST_SEAM_PX_256);
+  }, 600000);
+});
+
+/**
+ * Pixels where Fast's `all` view differs from the map a player gets: 1,730
+ * of 1,048,576 (0.16%), against High's 5.
+ */
+const FAST_ALL_DIFFERING_PX = 1730;
+
+/**
+ * Pixels where sixteen Fast 256-pixel tiles differ from one Fast render of
+ * the window: 2,177 (0.21%).
+ */
+const FAST_SEAM_PX_256 = 2177;
+
 function rgbOf(rgba: Uint8ClampedArray): Uint8Array {
   const rgb = new Uint8Array((rgba.length / 4) * 3);
   for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) {

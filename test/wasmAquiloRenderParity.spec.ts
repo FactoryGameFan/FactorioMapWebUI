@@ -589,6 +589,91 @@ describe("the WASM engine draws the wells and icebergs a real surface holds (#55
   }, 300000);
 });
 
+/**
+ * Pixels where each Fast view differs from the real surface over the 1024
+ * window (High: 0 each).
+ */
+const FAST_DIFFERING_PX = { all: 10, resources: 3, rocks: 7 } as const;
+
+/** Pixels where sixty-four Fast 128-pixel tiles differ from one Fast render. */
+const FAST_SEAM_PX_128 = 432;
+
+/**
+ * **The app's Fast setting (#589).** Fast places only the window's own
+ * chunks, with no ring of chunks and no correction margin. Every test above
+ * grades High; these freeze what Fast gives up against the same real surface.
+ */
+describe("the Fast accuracy setting", () => {
+  /**
+   * Frozen per view: pixels where Fast differs from the real surface over
+   * the whole 1024 window, where High differs at none (above).
+   */
+  it.each([
+    ["all", FAST_DIFFERING_PX.all],
+    ["resources", FAST_DIFFERING_PX.resources],
+    ["rocks", FAST_DIFFERING_PX.rocks],
+  ] as const)(
+    "the %s view differs from the real surface at its frozen count",
+    async (view, frozen) => {
+      const terrain = await pngWindowRender("terrain, levers neutral", { view: "terrain" });
+      const fast = await pngWindowRender(`${view}, levers neutral, fast`, {
+        view,
+        accuracy: "fast",
+      });
+      expect(countDiffering(terrainWithGameEntities(terrain, view), fast)).toBe(frozen);
+    },
+    300000,
+  );
+
+  /** Terrain draws no entity, so it is the same picture at either setting. */
+  it("leaves the terrain view as it is", async () => {
+    const e = await engine();
+    const req = { ...PNG_WINDOW, view: "terrain", width: 256, height: 256 } as const;
+    const high = renderThroughWasm(e, req).slice();
+    const fast = renderThroughWasm(e, { ...req, accuracy: "fast" }).slice();
+    expect(fast).toEqual(high);
+  });
+
+  /**
+   * Frozen: the seams. The app's 128-pixel tiles stitch to the whole render
+   * byte for byte at High (above); at Fast they differ at this many pixels.
+   */
+  it("the app's 128-pixel tiles stitch to the whole render to the frozen seam count", async () => {
+    const whole = await pngWindowRender("all, levers neutral, fast", {
+      view: "all",
+      accuracy: "fast",
+    });
+    const e = await engine();
+    const full: ImageBox = {
+      originX: PNG_WINDOW.originX,
+      originY: PNG_WINDOW.originY,
+      width: SIZE,
+      height: SIZE,
+      tilesPerPixel: 1,
+    };
+    const tiles = planTiles(full, 128).map((t) => ({
+      ...t,
+      data: renderThroughWasm(e, {
+        ...PNG_WINDOW,
+        view: "all",
+        accuracy: "fast",
+        originX: t.originX,
+        originY: t.originY,
+        width: t.width,
+        height: t.height,
+      }).slice(),
+    }));
+    expect(tiles).toHaveLength(64);
+    const stitched = stitchTiles(full, tiles);
+    let n = 0;
+    for (let i = 0; i < stitched.length; i += 4) {
+      if (stitched[i] !== whole[i] || stitched[i + 1] !== whole[i + 1]) n++;
+      else if (stitched[i + 2] !== whole[i + 2]) n++;
+    }
+    expect(n).toBe(FAST_SEAM_PX_128);
+  }, 300000);
+});
+
 describe("the wells and icebergs a PACED game holds, for reference only (#589)", () => {
   /**
    * **A reference, not a target. These counts say how far a player's paced

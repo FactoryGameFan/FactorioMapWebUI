@@ -1682,10 +1682,9 @@ jitter draws.
 - **Apply.** Each chunk's queue in queue order, a new entity's map-gen box
   against the placed ones' collision boxes, touching included. A forest
   tree's map-gen box (+-0.8) is twice its collision box. **Chunks apply in
-  COLUMNS order**, x outer and y inner: rows order, which Aquilo and Gleba use,
-  misplaces 6 of the 33,481, every one beside a chunk corner
-  (`docs/noise/entity-generation-NOTES.md`). Aquilo and Gleba were left on
-  rows; their captures could not tell the two apart.
+  COLUMNS order**, x outer and y inner: rows order misplaces 6 of the 33,481,
+  every one beside a chunk corner (`docs/noise/entity-generation-NOTES.md`).
+  Aquilo and Gleba apply in columns order too since #590.
 - **The generator skips noise that cannot place.** A tree at or below 0 never
   places and is alone in its group, so `placement_at` reads 0 for a species
   whose `cap`, cutout or `cheap + max_noise` is already at or below 0, and
@@ -2589,18 +2588,27 @@ record.
 
 ### The ABI
 
-**The request layout is at v2 and is per-planet.** A 56-byte common prefix
+**The request layout is at v3 and is per-planet.** A 64-byte common prefix
 declares `params_bytes`, then a per-planet block follows:
 
 | planet   | block | request |
 | -------- | ----- | ------- |
-| Aquilo   | 128   | 184     |
-| Gleba    | 88    | 144     |
-| Fulgora  | 64    | 120     |
-| Nauvis   | 520   | 576     |
-| Vulcanus | 312   | 368     |
+| Aquilo   | 128   | 192     |
+| Gleba    | 88    | 152     |
+| Fulgora  | 64    | 128     |
+| Nauvis   | 520   | 584     |
+| Vulcanus | 312   | 376     |
 
-**Nauvis is the largest, so `REQUEST_BYTES` is 576.** Do not quote that table
+**v3 added one word to the prefix: `u32 accuracy` at offset 56** (0 = High,
+1 = Fast, see "Fast and High" below), then four bytes of padding so the blocks
+still start on an 8-byte boundary. The prefix went 56 -> 64 and every block
+moved by 8, which is why this one bumped `ABI_VERSION` from 2 to 3 where a
+block growing at its end does not. Any other value is `BadAccuracy` (status
+7). The TypeScript writer defaults an omitted accuracy to High, so every spec
+that builds its own request grades the High render; the app always sends its
+setting.
+
+**Nauvis is the largest, so `REQUEST_BYTES` is 584.** Do not quote that table
 from here - it has gone stale once already, because a block grows whenever an
 overlay lands. The constants are declared in three places that must agree, and
 reading all three at once is both the current answer and the check that they
@@ -2673,8 +2681,9 @@ not `Math.sin`: the game's `sin` is not libm, and a correctly rounded f32 sine
 is one ULP away from it on about 5% of inputs. The bearings feeding it are
 graded against the game on 606 seeds (`test/bearingChain.spec.ts`).
 
-`test/fixtures/wasm-request.v2.json` pins the encoding for all five planets
-(Aquilo, 128 bytes, request 184, and Gleba, 24 bytes, request 80, both added in #454). It is declared under
+`test/fixtures/wasm-request.v3.json` pins the encoding for all five planets
+(Aquilo and Gleba were added in #454; the Nauvis and Gleba arms are Fast and
+the other three High, so it holds both accuracy codes). It is declared under
 `notFixtures` because it is our own ABI rather than Factorio
 ground truth, and its bytes are checked by
 `test/fixtures/verify-wasm-request.py` - **a third implementation, not the
@@ -2709,6 +2718,57 @@ side, with the request edited to agree, passes every value check**, and is
 caught only by asserting the placement halo is symmetric about the pixel box.
 The structural checks (four distinct edges, not inverted, no edge shared between
 the boxes) caught none of the eleven and constrain the FIXTURE.
+
+### Fast and High (#589)
+
+The app's preview has one global setting beside it, **Accuracy: Fast / High**,
+Fast by default, kept in `src/store/ui.ts` under `fmw.accuracy` and saved at
+once like the Debug flag. It crosses the boundary as the prefix's `accuracy`
+word, so every planet and view gets it, and the preview re-renders when it
+changes.
+
+**Only the real-surface entity paths read it**: Gleba's `trees`, `resources`,
+`cliffs`, `enemies` and `all`, Aquilo's `resources`, `rocks` and `all`, and
+Nauvis's `trees`, `rocks` and `all` (#16 slice 1), at one tile per pixel (`RealSurfaceReach` in `crates/fmw-wasm/src/render.rs`).
+Terrain and every other view draw the same pixels at either setting; the
+parity specs check terrain is byte-identical.
+
+- **High** is the graded render, unchanged: the window's chunks plus the
+  planet's ring of chunks, corrected with its margin, so a worker tile stitches
+  to the whole render byte for byte. Every parity spec grades High.
+- **Fast** places the window's own chunks only, with no ring and no correction
+  margin. Tile correction is 65 to 97% of an entity tile's time (the apply step
+  about 1%), and the ring and margin make a tile correct about 2.9 times its
+  own area, so dropping them roughly halves a render.
+
+What Fast gives up, frozen in the parity specs against the same real-surface
+fixtures (1024 window, seed 123456), with High beside it:
+
+| planet, view                   | Fast px | High px |
+| ------------------------------ | ------: | ------: |
+| Gleba `all`, map a player gets |   1,730 |       5 |
+| Aquilo `all`                   |      10 |       0 |
+| Aquilo `resources`             |       3 |       0 |
+| Aquilo `rocks`                 |       7 |       0 |
+| Nauvis `trees`, trees arm      |     307 |       0 |
+| Nauvis `rocks`, trees arm      |      35 |       0 |
+| Nauvis `all`, trees arm        |     329 |       0 |
+| Nauvis `trees`, default map    |   3,341 |   3,040 |
+
+And the seams: cut into the app's tiles, a Fast render no longer stitches to
+the whole Fast render. Gleba's sixteen 256-pixel tiles differ from it at
+2,177 pixels (0.21%), Aquilo's sixty-four 128-pixel tiles at 432 (0.04%),
+and Nauvis's sixteen 256-pixel tiles at 1,273 (`trees`) and 155 (`rocks`).
+High stitches to 0 on all three.
+
+Two planted breaks check the setting is load-bearing in both directions:
+Fast running High's reach turns all six Fast counts red (each falls to High's
+number), and High running Fast's turns the High parity specs red.
+
+The note under the preview says why a real map can still differ: entities
+match the map as the game first generates it, and exploring in a different
+order can change some of them (#589's measurements). It shows on every view
+that draws entities, not on terrain or elevation.
 
 ### The cutover, and why an early render is not a bug
 

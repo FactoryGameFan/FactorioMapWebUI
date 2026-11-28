@@ -8,7 +8,7 @@
  * - the module exports `request_bytes()` and `abi_version()`, and
  *   {@link encodeRenderRequest} refuses to write against a module that
  *   disagrees with the constants here;
- * - a committed round-trip fixture (`test/fixtures/wasm-request.v2.json`) pins
+ * - a committed round-trip fixture (`test/fixtures/wasm-request.v3.json`) pins
  *   the exact bytes of a known request of each planet's shape, so neither side
  *   can move a field without the other going red;
  * - every rejection has its own status code, so a mismatch says which kind.
@@ -22,7 +22,13 @@
  * trig values baked in. Vulcanus needs 31 more `f64`, and Nauvis will need its
  * own set again, so the reserved word became `params_bytes` and each planet
  * declares its own block. A Fulgora request was 104 bytes until #363 added the
- * two scrap sliders, and is 120 now.
+ * two scrap sliders, and 120 after.
+ *
+ * ## v3 adds the accuracy word
+ *
+ * A `u32 accuracy` at offset 56 (0 = High, 1 = Fast) and four bytes of
+ * padding, so the prefix is 64 bytes and every planet block starts 8 bytes
+ * later than at v2. A Fulgora request is 128 bytes now.
  */
 
 import { f32 } from "../eval/f32";
@@ -33,10 +39,27 @@ import { gameCos, gameSin } from "../gameTrig";
 export const MAGIC = 0x52574d46;
 
 /** Must equal `fmw_wasm::abi::ABI_VERSION`. Bump both together, never one. */
-export const ABI_VERSION = 2;
+export const ABI_VERSION = 3;
 
 /** Must equal `fmw_wasm::abi::COMMON_BYTES`. */
-export const COMMON_BYTES = 56;
+export const COMMON_BYTES = 64;
+
+/** Must equal `fmw_wasm::abi::ACCURACY_OFFSET`. */
+export const ACCURACY_OFFSET = 56;
+
+/**
+ * The `accuracy` codes. Mirrors `fmw_wasm::abi::Accuracy`.
+ *
+ * High is the graded real-surface render. Fast drops the ring of chunks and
+ * the correction margin around the window, which roughly halves an entity
+ * render, at the cost of entities and tiles near the window's edge. Only the
+ * real-surface entity views read it; every other view draws the same pixels
+ * at either setting.
+ */
+export const ACCURACY = { high: 0, fast: 1 } as const;
+
+/** One of the two accuracy settings. */
+export type Accuracy = keyof typeof ACCURACY;
 
 /** Must equal `fmw_wasm::abi::FULGORA_PARAMS_BYTES`. */
 export const FULGORA_PARAMS_BYTES = 64;
@@ -137,6 +160,7 @@ export const STATUS: Record<number, string> = {
   4: "unsupported planet or view",
   5: "output too large",
   6: "params length disagrees with the planet",
+  7: "accuracy is neither high nor fast",
 };
 
 /** What every request carries, whatever planet it is for. */
@@ -150,6 +174,12 @@ interface CommonRenderRequest {
   readonly originX: number;
   readonly originY: number;
   readonly tilesPerPixel: number;
+  /**
+   * Fast or High. **Defaults to High**, the graded render, so every spec that
+   * omits it grades what it always graded. The app always sends its own
+   * setting, whose default is Fast (`src/store/ui.ts`).
+   */
+  readonly accuracy?: Accuracy;
 }
 
 export interface FulgoraRenderRequest extends CommonRenderRequest {
@@ -546,7 +576,7 @@ export function aquiloBearingTrig(seed0: number): { sin: number; cos: number }[]
  * Write a request into `target`, returning the bytes written.
  *
  * The return value is the LENGTH of this request, not the buffer's capacity -
- * a Fulgora request is 120 bytes and a Vulcanus one is 368, and the module is
+ * a Fulgora request is 128 bytes and a Vulcanus one is 376, and the module is
  * handed the length so it can check the declared block against what arrived.
  */
 export function encodeRenderRequest(target: Uint8Array, req: WasmRenderRequest): number {
@@ -585,6 +615,14 @@ export function encodeRenderRequest(target: Uint8Array, req: WasmRenderRequest):
   view.setFloat64(32, req.originX, true);
   view.setFloat64(40, req.originY, true);
   view.setFloat64(48, req.tilesPerPixel, true);
+  const accuracy = req.accuracy ?? "high";
+  if (!Object.hasOwn(ACCURACY, accuracy)) {
+    throw new Error(`unknown accuracy ${String(accuracy)} in render request`);
+  }
+  view.setUint32(ACCURACY_OFFSET, ACCURACY[accuracy], true);
+  // The padding word after it, written so a reused buffer cannot leak a
+  // previous request's bytes into it.
+  view.setUint32(ACCURACY_OFFSET + 4, 0, true);
 
   if (planet === "vulcanus") {
     writeVulcanusParams(view, req as VulcanusRenderRequest);

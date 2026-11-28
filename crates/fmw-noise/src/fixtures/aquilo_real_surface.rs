@@ -343,7 +343,14 @@ fn aquilo_window_replay_against(
     let fx = load_captured_at(capture, "2.1.23");
     assert_eq!(fx.get("surfaceSeed").as_f64(), f64::from(SEED));
     let stack = neutral_stack();
-    let surface = real_surface_window(&stack, origin, size, ring, 0);
+    let surface = real_surface_window(
+        &stack,
+        origin,
+        size,
+        ring,
+        AQUILO_CORRECTION_MARGIN_CHUNKS,
+        0,
+    );
     let ours: BTreeSet<Named> = surface
         .placed
         .iter()
@@ -397,7 +404,7 @@ fn aquilo_window_ordered(
     use crate::placement::aquilo::{apply, queue_chunks, real_surface_window};
     let fx = load_captured_at(AQUILO_REAL_ENTITIES, "2.1.23");
     let stack = neutral_stack();
-    let surface = real_surface_window(&stack, origin, size, 1, 0);
+    let surface = real_surface_window(&stack, origin, size, 1, AQUILO_CORRECTION_MARGIN_CHUNKS, 0);
     let (ax, ay) = surface.area_origin;
     let (aw, ah) = surface.area_size;
     let chunks = order((ax / 32, (ax + aw) / 32 - 1), (ay / 32, (ay + ah) / 32 - 1));
