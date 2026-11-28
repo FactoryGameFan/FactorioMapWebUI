@@ -967,11 +967,16 @@ game. Its preview rule (no apply step) is what this slice does NOT copy.
   has); stone only on land (`resource`, which wetland and the lake carry).
   So the stream reads the corrected tiles, and the raw argmax is not good
   enough: on it the whole window matched 3,546 of 5,193.
-- **Apply.** Each chunk's queue in order, chunks row-major, dropping an entity
-  whose box meets (touching included) one already placed on a shared layer.
-  Stromatolites block stromatolites; stone blocks stone; the two never share
-  a layer. Columns order gave the same 5,193, so this capture does not tell
-  the two orders apart; rows is what Aquilo measured.
+- **Apply.** Each chunk's queue in order, chunks in columns order (x outer, y
+  inner), dropping an entity whose box meets (touching included) one already
+  placed on a shared layer. Stromatolites block stromatolites; stone blocks
+  stone; the two never share a layer. Rows order gives the same 5,193, so this
+  capture does not tell the two orders apart. The order is columns because
+  #589 watched the game finish one big request that way (1,173 of 1,173 chunks
+  on Nauvis, Gleba and Aquilo). Until then it was rows, chosen because Aquilo's
+  #492 measured rows against a spiral and the reverse order. The rows order
+  stays as a test control (`gleba_entity_replay_rows_order_control`), green on
+  this capture, which is a gap in the grade and not a claim about the game.
 - **The render** (`render_gleba_entities`) generates the window's chunks plus
   one ring, on the corrected tiles of all of them, and paints each entity
   over the tiles `floor(left)` to `ceil(right) - 1` in its map colour:
@@ -1255,7 +1260,7 @@ On this surface the plants differ from the default map's by 1 water-cane and
 - **Cliffs block entities.** Each chunk applies its cliffs before its
   entities, so a plant or stromatolite whose box meets a standing cliff's
   oriented box, on a shared layer, is not placed. The port blocks with the
-  cliffs of the entity's own chunk and earlier ones in row-major order; all
+  cliffs of the entity's own chunk and earlier ones in columns order (#589); all
   cliffs, or touching boxes too, scored the same, so this capture does not
   tell those apart.
 - **Paint.** Solid `map_color` {144, 119, 87}, after the tree blend and before
@@ -1970,7 +1975,7 @@ and the extra windows were added beside it rather than accepting the constants.
 are now a reference (2026-11-26, see "Aquilo against a real surface" below).**
 Before that the terrain gap to the preview was 0 of 1,048,576, and since #492
 the composite's was too, inside a 4-pixel border. The spec is
-`test/wasmAquiloRenderParity.spec.ts` (32 tests since #553, 27 since the real-surface change, 24 since #492, 26 before: the
+`test/wasmAquiloRenderParity.spec.ts` (37 tests since #589, 32 since #553, 27 since the real-surface change, 24 since #492, 26 before: the
 per-colour fingerprint and the halo-radius check went. About 17 to 20 seconds on
 tealc, about 1.5 times Fulgora's). All of it uses the derived surface seed 3111923328
 for map seed 123456, and the window is -512 to 511 at one tile per pixel.
@@ -2019,8 +2024,9 @@ for map seed 123456, and the window is -512 to 511 at one tile per pixel.
   `fixtures.rs`). That replay needs the game's own land, because a real
   surface runs tile correction and moves the shore, and the preview does not.
   It also applies entity collision, which the preview skips. Two of its apply
-  rules (touching boxes collide; chunks apply row-major) were measured, and
-  the touching rule has a control that fails without it.
+  rules (touching boxes collide; chunks apply in columns order) were measured,
+  and the touching rule has a control that fails without it. The touching rule
+  came from #492; the order from #589 (see the Apply bullet below).
 - **The footprint is 7 outside when grown by 1 pixel, not 0.** All 7 are
   iceberg edge pixels. A huge iceberg is 3.7 by 2.5 tiles and the game draws it
   that wide, so an edge can sit two pixels from the tile it was rolled on.
@@ -2196,16 +2202,17 @@ Gleba's recipe):
   lands. On the 640 surface (`oracle-aquilo-surface`) the replay on our
   corrected tiles places the game's 209 of 209; on the raw argmax it places
   222, 86 of them the game's.
-- **Apply.** Each chunk's queue in queue order, chunks row-major, dropping an
-  entity whose map-gen box meets an already placed one on a shared layer,
-  touching included (both rules measured in #492). Wells carry `{resource}`
+- **Apply.** Each chunk's queue in queue order, chunks in columns order (x
+  outer, y inner), dropping an entity whose map-gen box meets an already
+  placed one on a shared layer, touching included (the touching rule measured
+  in #492, the order in #589). Wells carry `{resource}`
   and icebergs `{item, object, player, water_tile}`, so wells block wells,
   icebergs block icebergs, and the two never meet.
 - **The render** (`render_aquilo_entities` through
   `placement::aquilo::real_surface_window`) corrects the tiles of the
   window's chunks plus one ring (`AQUILO_ENTITY_RING_CHUNKS`), with the usual
   correction margin read past that, generates every chunk of that area on
-  them and applies it row-major. A tile outside the area blocks an iceberg.
+  them and applies it in columns order. A tile outside the area blocks an iceberg.
   The fields correction evaluates are kept for the generator, as before, now
   up to 324 chunks (a 512-pixel tile and its ring).
 - **Paint.** Each entity over the tiles `floor(left)` to `ceil(right) - 1`,
@@ -2233,6 +2240,9 @@ Gleba's recipe):
 | `test/wasmAquiloRenderParity.spec.ts` | `all`, `resources`, `rocks` against the fixture's entities painted on our terrain | 0 of 1,048,576 each |
 | same | the app's 128-pixel tiles stitched against the whole `all` render | byte for byte |
 | same | the full preview PNG, a reference: entity pixels, and tiles where both show one | 5,692 against our 4,716; 1,036 |
+| same | the paced capture (#589), a reference: pixels differing in `all`, `resources`, `rocks`; and the forced grade still 0 | 140, 45, 95; 0 |
+| `aquilo_entities_against_the_unforced_reference` | the paced capture, a reference: spawn, lithium and a 160 x 160 window west of spawn (matched, ours, game); the same window against the forced capture | (69, 69, 69), (43, 43, 43), (28, 41, 40); (41, 41, 41) |
+| `aquilo_entities_whole_window_unforced_reference` (ignored, about 8 s release) | the whole window against the paced capture, a reference | 616 of 634, 635 drawn |
 
 The `aquilo:render` digests: 11 of the 14 rows moved; the two terrain rows
 and "slider fluorine vent frequency | all" did not.
@@ -2246,12 +2256,17 @@ and "slider fluorine vent frequency | all" did not.
 | raw tiles in the stream | `all` 1,960, `resources` 338, `rocks` 1,685; windows (11, 71), (19, 45); whole window 345 of 650 |
 | `AQUILO_ENTITY_RING_CHUNKS` at 0 | `all` 10, `resources` 3, `rocks` 7, and the 128-pixel tiles no longer stitch (the Rust tests pass their ring explicitly, so only the spec sees this one) |
 | paint order reversed | `all` 72 pixels, and the overlap test (an iceberg over crude oil) |
-| chunks applied in columns order instead of rows | **nothing**: every test stays green |
+| chunks applied in rows order instead of columns | **nothing**: every test stays green |
 
 The last row is a gap, stated rather than hidden: neither this capture nor
-the 640 one tells row-major from column-major, as on Gleba. Row-major stays
-because #492 measured it against a spiral and the reverse order, not because
-anything here grades it against columns.
+the 640 one tells row-major from column-major, as on Gleba. Columns order is
+what the shipped path uses because #589 measured the game finishing one big
+request that way (1,173 of 1,173 chunks on Nauvis, Gleba and Aquilo). Before
+#589 the path used rows, chosen because #492 measured it against a spiral and
+the reverse order. Nothing here grades the order: `rows` stays as a test
+control (`aquilo_entity_replay_rows_order_control`, and a rows line in the
+ignored whole-window test), green on every capture, so the grade could not
+catch the order being wrong.
 
 **What is still not drawn: the wells' tile rewrite.** Each well's
 `created_effect` spawns two explosions whose `set-tile` effects turn nearby
@@ -2259,7 +2274,30 @@ water into snow and ice. On the default window that rewrites 2,756 tiles,
 2,120 of them outside every well's 3 x 3 footprint, up to 5 tiles from a
 well. The outer explosion is a `cluster` of seven at a random distance, from
 the surface's own random generator (read from the Lua, not traced), so a
-tile of the preview cannot reproduce it. It moves no entity.
+tile of the preview cannot reproduce it. It moves no entity in the forced
+capture.
+
+**A paced game differs near the wells (#589, 2026-11-28).** The fixture above
+is one big forced request. A real game queues the request and the engine
+finishes it over ticks, chunk by chunk in columns order, so a later chunk's
+queue sees the tiles an earlier well's explosions rewrote and the iceberg and
+crude-oil draws shift. Captured that way (`FMW_UNFORCED=1` in
+`scripts/probes/aquilo-real-surface-entities`, fixture
+`oracle-aquilo-real-surface-entities-unforced.seed123456.json`), the map is
+deterministic and equals the forced one exactly once the wells' rewrite is
+removed. A real player's Aquilo therefore differs from the preview near wells:
+against the paced capture 616 of 634 window entities match with 635 drawn (18
+missing, 19 extra, about 3%), 2,797 tiles are rewritten, and the views differ
+by 140 (`all`), 45 (`resources`) and 95 (`rocks`) pixels of 1,048,576. A player
+who explores on foot differs more: #589 measured 95 (one chunk at a time) to
+122 (a walker) of 637. **This is a REFERENCE, not a target**: the engine draws
+the forced map, the forced grade stays exact, and the paced numbers are frozen
+only to show the distance (`test/wasmAquiloRenderParity.spec.ts`, "a PACED
+game"; `aquilo_entities_against_the_unforced_reference`, and the ignored
+`aquilo_entities_whole_window_unforced_reference`, in
+`crates/fmw-noise/src/fixtures/aquilo_real_surface.rs`). A moved count means
+the engine changed, not that the reference is wrong; do not bend the engine to
+raise it. `docs/noise/aquilo-NOTES.md` has the table.
 
 **What it costs** (the app's own preview, Aquilo at seed 123456, `?dev=1`,
 the panel's elapsed-ms readout after a warm-up render; the same production

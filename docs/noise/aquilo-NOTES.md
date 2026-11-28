@@ -379,6 +379,52 @@ surface at every pixel. What a player's map has that the engine still does not
 draw is the wells' tile rewrite: 2,756 tiles of that window, up to 5 tiles
 from a well, from a random `cluster` of `set-tile` explosions.
 
+### A paced game differs near the wells (#589, 2026-11-28)
+
+The fixture above was captured with one big FORCED request. A real game forces
+nothing: it queues the request and the engine finishes it over ticks. Captured
+that way over the same window and surface
+(`oracle-aquilo-real-surface-entities-unforced`, `FMW_UNFORCED=1` in
+`scripts/probes/aquilo-real-surface-entities`: a save, then ticks through
+`factorio --benchmark`), the map is deterministic (two runs are byte-identical)
+and differs from the forced one **only through the wells' tile rewrite**, the
+random snow and ice explosions. Both captures were also taken with the rewrite
+removed from the three wells, and then paced equals forced exactly (the probe
+asserts it before it writes).
+
+Paced, chunks finish one after another in columns order, so a later chunk's
+queue sees the tiles an earlier well rewrote. That shifts the iceberg and
+crude-oil draws near the wells.
+
+| over -512..511 | forced capture | paced capture |
+| --- | ---: | ---: |
+| entities | 635 | 634 |
+| crude oil / brine / vent / big / huge | 60 / 51 / 16 / 460 / 48 | 59 / 51 / 16 / 460 / 48 |
+| tiles the wells rewrite | 2,756 | 2,797 |
+
+- **Entities.** The shipped render draws the forced map, so against the paced
+  capture 616 of the game's 634 are ours and 635 are drawn: 18 missing, 19
+  extra, about 3% of the entities. The windows far from the wells are exact
+  (spawn 69 of 69, lithium 43 of 43); a 160 x 160 window west of spawn with a
+  lithium field and a well scores 28 of 40, with 41 drawn.
+- **Pixels.** Our terrain with the paced game's entities painted on it differs
+  from our views at 140 pixels in `all`, 45 in `resources` and 95 in `rocks`,
+  of 1,048,576.
+- **Tiles.** The paced and the effect-free tiles differ at 2,797 tiles, all of
+  them from the rewrite, which the engine does not draw.
+- **A player who explores differs more.** The research behind this (#589)
+  measured a one-chunk-at-a-time queue at 95 and a player-like walker at 122
+  of 637 Aquilo entities differing, because the order is then not columns.
+
+**This is a reference, not a target.** The engine draws the forced map and the
+forced capture stays the grade (635 of 635, 0 pixels). The paced numbers are
+frozen only to say how far a player's map sits from the preview, in
+`test/wasmAquiloRenderParity.spec.ts` ("a PACED game", pixels and fixture
+overlap) and `aquilo_entities_against_the_unforced_reference` and
+`aquilo_entities_whole_window_unforced_reference` in
+`crates/fmw-noise/src/fixtures/aquilo_real_surface.rs`. Do not bend the engine
+to raise them: the explosions are random and the engine cannot reproduce them.
+
 ## Other measured facts
 
 - The thin spots in tier 1: where a spot field is above 0 beyond the starting
