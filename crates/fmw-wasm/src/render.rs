@@ -85,7 +85,8 @@ use fmw_noise::rocks::vulcanus_placement::VulcanusRockPlacement;
 use fmw_noise::tiles::fulgora_catalog::FulgoraTile;
 use fmw_noise::tiles::nauvis_catalog::{NauvisTile, NauvisTileCatalog};
 use fmw_noise::tiles::nauvis_correction::{
-    nauvis_corrected_tiles, nauvis_corrected_tiles_reading_out, NAUVIS_CORRECTION_MARGIN_CHUNKS,
+    nauvis_corrected_tiles, nauvis_corrected_tiles_keeping, nauvis_corrected_tiles_reading_out,
+    KeptClimate, NAUVIS_CORRECTION_MARGIN_CHUNKS,
 };
 use fmw_noise::tiles::nauvis_resolve::{is_water_tile, nauvis_tile};
 use fmw_noise::tiles::vulcanus_catalog::VulcanusTile;
@@ -1440,6 +1441,11 @@ impl NauvisTerrainGrid {
     }
 }
 
+/// The most chunks a Nauvis real-surface render keeps the climate for
+/// (`KeptClimate`, 24 bytes a tile, so about 8 MB at the cap). Sized, as
+/// Gleba's and Aquilo's are, to the app's largest worker tile with its ring.
+const NAUVIS_KEPT_CHUNKS_MAX: i64 = 324;
+
 /// Nauvis's fish, rocks and trees as a REAL surface places them (#16), for a
 /// window at one tile per pixel on a whole-tile origin.
 ///
@@ -1481,13 +1487,23 @@ impl NauvisRealSurface {
         let cy = (y0.div_euclid(32) - ring, (y0 + h - 1).div_euclid(32) + ring);
         let (ox, oy) = (cx.0 * 32, cy.0 * 32);
         let (aw, ah) = ((cx.1 - cx.0 + 1) * 32, (cy.1 - cy.0 + 1) * 32);
+        // Correction reads `moisture_nauvis` and `aux_nauvis` at every land
+        // tile of these chunks, and the rock and tree fields read the same
+        // two at the same tiles, so keep them rather than evaluate them
+        // twice, as Gleba and Aquilo keep theirs. Capped the same way; above
+        // the cap the fields evaluate their own (the output is the same).
+        let chunks = (cx.1 - cx.0 + 1) * (cy.1 - cy.0 + 1);
+        #[allow(clippy::cast_possible_truncation)]
+        let mut kept = (chunks <= NAUVIS_KEPT_CHUNKS_MAX)
+            .then(|| KeptClimate::new((cx.0 as i32, cx.1 as i32), (cy.0 as i32, cy.1 as i32)));
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let tiles = nauvis_corrected_tiles(
+        let tiles = nauvis_corrected_tiles_keeping(
             stack,
             catalog,
             (ox as i32, oy as i32),
             (aw as u32, ah as u32),
             reach.margin,
+            kept.as_mut(),
         );
 
         let mut tree_params = TreeFieldParams::defaults(ctx.seed0);
@@ -1525,6 +1541,7 @@ impl NauvisRealSurface {
             trees: &trees,
             rocks: &rocks,
             exact: false,
+            climate: kept.as_ref(),
         };
         #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
         let at = |tx: i64, ty: i64| {

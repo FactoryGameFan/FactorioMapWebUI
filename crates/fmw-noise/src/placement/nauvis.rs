@@ -78,6 +78,7 @@ use super::roll::{CHUNK, TILES_PER_CHUNK};
 use crate::at::At;
 use crate::rocks::field::{NauvisRockFields, RockProbabilities};
 use crate::tiles::nauvis_catalog::NauvisTile;
+use crate::tiles::nauvis_correction::KeptClimate;
 use crate::tiles::nauvis_resolve::is_water_tile;
 use crate::trees::entities::{NauvisTreeProbabilities, NAUVIS_TREES};
 use std::collections::BTreeMap;
@@ -311,6 +312,11 @@ pub struct NauvisEntityFields<'a> {
     /// can place ([`NauvisTreeProbabilities::placement_at`]). The two place
     /// the same entities; a control.
     pub exact: bool,
+    /// The climate the tile pass already read at each land tile, if kept
+    /// (`tiles::nauvis_correction::KeptClimate`). The fields read it rather
+    /// than evaluating `moisture_nauvis` and `aux_nauvis` again; the values,
+    /// and so the entities, are the same.
+    pub climate: Option<&'a KeptClimate>,
 }
 
 /// One chunk's generator inputs: the corrected tiles, and the probabilities at
@@ -352,6 +358,11 @@ impl<'a> NauvisChunkInputs<'a> {
     fn at(tx: i64, ty: i64) -> At {
         At::tile(tx as i32, ty as i32)
     }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn kept(kept: Option<&KeptClimate>, tx: i64, ty: i64) -> Option<(f64, f64)> {
+        kept.and_then(|k| k.get(tx as i32, ty as i32))
+    }
 }
 
 impl ChunkInputs for NauvisChunkInputs<'_> {
@@ -360,9 +371,10 @@ impl ChunkInputs for NauvisChunkInputs<'_> {
         match proto {
             FISH => f64::from(0.01f32),
             HUGE_ROCK | BIG_ROCK | BIG_SAND_ROCK => {
-                let rocks = self.fields.rocks;
-                let p =
-                    *self.rocks[i].get_or_insert_with(|| rocks.probabilities_at(Self::at(tx, ty)));
+                let (rocks, kept) = (self.fields.rocks, self.fields.climate);
+                let p = *self.rocks[i].get_or_insert_with(|| {
+                    rocks.probabilities_with(Self::at(tx, ty), Self::kept(kept, tx, ty))
+                });
                 match proto {
                     HUGE_ROCK => p.huge,
                     BIG_ROCK => p.big,
@@ -370,12 +382,14 @@ impl ChunkInputs for NauvisChunkInputs<'_> {
                 }
             }
             _ => {
-                let (trees, exact) = (self.fields.trees, self.fields.exact);
+                let (trees, exact, kept) =
+                    (self.fields.trees, self.fields.exact, self.fields.climate);
                 self.trees[i].get_or_insert_with(|| {
                     if exact {
                         trees.all_at(Self::at(tx, ty))
                     } else {
-                        trees.placement_at(Self::at(tx, ty))
+                        let moisture = Self::kept(kept, tx, ty).map(|(m, _)| m);
+                        trees.placement_with(Self::at(tx, ty), moisture)
                     }
                 })[proto - FIRST_TREE]
             }

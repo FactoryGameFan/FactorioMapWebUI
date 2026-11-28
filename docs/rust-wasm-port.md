@@ -1792,6 +1792,27 @@ past it. The tiles still stitched.
 **The module** is 579,116 bytes against `main`'s 560,416 (+18,700): the
 dead-tree expressions, the generator inputs and the paint.
 
+**The fields reuse the tile pass's climate (2026-11-28).** Tile correction
+resolves every land tile through `moisture_nauvis` and `aux_nauvis`, and the
+rock fields read both at the same tiles, the tree fields the moisture. So the
+render keeps them (`KeptClimate` in `tiles::nauvis_correction`, capped at 324
+chunks like Gleba's `KeptInputs` and Aquilo's `KeptFields`), and the generator
+reads them instead of evaluating them again. Water has none (the early-out
+reads neither), and the fields evaluate their own there and above the cap.
+Every frozen count, digest and pixel is unchanged in both modes;
+`the_kept_climate_is_the_one_the_entity_fields_read` holds it bit for bit over
+the coast window (54,488 land tiles), and goes red with the two values
+swapped. What it saved, same bench as above, median of 7, interleaved:
+
+| view | High before | High after | Fast before | Fast after |
+| --- | ---: | ---: | ---: | ---: |
+| `trees` | 985 ms | 878 ms | 531 ms | 462 ms |
+| `rocks` | 986 ms | 868 ms | 524 ms | 460 ms |
+| `all` | 1,213 ms | 1,082 ms | 747 ms | 665 ms |
+
+About 11 to 13% at either setting. Temperature is the trees' other climate
+input; the tile pass does not read it, so it is not kept.
+
 ### Fulgora: the terrain view, graded against a real surface
 
 Fulgora's terrain now matches `get_tile` on a REAL surface at every one of

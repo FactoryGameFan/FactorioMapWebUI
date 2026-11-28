@@ -152,6 +152,14 @@ impl<'a> NauvisTreeProbabilities<'a> {
     /// and the replay hold it to the exact path.
     #[must_use]
     pub fn placement_at(&self, at: At) -> [f64; 20] {
+        self.placement_with(at, None)
+    }
+
+    /// [`Self::placement_at`], reading the moisture from `moisture` when given
+    /// (the value the tile pass already read at `at`) rather than evaluating
+    /// it.
+    #[must_use]
+    pub fn placement_with(&self, at: At, moisture: Option<f64>) -> [f64; 20] {
         let small_noise = self.fields.small_noise_at(at);
         let cutout_faded = self.fields.cutout_faded_from(small_noise, at);
         if cutout_faded <= 0.0 {
@@ -159,7 +167,7 @@ impl<'a> NauvisTreeProbabilities<'a> {
         }
         let t = TreeTerms {
             temperature: self.fields.temperature_at(at),
-            moisture: self.fields.moisture_at(at),
+            moisture: moisture.unwrap_or_else(|| self.fields.moisture_at(at)),
             distance_term: self.fields.distance_term_at(at),
             small_noise,
             small_term: TreeFields::small_term(small_noise),
