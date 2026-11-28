@@ -19,6 +19,8 @@ import { planTiles, stitchTiles, type ImageBox } from "../src/noise/preview/tili
 import { compileEngine, instantiateEngine, renderThroughWasm } from "../src/noise/wasm/engine";
 import {
   ABI_VERSION,
+  ACCURACY,
+  ACCURACY_OFFSET,
   COMMON_BYTES,
   encodeRenderRequest,
   AQUILO_PARAMS_BYTES,
@@ -28,6 +30,7 @@ import {
   REQUEST_BYTES,
   NAUVIS_PARAMS_BYTES,
   PLANET,
+  STATUS,
   VULCANUS_PARAMS_BYTES,
   type WasmRenderRequest,
 } from "../src/noise/wasm/request";
@@ -280,7 +283,7 @@ describe("the request encoding is pinned on both sides", () => {
    * the layout goes red instead of silently agreeing with itself.
    */
   it("writes exactly the committed bytes for a known request of each planet", async () => {
-    const fixture = (await import("./fixtures/wasm-request.v2.json")).default;
+    const fixture = (await import("./fixtures/wasm-request.v3.json")).default;
     expect(fixture.magic).toBe(MAGIC);
     expect(fixture.abiVersion).toBe(ABI_VERSION);
     expect(fixture.commonBytes).toBe(COMMON_BYTES);
@@ -300,7 +303,7 @@ describe("the request encoding is pinned on both sides", () => {
   });
 
   /**
-   * A Fulgora request is 120 bytes and a Vulcanus one is 368, so the encoder
+   * A Fulgora request is 128 bytes and a Vulcanus one is 376, so the encoder
    * returns a LENGTH rather than the buffer's capacity.
    *
    * Asserted because v1 had one size and the two were interchangeable there;
@@ -308,39 +311,43 @@ describe("the request encoding is pinned on both sides", () => {
    * every request, which is now only true of the largest one.
    */
   it("returns each planet's own request length, not the buffer capacity", async () => {
-    const fixture = (await import("./fixtures/wasm-request.v2.json")).default;
+    const fixture = (await import("./fixtures/wasm-request.v3.json")).default;
     expect(fixture.fulgora.totalBytes).toBe(COMMON_BYTES + FULGORA_PARAMS_BYTES);
     expect(fixture.vulcanus.totalBytes).toBe(COMMON_BYTES + VULCANUS_PARAMS_BYTES);
     expect(fixture.nauvis.totalBytes).toBe(COMMON_BYTES + NAUVIS_PARAMS_BYTES);
-    // Aquilo's block is 128 bytes, so its request is 184 - smaller than
-    // Vulcanus's, so `REQUEST_BYTES` stays Nauvis's 576.
+    // v3's prefix is 64 bytes (56 at v2), so every request below is 8
+    // bytes longer than it was at v2.
+    expect(COMMON_BYTES).toBe(64);
+    // Aquilo's block is 128 bytes, so its request is 192 - smaller than
+    // Vulcanus's, so `REQUEST_BYTES` stays Nauvis's 584.
     expect(fixture.aquilo.totalBytes).toBe(COMMON_BYTES + AQUILO_PARAMS_BYTES);
-    expect(fixture.aquilo.totalBytes).toBe(184);
+    expect(fixture.aquilo.totalBytes).toBe(192);
     // Gleba's block is eleven levers (three terrain, the gleba_stone control
     // the stone overlay reads, the plants' size, the cliff control's
     // frequency and size, then the enemy control's), 88 bytes, so its
-    // request is 144.
+    // request is 152.
     expect(fixture.gleba.totalBytes).toBe(COMMON_BYTES + GLEBA_PARAMS_BYTES);
-    expect(fixture.gleba.totalBytes).toBe(144);
+    expect(fixture.gleba.totalBytes).toBe(152);
     // Nauvis is the LARGEST now, at 576 - the resource overlay's eighteen
     // per-resource levers took it past Vulcanus's 368, and #227's
     // starting-point block (a count plus eight `[x, y]` pairs) grew it again so
     // a moved spawn no longer falls back to the TypeScript renderer. It has
     // been 120, 152, 200, 216, 288 and 432 as each overlay grew that block, and
-    // 8 bytes more (568 -> 576) when the starting-area radius was appended.
+    // 8 bytes more (568 -> 576) when the starting-area radius was appended,
+    // and 584 with v3's 8-byte longer prefix.
     //
     // So `REQUEST_BYTES` is Nauvis's, not Vulcanus's, and this is the first
     // time it has moved since the v2 split. The three assertions below say
     // that in the form that cannot go stale: the capacity is whichever block
     // is biggest, and every planet fits inside it.
-    expect(fixture.nauvis.totalBytes).toBe(576);
+    expect(fixture.nauvis.totalBytes).toBe(584);
     expect(REQUEST_BYTES).toBe(fixture.nauvis.totalBytes);
     expect(REQUEST_BYTES).toBeGreaterThan(fixture.vulcanus.totalBytes);
     expect(REQUEST_BYTES).toBeGreaterThan(fixture.aquilo.totalBytes);
     // Fulgora's block moved for the first time since v1: 48 to 64 bytes, so
-    // 104 to 120, when #363 appended the two scrap sliders. It is still the
-    // smallest of the three by a wide margin.
-    expect(fixture.fulgora.totalBytes).toBe(120);
+    // 104 to 120, when #363 appended the two scrap sliders, and 128 at v3.
+    // It is still the smallest of the three by a wide margin.
+    expect(fixture.fulgora.totalBytes).toBe(128);
     expect(REQUEST_BYTES).toBeGreaterThan(fixture.fulgora.totalBytes);
   });
 
@@ -358,7 +365,7 @@ describe("the request encoding is pinned on both sides", () => {
     } as const;
     const buf = new Uint8Array(REQUEST_BYTES);
     // Control: the same request with a known planet encodes.
-    expect(encodeRenderRequest(buf, fulgoraReq)).toBe(120);
+    expect(encodeRenderRequest(buf, fulgoraReq)).toBe(128);
     expect(() => encodeRenderRequest(buf, { ...fulgoraReq, planet: "venus" } as never)).toThrow(
       /unknown planet venus/,
     );
@@ -397,7 +404,7 @@ describe("the request encoding is pinned on both sides", () => {
 
   it("refuses a target buffer too small to hold the request", () => {
     expect(() =>
-      encodeRenderRequest(new Uint8Array(119), {
+      encodeRenderRequest(new Uint8Array(127), {
         planet: "fulgora",
         seed0: 1,
         width: 1,
@@ -408,12 +415,12 @@ describe("the request encoding is pinned on both sides", () => {
         islandsFrequency: 1,
         islandsSize: 1,
       }),
-    ).toThrow(/fulgora request needs 120 bytes/);
+    ).toThrow(/fulgora request needs 128 bytes/);
 
     // A Vulcanus request does not fit in a buffer that a Fulgora one does, and
     // the message says which planet - the whole point of the per-planet length.
     expect(() =>
-      encodeRenderRequest(new Uint8Array(120), {
+      encodeRenderRequest(new Uint8Array(128), {
         planet: "vulcanus",
         seed0: 1,
         width: 1,
@@ -429,7 +436,43 @@ describe("the request encoding is pinned on both sides", () => {
         calcite: { frequency: 1, size: 1 },
         sulfuricAcidGeyser: { frequency: 1, size: 1 },
       }),
-    ).toThrow(/vulcanus request needs 368 bytes/);
+    ).toThrow(/vulcanus request needs 376 bytes/);
+  });
+
+  /**
+   * v3's accuracy word: High (0) when omitted, Fast (1) when asked, at
+   * offset 56 with a zero padding word after it. The encoder refuses a name
+   * it does not know, and the module refuses a code it does not know, each in
+   * its own words.
+   */
+  it("writes the accuracy word, and both sides refuse an unknown one", async () => {
+    const req = {
+      planet: "fulgora",
+      seed0: 1,
+      width: 1,
+      height: 1,
+      originX: 0,
+      originY: 0,
+      tilesPerPixel: 1,
+      islandsFrequency: 1,
+      islandsSize: 1,
+    } as const;
+    const buf = new Uint8Array(REQUEST_BYTES).fill(0xab);
+    const word = (at: number) => new DataView(buf.buffer).getUint32(at, true);
+    encodeRenderRequest(buf, req);
+    expect([word(ACCURACY_OFFSET), word(ACCURACY_OFFSET + 4)]).toEqual([ACCURACY.high, 0]);
+    encodeRenderRequest(buf, { ...req, accuracy: "fast" });
+    expect([word(ACCURACY_OFFSET), word(ACCURACY_OFFSET + 4)]).toEqual([ACCURACY.fast, 0]);
+    expect(ACCURACY).toEqual({ high: 0, fast: 1 });
+    expect(() => encodeRenderRequest(buf, { ...req, accuracy: "medium" } as never)).toThrow(
+      /unknown accuracy medium/,
+    );
+
+    const e = await engine();
+    const scratch = new Uint8Array(e.memory.buffer, e.scratch_ptr(), e.scratch_len());
+    const n = encodeRenderRequest(scratch, req);
+    new DataView(scratch.buffer, scratch.byteOffset).setUint32(ACCURACY_OFFSET, 2, true);
+    expect(STATUS[e.render_request(n)]).toBe("accuracy is neither high nor fast");
   });
 
   it("reports a bad request by status rather than trapping", async () => {

@@ -1,4 +1,4 @@
-"""Independently decode the WASM request bytes and build the v2 round-trip fixture.
+"""Independently decode the WASM request bytes and build the v3 round-trip fixture.
 
 This is deliberately NOT the TypeScript writer, and not the Rust reader either.
 It is a third implementation, written straight from the layout table in
@@ -36,8 +36,12 @@ import struct
 import sys
 
 MAGIC = 0x52574D46
-ABI_VERSION = 2
-COMMON_BYTES = 56
+ABI_VERSION = 3
+COMMON_BYTES = 64
+ACCURACY_OFFSET = 56
+"""v3: a u32 accuracy at 56, then a u32 of padding, so the blocks start at 64."""
+ACCURACY = {"high": 0, "fast": 1}
+"""Must equal fmw_wasm::abi::Accuracy. An omitted accuracy is High."""
 FULGORA_PARAMS_BYTES = 64
 VULCANUS_PARAMS_BYTES = 312
 PLANET = {"fulgora": 0, "vulcanus": 1, "nauvis": 2, "aquilo": 3, "gleba": 4}
@@ -121,6 +125,8 @@ def decode_common(b, req, params_bytes):
     check("originX", f64(b, 32), req["originX"])
     check("originY", f64(b, 40), req["originY"])
     check("tilesPerPixel", f64(b, 48), req["tilesPerPixel"])
+    check("accuracy", u32(b, ACCURACY_OFFSET), ACCURACY[req.get("accuracy", "high")])
+    check("padding", u32(b, ACCURACY_OFFSET + 4), 0)
 
 
 def decode_fulgora(b, req):
@@ -370,7 +376,7 @@ def decode_nauvis(b, req):
 
 def decode_vulcanus(b, req):
     if len(b) != COMMON_BYTES + VULCANUS_PARAMS_BYTES:
-        raise AssertionError(f"vulcanus request is {len(b)} bytes, expected 368")
+        raise AssertionError(f"vulcanus request is {len(b)} bytes, expected 376")
     decode_common(b, req, VULCANUS_PARAMS_BYTES)
     p = COMMON_BYTES
     check("volcanismFrequency", f64(b, p), req["volcanismFrequency"])
@@ -590,7 +596,7 @@ def aquilo_trig(angle):
 
 
 def encode_aquilo(req):
-    """Build the 184-byte request from the layout table, with struct."""
+    """Build the 192-byte request from the layout table, with struct."""
     b = bytearray(COMMON_BYTES + AQUILO_PARAMS_BYTES)
     struct.pack_into(
         "<IIIIIII",
@@ -606,6 +612,7 @@ def encode_aquilo(req):
     )
     struct.pack_into("<I", b, 28, AQUILO_PARAMS_BYTES)
     struct.pack_into("<ddd", b, 32, req["originX"], req["originY"], req["tilesPerPixel"])
+    struct.pack_into("<I", b, ACCURACY_OFFSET, ACCURACY[req.get("accuracy", "high")])
     p = COMMON_BYTES
     c = req["aquiloResourceControls"]
     levers = [c["crudeOil"], c["lithiumBrine"], c["fluorineVent"]]
@@ -692,6 +699,9 @@ GLEBA_REQUEST = {
     "originX": -512.5,
     "originY": 256.25,
     "tilesPerPixel": 2,
+    # Fast, so the fixture holds both accuracy codes (the Nauvis arm is Fast
+    # too, written by request.ts; the other three omit it and are High).
+    "accuracy": "fast",
     # Distinct and non-default, so a swapped field is visible.
     "glebaControls": {
         "waterFrequency": 1.5,
@@ -710,7 +720,7 @@ GLEBA_REQUEST = {
 
 
 def encode_gleba(req):
-    """Build the 144-byte request from the layout table, with struct."""
+    """Build the 152-byte request from the layout table, with struct."""
     b = bytearray(COMMON_BYTES + GLEBA_PARAMS_BYTES)
     struct.pack_into(
         "<IIIIIII",
@@ -726,6 +736,7 @@ def encode_gleba(req):
     )
     struct.pack_into("<I", b, 28, GLEBA_PARAMS_BYTES)
     struct.pack_into("<ddd", b, 32, req["originX"], req["originY"], req["tilesPerPixel"])
+    struct.pack_into("<I", b, ACCURACY_OFFSET, ACCURACY[req.get("accuracy", "high")])
     c = req["glebaControls"]
     struct.pack_into(
         "<ddddddddddd",
@@ -806,18 +817,24 @@ def main():
 
     fixture = {
         "_comment": (
-            "The WASM render boundary's request encoding at ABI v2, pinned (#225). NOT Factorio "
+            "The WASM render boundary's request encoding at ABI v3, pinned (#225, v3 for the "
+            "Fast / High accuracy setting). NOT Factorio "
             "ground truth - this is our own ABI, so it has no game version, which is why "
             "PROVENANCE.json declares it under notFixtures. It IS read by a spec: "
             "test/wasmFulgoraRenderParity.spec.ts asserts src/noise/wasm/request.ts writes exactly "
             "these bytes. The layout tables are in crates/fmw-wasm/src/abi.rs. v2 replaced v1's "
             "single fixed 104-byte struct with a common 56-byte prefix plus a per-planet block "
-            "whose length the prefix declares. A Fulgora request is 120 bytes - it was 104 until "
-            "#363 appended the two scrap sliders for the scrap overlay - and a "
-            "Vulcanus one is 368 - it grew from 304 to 336 when the cliffs view added a cell query "
+            "whose length the prefix declares. At v2 a Fulgora request was 120 bytes - it was 104 "
+            "until #363 appended the two scrap sliders for the scrap overlay - and a "
+            "Vulcanus one 368 - it grew from 304 to 336 when the cliffs view added a cell query "
             "box and from 336 to 368 when the rock and resource overlays added a placement sweep "
             "box. None of the three bumped the version, because the prefix declares its own block "
             "length, so a planet's block can grow without moving any other planet's request. "
+            "v3 added a u32 accuracy word at offset 56 (0 = High, 1 = Fast) and four bytes of "
+            "padding, so the prefix is 64 bytes and every request is 8 bytes longer: Fulgora 128, "
+            "Vulcanus 376, Aquilo 192, Gleba 152, Nauvis 584. That moved every block, so it bumped "
+            "the version. The Nauvis and Gleba arms are Fast and the other three omit it and are "
+            "High, so the fixture holds both codes. "
             "These bytes were checked by an INDEPENDENT Python decoder - a "
             "third implementation written from the layout table, not the TypeScript writer under "
             "test and not the Rust reader - which agreed on every offset and every scalar field. "
@@ -847,12 +864,12 @@ def main():
             "placement halo really is symmetric about the pixel box, where the cliff halo is not, "
             "which is the whole reason there are two boxes rather than one. The no-coinciding-edge "
             "check caught none of the six and is a fixture constraint like the distinctness ones. "
-            "The Aquilo arm (184 bytes, six levers, three bearings and a placement sweep box) "
+            "The Aquilo arm (192 bytes, six levers, three bearings and a placement sweep box) "
             "is built and decoded by this script from the layout table, so its bytes did not "
             "come from request.ts at all; the trig pairs are checked by unit norm, by each "
             "angle's offset from the first bearing, and against this script's own copy of the game's sin and cos polynomial to "
             "2e-7. "
-            "The Gleba arm (144 bytes, eleven distinct non-neutral levers and no trig, because "
+            "The Gleba arm (152 bytes, eleven distinct non-neutral levers and no trig, because "
             "Gleba's sines are per position and the module computes them with the game's own "
             "polynomial) is built and decoded by this script from the layout table too. Its "
             "block grew 24 -> 48 when the gleba_stone control's three levers were appended for "
@@ -861,7 +878,7 @@ def main():
             "frequency and size were appended for the cliffs, and 72 -> 88 when the "
             "gleba_enemy_base control's frequency and size were appended for the pentapod "
             "nests (#454, slice 6). "
-            "The Nauvis block grew 512 -> 520 (request 568 -> 576) when the starting-area radius "
+            "The Nauvis block grew 512 -> 520 (request 568 -> 576 at v2) when the starting-area radius "
             "was appended as its last slot, after the starting points; the independent decoder "
             "reads it at the layout table's offset and requires it to be distinct from every other "
             "lever and to be the block's last 8 bytes. "
