@@ -1,10 +1,11 @@
 <!-- src/components/ElevationPreviewPanel.vue -->
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { ACCURACY_OPTIONS } from "../model/accuracy";
 import { elevationCtxFromPreset } from "../model/elevationPreviewCtx";
 import { PLANET_CAPABILITIES, type PreviewView } from "../model/planetCapabilities";
 import { PLANET_LABELS, PLANETS, type Planet } from "../model/planets";
-import { NAUVIS_MAX_STARTING_POINTS } from "../noise/wasm/request";
+import { NAUVIS_MAX_STARTING_POINTS, type Accuracy } from "../noise/wasm/request";
 import { surfaceSeedForPlanet } from "../model/planetSurfaceSeed";
 import { usePresetsStore } from "../store/presets";
 import { useUiStore } from "../store/ui";
@@ -157,6 +158,19 @@ const effectiveView = computed<PreviewView>(() => {
   return ui.devMode ? view.value : "all";
 });
 
+// The note under the picture, on the views that draw entities. A real surface
+// places entities chunk by chunk, so a map explored in a different order can
+// end up with some of them elsewhere (#589); the preview matches the order the
+// game first generates. Terrain and elevation draw no entity, so no note.
+const showEntityNote = computed(
+  () =>
+    supported.value &&
+    hasRendered.value &&
+    !error.value &&
+    effectiveView.value !== "terrain" &&
+    effectiveView.value !== "elevation",
+);
+
 // Each generate() takes the next number. Results from an older number (a render
 // that was still in flight when the planet changed) are ignored, so they cannot
 // paint over, or reveal, the new planet's box. The real renderer already
@@ -209,6 +223,7 @@ async function generate(reroll = false) {
         originX: Math.round(props.centerX ?? 0) - half,
         originY: Math.round(props.centerY ?? 0) - half,
         tilesPerPixel: TILES_PER_PIXEL,
+        accuracy: ui.accuracy,
         waterLevel: info.ctx.waterLevel,
         segmentationMultiplier: info.ctx.segmentationMultiplier,
         startingPositions: info.ctx.startingPositions,
@@ -300,6 +315,24 @@ watch(
     if (hadPicture && jumped) void generate();
   },
 );
+
+// A change of accuracy redraws the picture on screen, if there is one, at the
+// same seed. A render still in flight was asked for at the old setting, so it
+// is superseded rather than waited for: its tiles are dropped (`generation`),
+// and the real renderer stops dispatching it when the new one starts.
+watch(
+  () => ui.accuracy,
+  () => {
+    if (!hasRendered.value) return;
+    generation++;
+    loading.value = false;
+    void generate();
+  },
+);
+
+function setAccuracy(value: string) {
+  ui.setAccuracy(value as Accuracy);
+}
 </script>
 
 <template>
@@ -420,6 +453,17 @@ watch(
         </FButton>
       </div>
       <span class="spacer" />
+      <label class="accuracy">
+        Accuracy
+        <FDropdown
+          data-test="accuracy-select"
+          aria-label="Preview accuracy"
+          title="Fast draws the map in about half the time. High matches a real surface at every worker-tile seam."
+          :model-value="ui.accuracy"
+          :options="[...ACCURACY_OPTIONS]"
+          @update:model-value="setAccuracy"
+        />
+      </label>
       <FCheckbox
         data-test="dev-mode"
         label="Debug"
@@ -462,6 +506,10 @@ watch(
       <p v-else-if="error" class="error" role="alert" data-test="preview-error">{{ error }}</p>
       <p v-else-if="!hasRendered" class="dim">Click "Generate" to render the map.</p>
     </div>
+    <p v-if="showEntityNote" class="dim note" data-test="entity-note">
+      Entities match this map as the game first generates it.<br />
+      Exploring in a different order can change some of them.
+    </p>
   </div>
 </template>
 
@@ -501,6 +549,12 @@ watch(
 .seed {
   font-size: 12px;
   color: var(--f-text-dim);
+}
+.accuracy {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
 }
 .preview-stage {
   flex: 1;

@@ -8,7 +8,7 @@ import {
   type ElevationRenderRequest,
 } from "../src/noise/preview/elevationRenderRequest";
 import { compileEngine, instantiateEngine, type EngineExports } from "../src/noise/wasm/engine";
-import { COMMON_BYTES, VIEW } from "../src/noise/wasm/request";
+import { ACCURACY, ACCURACY_OFFSET, COMMON_BYTES, VIEW } from "../src/noise/wasm/request";
 import { RESOURCE_CATALOG } from "../src/noise/resources/resourceCatalog";
 import { ENEMY_MAP_COLOR } from "../src/noise/enemies/enemyCatalog";
 import { CLIFF_MAP_COLOR } from "../src/noise/cliffs/cliffCatalog";
@@ -917,4 +917,45 @@ describe("fulgora scrap is gated on the view", () => {
     // is on the pair, not on Fulgora.
     expect(() => fulgoraImage("elevation")).toThrow(/no renderer for planet fulgora/);
   }, 120000);
+});
+
+/**
+ * The panel's Fast / High setting reaches the engine on every planet. A
+ * writer that dropped it would send High (the ABI default) and the app would
+ * silently render the slow way, which no parity spec could see: they all
+ * build their requests by hand.
+ */
+describe("the accuracy setting reaches the request on every planet", () => {
+  function recordingEngine(): { engine: EngineExports; sent: () => DataView } {
+    const memory = new WebAssembly.Memory({ initial: 4 });
+    let len = 0;
+    const stub = {
+      memory,
+      scratch_ptr: () => 0,
+      scratch_len: () => 65536,
+      render_ptr: () => 65536,
+      render_len: () => 65536,
+      render_request: (n: number) => {
+        len = n;
+        return 0;
+      },
+    } as unknown as EngineExports;
+    return { engine: stub, sent: () => new DataView(memory.buffer, 0, len) };
+  }
+
+  it.each(["nauvis", "vulcanus", "fulgora", "gleba", "aquilo"] as const)(
+    "%s sends Fast, High, and High when the request names neither",
+    (planet) => {
+      const code = (accuracy?: "fast" | "high") => {
+        const { engine: stub, sent } = recordingEngine();
+        runRenderRequest({ ...REQ, planet, view: "all", accuracy }, stub);
+        return sent().getUint32(ACCURACY_OFFSET, true);
+      };
+      expect([code("fast"), code("high"), code()]).toEqual([
+        ACCURACY.fast,
+        ACCURACY.high,
+        ACCURACY.high,
+      ]);
+    },
+  );
 });
