@@ -61,6 +61,7 @@ when this file does not. Get it with `shasum -a 256 src/noise/wasm/engine.wasm`.
 | 14 (#454) | Gleba slice 3 - stone and both stromatolites in `resources` and `all`, placed as a REAL surface places them (the per-chunk generator plus apply), 5,193 of 5,193 | stone and stromatolites done |
 | 15 (#553) | Aquilo's wells and icebergs placed as a REAL surface places them (corrected tiles plus apply), 635 of 635 over the app's default window; the preview PNG becomes a reference | done |
 | 16 (#454) | Gleba slices 4 to 6 - the plants, the cliffs and the pentapod nests, each placed as a REAL surface places them; Gleba open to every visitor (the `devOnly` flag removed 2026-11-28) | done |
+| 17 (#16) | Nauvis slice 1 - fish, rocks and trees through the per-chunk generator and apply, at one tile per pixel, 33,481 of 33,481 with the later groups off; the resources, enemies and cliffs still draw by their old rules | rocks and trees done |
 
 **Every planet, every view the panel offers, renders through the engine.** Gleba
 offers terrain, trees, cliffs, resources, enemies and all, and since 2026-11-28 it is open to every visitor. The
@@ -1618,6 +1619,179 @@ pre-roll test used to read the painted buffer AFTER crude oil, whose mark may
 spill onto water, so an oil pixel over water read as land. It now reads the
 terrain. On seeds 123456, 7, 8 and 11 the `all` whole render did not move.
 
+Since #16 (next section) the rocks at one tile per pixel come from the
+real-surface stream instead, so this pass and its halo grid now serve only
+the other zooms. `tiledEqualityAppGeometry.spec.ts` still renders the `rocks`
+view at the app's geometry, so it now grades the new path's seams.
+
+### Nauvis rocks and trees against a real surface (#16, slice 1)
+
+At one tile per pixel on a whole-tile origin, the `trees`, `rocks` and `all`
+views draw every rock and tree a REAL Nauvis surface places, through
+the game's per-chunk generator and the apply step
+(`placement/nauvis.rs`). Over the 1024 x 1024 window -512..511 at map seed
+123456, with the resources, enemies and cliffs off, the engine places all
+33,481 of the game's fish, rocks and trees (549 fish, 816 rocks, 32,116 trees)
+at the game's position, to the 1/256 tile, and nothing else. Before, the
+`trees` view blended a tree DENSITY over every pixel and the `rocks` view
+rolled a salted placement per overlay, neither at any entity's position. At
+other zooms both still do.
+
+**The stream, read from the game** (`oracle-nauvis-real-surface-trees`, the
+autoplacers as the prototypes report them at runtime), sorted by (autoplace
+`order`, name):
+
+| order | prototypes | what the chunk's stream spends |
+| --- | --- | --- |
+| `""` | fish | one draw per water tile (probability 0.01, on grid, no jitter) |
+| `a[doodad]-a[rock]-a[huge]` | huge-rock | one draw per land tile, two per success |
+| `a[doodad]-a[rock]-b[big]` | big-rock, big-sand-rock (ONE group) | the same |
+| `a[tree]-b[forest]-...` | 15 forest trees, one group each | the same, each |
+| `a[tree]-d[dead]-...` | 5 dead and dry trees, one group each | the same, each |
+| `b` | coal, copper-ore, iron-ore, stone (one group) | one draw per land tile, no jitter |
+| `b[enemy]-a[spawner]` | biter-spawner, spitter-spawner (one group) | not ported |
+| `b[enemy]-b[worm]` | the four worms (one group) | not ported |
+| `c` | crude-oil, uranium-ore (one group) | not ported |
+
+Everything this slice places comes before the resources, so nothing a later
+group draws can move it. That is why it is the first slice: the spawners need
+every tree's successes counted exactly, because each success spends two
+jitter draws.
+
+**What a real surface does, and the port with it:**
+
+- **The fields.** The fifteen forest species were already per-step f32 at
+  tier 1. The five dead and dry trees are new (`trees/entities.rs`):
+  `tree_dead_desert` and the three that read it or the species through a
+  `max`, times `clamp(1 - tree_small_noise, 0, 2)`. `tree_dead_desert` has
+  two locals whose distance and size terms are PARENTHESISED in the Lua,
+  unlike the species', so they sum first. Everything takes an `At`, so the
+  generator reads the chunk grid. All 29 fields (temperature, moisture, aux,
+  `tree_small_noise`, the cutout, `rock_density`, three rocks, twenty trees)
+  match `calculate_tile_properties` at 1,873 of 1,873 positions on the first
+  run.
+- **Fish spend draws and nothing else.** `ground_tile` with
+  `colliding_with_tiles_only`, so a candidate only on water, colliding with no
+  entity. They are not on grid: a fish stands at the tile's own corner
+  (`Positioning::Grid`, new in `placement/generate.rs`), measured at 549 of
+  549, and the corner one tile on is 21 wrong in one window. Fish are
+  `not-on-map`, so nothing paints them.
+- **Masks.** Rocks and trees share the default tree mask, so every Nauvis
+  land tile (`ground_tile` alone) is a candidate, both waters block, and every
+  rock and tree collides with every other. No mask flag is set.
+- **Apply.** Each chunk's queue in queue order, a new entity's map-gen box
+  against the placed ones' collision boxes, touching included. A forest
+  tree's map-gen box (+-0.8) is twice its collision box. **Chunks apply in
+  COLUMNS order**, x outer and y inner: rows order misplaces 6 of the 33,481,
+  every one beside a chunk corner (`docs/noise/entity-generation-NOTES.md`).
+  Aquilo and Gleba apply in columns order too since #590.
+- **The generator skips noise that cannot place.** A tree at or below 0 never
+  places and is alone in its group, so `placement_at` reads 0 for a species
+  whose `cap`, cutout or `cheap + max_noise` is already at or below 0, and
+  skips everything where the cutout is. Placement is the same as the exact
+  path's on the densest window, and every positive value is bit-identical
+  (`nauvis_tree_placement_agrees_with_the_exact_path`).
+- **A size-0 control drops its own groups**: `trees` drops the twenty,
+  `rocks` the two rock groups. Fish has no control and always runs.
+- **The render** (`NauvisRealSurface` in `crates/fmw-wasm/src/render.rs`)
+  corrects the window's chunks plus one ring (`NAUVIS_ENTITY_RING_CHUNKS`)
+  with the usual margin, reads the window's terrain out of that, generates
+  and applies every chunk of the area, and paints each entity over the tiles
+  `floor(left)` to `ceil(right) - 1` of its collision box: a tree blends
+  toward the chart's default tree colour (48, 99, 48) at 102/256, once per
+  tree, as Gleba's ten trees do; a rock paints its `map_color` (129, 105, 78)
+  solid. `all` keeps its order: cliffs, trees, resources, rocks, enemies.
+- **ABI.** Unchanged. The views and levers were already there.
+
+**Grades.**
+
+| test | what | frozen |
+| --- | --- | --- |
+| `nauvis_tree_and_rock_fields_match_the_game` | 29 fields, 1,873 positions, f32 bits | 1,873 each; positives per probability frozen |
+| `nauvis_autoplacer_facts_match_the_game` | the whole stream's sort, boxes, layers, flags, controls, tile layers | |
+| `nauvis_trees_replay_the_real_surface` | three 128 windows, by position | 1,134, 182 and 1,096 of the same |
+| `nauvis_tree_replay_controls` | one rule changed each, in a window where it shows | see below |
+| `nauvis_tree_placement_agrees_with_the_exact_path` | the early-out against the exact path | the same set; 16,208 positive values bit-identical |
+| `nauvis_trees_whole_window` (ignored, about 5 s release) | the whole window | 33,481 of 33,481 |
+| `test/wasmNauvisEntityParity.spec.ts` | `trees`, `rocks`, `all` against the trees arm, through the module | 0 of 1,048,576 each |
+| same | against the default map | trees 3,040 pixels, rocks 78 |
+| same | trees or rocks control at size 0 | the terrain |
+| same | `trees` at 128-pixel and `rocks` at 256-pixel tiles | stitch byte for byte |
+
+The controls, (matched, ours, game): rows order (1,131, 1,134, 1,134);
+strict overlap (1,134, 1,135, 1,134); a placed entity holding its map-gen box
+(155, 160, 182); the preview's rule (182, 252, 182); raw tiles (1,059, 1,098,
+1,096); no fish group (751, 1,078, 1,096); no chunk ring (176, 176, 182).
+
+**Planted breaks, each run:**
+
+| break | what went red |
+| --- | --- |
+| fish at the corner one tile on | the replay (1,076 of 1,097 in the third window) |
+| big-rock and big-sand-rock as two groups | the facts test; the replay (15 of 1,141, 25 of 174, 44 of 1,115) |
+| the dead trees served before the forest | the facts test; the replay (14 of 1,104, 25 of 182, 44 of 988) |
+| a new entity tested with its collision box | the replay (1,081 of 1,461, 182 of 198, 1,040 of 1,377) |
+| `tree_dead_grey_trunk` without its outer `max` | the field (1,346 of 1,873); the replay (1,099 of 1,108, 164 of 167, 1,064 of 1,074) |
+| `desert_noise` at input scale 1/30, not 1/50 | dead-tree-desert and dead-grey-trunk 1,845 of 1,873 |
+| rows order in the module | `trees` 14 px, `rocks` 18, `all` 32, default trees 3,054 |
+| no chunk ring in the module | `trees` 299 px, `rocks` 27, `all` 321, and neither tiling stitches |
+| the preview's rule (no apply) in the module | `trees` 54,129 px, `rocks` 1,523, `all` 54,422 |
+| poison | the field test (temperature 1,685 of 1,809 and down, before the dry pool was added) and the replay (0 of 1,134) |
+| the dead trees' tail NOT parenthesised | **only the field test**: dead-tree-desert 1,862 and dead-grey-trunk 1,863 of 1,873; the replay and the whole window stay exact |
+| the point kernel at the integer corner instead of the chunk grid | **nothing**: the replay and the whole window stay exact |
+
+The last two rows are gaps in the GRADE, stated rather than hidden. The tail's
+order moves values by an ULP that no roll in the window falls between; tier 1
+holds it. The two kernels place the same entities here, as on Gleba; the grid
+stays because it is what map generation reads (#451). The `desert` local's
+noise was graded by nothing at first: no position of the first 131,072-point
+pool has a moisture low enough for it to win, so the fixture adds 64 from a
+second pool within 4,000 tiles, which is what grades it now. A size-0 control
+is pinned only by the facts test; no capture has trees or rocks at size 0.
+
+**Against the map a player gets** (the default arm, every control on), the
+same output matches 32,555 of the game's 32,635 fish, rocks and trees, with
+926 the game lacks and 80 it has that we lack. By position, of the 926: 621
+within 3.5 tiles of a cliff, 289 on an ore tile, 2 both, and 14 a few tiles
+from a cliff, ore, oil well or spawner, where a blocked or removed entity
+changed what came after it. So the rest is three later steps: the cliffs,
+which a real surface applies before each chunk's entities; the ores'
+`ResourceEntity::postSetup`, which removes trees under an ore within 1,024
+tiles of spawn (as Gleba's stone does); and spawners and worms of an earlier
+chunk blocking a later chunk's trees. Rocks: 807 of 809, 9 extra. The rock
+count over the window moves 841 -> 816 (real 809, preview 1,281).
+
+**What it costs** (the app's own preview, Nauvis at seed 123456, `?dev=1`,
+the panel's elapsed-ms readout after a warm-up render; the same production
+build with `main`'s engine at 5786070 swapped in for the main arm (no other
+file under `src/` differs), served statically, in headless Chrome 158 with
+NO DevTools client and the app's worker pool on hammond; median of 7 runs
+interleaved):
+
+| view | `main` | this slice | change |
+| --- | ---: | ---: | ---: |
+| `terrain` | 456 ms | 460 ms | none |
+| `trees` | 602 ms | 981 ms | +63% |
+| `rocks` | 553 ms | 1,007 ms | +82% |
+| `all` | 914 ms | 1,220 ms | +33% |
+
+The ranges do not overlap (`all`: 899 to 941 against 1,183 to 1,267). Every
+entity view generates every rock and tree, because a tree of one chunk can
+block a rock of the next. Two costs: the 20 tree and 3 rock fields at every
+land tile of the window and its ring, and the ring's tile correction (the
+corrected area is the window plus a ring, plus the margin).
+
+**Measured and not taken: reading the ring's tiles out of the window's own
+correction** (`nauvis_corrected_tiles_reading_out`, as the #566 halo does),
+which corrects one ring of chunks fewer. In a second run of 5 (a busier
+machine: `main` 960, this slice 1,340) it took `all` to 1,154 ms and `trees`
+from 1,088 to 850, but it put one tree pixel wrong on the trees arm's whole
+1024 window, where the ring sits outside the window with only one raw ring
+past it. The tiles still stitched.
+
+**The module** is 579,116 bytes against `main`'s 560,416 (+18,700): the
+dead-tree expressions, the generator inputs and the paint.
+
 ### Fulgora: the terrain view, graded against a real surface
 
 Fulgora's terrain now matches `get_tile` on a REAL surface at every one of
@@ -2554,8 +2728,8 @@ word, so every planet and view gets it, and the preview re-renders when it
 changes.
 
 **Only the real-surface entity paths read it**: Gleba's `trees`, `resources`,
-`cliffs`, `enemies` and `all`, and Aquilo's `resources`, `rocks` and `all`, at
-one tile per pixel (`RealSurfaceReach` in `crates/fmw-wasm/src/render.rs`).
+`cliffs`, `enemies` and `all`, Aquilo's `resources`, `rocks` and `all`, and
+Nauvis's `trees`, `rocks` and `all` (#16 slice 1), at one tile per pixel (`RealSurfaceReach` in `crates/fmw-wasm/src/render.rs`).
 Terrain and every other view draw the same pixels at either setting; the
 parity specs check terrain is byte-identical.
 
@@ -2576,11 +2750,16 @@ fixtures (1024 window, seed 123456), with High beside it:
 | Aquilo `all`                   |      10 |       0 |
 | Aquilo `resources`             |       3 |       0 |
 | Aquilo `rocks`                 |       7 |       0 |
+| Nauvis `trees`, trees arm      |     307 |       0 |
+| Nauvis `rocks`, trees arm      |      35 |       0 |
+| Nauvis `all`, trees arm        |     329 |       0 |
+| Nauvis `trees`, default map    |   3,341 |   3,040 |
 
 And the seams: cut into the app's tiles, a Fast render no longer stitches to
 the whole Fast render. Gleba's sixteen 256-pixel tiles differ from it at
-2,177 pixels (0.21%), Aquilo's sixty-four 128-pixel tiles at 432 (0.04%).
-High stitches to 0 on both.
+2,177 pixels (0.21%), Aquilo's sixty-four 128-pixel tiles at 432 (0.04%),
+and Nauvis's sixteen 256-pixel tiles at 1,273 (`trees`) and 155 (`rocks`).
+High stitches to 0 on all three.
 
 Two planted breaks check the setting is load-bearing in both directions:
 Fast running High's reach turns all six Fast counts red (each falls to High's

@@ -37,6 +37,7 @@
 //!   one constant first (the old shape) measured worse: 315 against 344 of 442
 //!   at the step where it was tried.
 
+use crate::at::At;
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
 use crate::eval::math::{clamp, f32r, min, min2};
 use crate::expressions::nauvis_climate::{
@@ -240,6 +241,21 @@ pub fn max_noise_for(species: &TreeSpecies) -> f64 {
     species.output_scale * amps * BASIS_ABS_MAX
 }
 
+/// The per-position terms every species reads ([`TreeFields::terms_at`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TreeTerms {
+    pub temperature: f64,
+    pub moisture: f64,
+    /// `min(0, distance/20 - 3)`.
+    pub distance_term: f64,
+    /// `tree_small_noise`.
+    pub small_noise: f64,
+    /// `tree_small_noise * 0.1`.
+    pub small_term: f64,
+    /// `trees_forest_path_cutout_faded`.
+    pub cutout_faded: f64,
+}
+
 /// `tree_small_noise * 0.1`, one f32 multiply by the f32 literal.
 fn small_term(small_noise: f64) -> f64 {
     f32r(small_noise * f32r(0.1))
@@ -311,6 +327,129 @@ impl<'a> TreeFields<'a> {
                 ) - 3.0,
             ),
         )
+    }
+
+    /// [`Self::temperature`] at an [`At`].
+    #[must_use]
+    pub fn temperature_at(&self, at: At) -> f64 {
+        self.base.temperature.eval_at(at)
+    }
+
+    /// `moisture` at an [`At`].
+    #[must_use]
+    pub fn moisture_at(&self, at: At) -> f64 {
+        self.base.moisture.eval_at(at)
+    }
+
+    /// `tree_small_noise` at an [`At`].
+    #[must_use]
+    pub fn small_noise_at(&self, at: At) -> f64 {
+        self.tree_shared.small_noise_at(at)
+    }
+
+    /// `trees_forest_path_cutout_faded` from `tree_small_noise` already read
+    /// at `at`.
+    #[must_use]
+    pub fn cutout_faded_from(&self, small_noise: f64, at: At) -> f64 {
+        f32r(f32r(self.tree_shared.forest_path_cutout_at(at) * f32r(0.3)) + small_term(small_noise))
+    }
+
+    /// `tree_small_noise * 0.1`.
+    #[must_use]
+    pub fn small_term(small_noise: f64) -> f64 {
+        small_term(small_noise)
+    }
+
+    /// `min(0, distance/20 - 3)` at an [`At`]: `distance` reads only the
+    /// world coordinates, so the two paths agree.
+    #[must_use]
+    pub fn distance_term_at(&self, at: At) -> f64 {
+        self.distance_term(at.x(), at.y())
+    }
+
+    /// The four per-position terms every species reads, at an [`At`]: the
+    /// temperature, the moisture, `min(0, distance/20 - 3)` and
+    /// `tree_small_noise * 0.1`. On a tile each noise op takes the grid path,
+    /// as the game's map generation evaluates a chunk.
+    #[must_use]
+    pub fn terms_at(&self, at: At) -> TreeTerms {
+        let small_noise = self.tree_shared.small_noise_at(at);
+        TreeTerms {
+            temperature: self.temperature_at(at),
+            moisture: self.base.moisture.eval_at(at),
+            distance_term: self.distance_term_at(at),
+            small_noise,
+            small_term: small_term(small_noise),
+            cutout_faded: self.cutout_faded_from(small_noise, at),
+        }
+    }
+
+    /// One species' full probability from the shared terms and its own noise,
+    /// read at `at`.
+    #[must_use]
+    pub fn probability_from(&self, index: usize, terms: &TreeTerms, at: At) -> f64 {
+        let f = &self.species[index];
+        let cheap = f.cheap_from(
+            terms.temperature,
+            terms.moisture,
+            terms.distance_term,
+            terms.small_term,
+        );
+        min(&[
+            f.cap,
+            terms.cutout_faded,
+            f32r(cheap + f64::from(f.noise.eval_at(at))),
+        ])
+    }
+
+    /// Whether species `index` is certainly at or below 0 with these terms,
+    /// read without evaluating its own noise: its `cap`, the cutout or
+    /// `cheap + max_noise` already is. `cheap + noise <= cheap + max_noise`,
+    /// and rounding a value at or below 0 to f32 keeps it there, so this
+    /// never says yes for a species the exact path puts above 0.
+    #[must_use]
+    pub fn certainly_not_positive(&self, index: usize, terms: &TreeTerms) -> bool {
+        let f = &self.species[index];
+        if f.cap <= 0.0 || terms.cutout_faded <= 0.0 {
+            return true;
+        }
+        let cheap = f.cheap_from(
+            terms.temperature,
+            terms.moisture,
+            terms.distance_term,
+            terms.small_term,
+        );
+        cheap + f.max_noise <= 0.0
+    }
+
+    /// Species `index`'s largest noise magnitude ([`max_noise_for`]).
+    #[must_use]
+    pub fn max_noise(&self, index: usize) -> f64 {
+        self.species[index].max_noise
+    }
+
+    /// One species' own noise term at an [`At`].
+    #[must_use]
+    pub fn species_noise_at(&self, index: usize, at: At) -> f64 {
+        f64::from(self.species[index].noise.eval_at(at))
+    }
+
+    /// `0.2 * control:trees:size`, folded in f32 as the game folds it.
+    #[must_use]
+    pub fn size_gain(&self) -> f64 {
+        f32r(f32r(0.2) * f32r(self.base.trees_size))
+    }
+
+    /// `control:trees:frequency`.
+    #[must_use]
+    pub fn trees_frequency(&self) -> f64 {
+        self.base.trees_frequency
+    }
+
+    /// The map seed the species noise reads.
+    #[must_use]
+    pub fn seed0(&self) -> u32 {
+        self.base.seed0
     }
 
     /// One species' full probability at `(x, y)`.

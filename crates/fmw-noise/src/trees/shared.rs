@@ -18,6 +18,7 @@
 //! `control:trees:frequency`, unlike every species' own noise term. That
 //! asymmetry is easy to "tidy" away and would move every forest.
 
+use crate::at::At;
 use crate::eval::math::{f32r, min};
 use crate::expressions::nauvis_shared::NauvisShared;
 use crate::multioctave_noise::{MultioctaveParams, Prepared};
@@ -56,7 +57,13 @@ impl<'a> TreeShared<'a> {
     /// `tree_small_noise`.
     #[must_use]
     pub fn small_noise(&self, x: f64, y: f64) -> f64 {
-        f64::from(self.small_noise.eval(x, y))
+        self.small_noise_at(At::point(x, y))
+    }
+
+    /// [`Self::small_noise`] at an [`At`]; on a tile the grid path.
+    #[must_use]
+    pub fn small_noise_at(&self, at: At) -> f64 {
+        f64::from(self.small_noise.eval_at(at))
     }
 
     /// `trees_forest_path_cutout`.
@@ -65,19 +72,31 @@ impl<'a> TreeShared<'a> {
     /// hills, then forest path.
     #[must_use]
     pub fn forest_path_cutout(&self, x: f64, y: f64) -> f64 {
+        self.forest_path_cutout_at(At::point(x, y))
+    }
+
+    /// [`Self::forest_path_cutout`] at an [`At`]; on a tile the grid path.
+    #[must_use]
+    pub fn forest_path_cutout_at(&self, at: At) -> f64 {
         min(&[
-            f32r(f32r(self.shared.bridge_billows(x, y) - f32r(0.07)) * 5.0),
-            f32r(f32r(self.shared.hills(x, y) - f32r(0.1)) * 3.0),
-            f32r(f32r(self.shared.forest_path_billows(x, y) - f32r(0.07)) * 3.0),
+            f32r(f32r(self.shared.bridge_billows_at(at) - f32r(0.07)) * 5.0),
+            f32r(f32r(self.shared.hills_at(at) - f32r(0.1)) * 3.0),
+            f32r(f32r(self.shared.forest_path_billows_at(at) - f32r(0.07)) * 3.0),
         ])
     }
 
     /// `trees_forest_path_cutout_faded`.
     #[must_use]
     pub fn forest_path_cutout_faded(&self, x: f64, y: f64) -> f64 {
+        self.forest_path_cutout_faded_at(At::point(x, y))
+    }
+
+    /// [`Self::forest_path_cutout_faded`] at an [`At`].
+    #[must_use]
+    pub fn forest_path_cutout_faded_at(&self, at: At) -> f64 {
         f32r(
-            f32r(self.forest_path_cutout(x, y) * f32r(0.3))
-                + f32r(self.small_noise(x, y) * f32r(0.1)),
+            f32r(self.forest_path_cutout_at(at) * f32r(0.3))
+                + f32r(self.small_noise_at(at) * f32r(0.1)),
         )
     }
 }

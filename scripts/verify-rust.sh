@@ -228,6 +228,11 @@ POISONED_TESTS=(
   # 0 of 1,130, the replay 0 of 9 nests.
   fixtures::gleba_nests::gleba_nest_fields_match_the_game
   fixtures::gleba_nests::gleba_nests_replay_the_real_surface
+  # Nauvis's rocks and trees (#16): the fields read the poisoned climate and
+  # basis noise, and the real-surface replay reaches the generator's
+  # `poison::bool_result` roll. Watched going red under `--features poison`.
+  fixtures::nauvis_entities::nauvis_tree_and_rock_fields_match_the_game
+  fixtures::nauvis_entities::nauvis_trees_replay_the_real_surface
 
   # The tile argmax is a DISCRETE output, so `poison::f64_result` cannot reach
   # it - a one-ULP nudge essentially never changes which side of a comparison a

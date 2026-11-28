@@ -13,5 +13,6 @@
 
 pub mod asymmetric_ramps;
 pub mod catalog;
+pub mod entities;
 pub mod field;
 pub mod shared;

@@ -22,6 +22,7 @@
 //! probabilities above it belong to tier 2. See
 //! `docs/nauvis-cliff-rock-fields-port-survey.md`.
 
+use crate::at::At;
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
 use crate::eval::math::{clamp, f32r, max, min2, slider_rescale};
 use crate::expressions::nauvis_climate::{Aux, AuxParams, Moisture, MoistureParams};
@@ -150,8 +151,16 @@ impl NauvisRockFields {
     /// [`Self::density`].
     #[must_use]
     pub fn rock_density(&self, x: f64, y: f64) -> f64 {
+        self.rock_density_at(At::point(x, y))
+    }
+
+    /// [`Self::rock_density`] at an [`At`]; on a tile the noise takes the
+    /// grid path, as a real surface's map generation reads it.
+    #[must_use]
+    pub fn rock_density_at(&self, at: At) -> f64 {
+        let (x, y) = (at.x(), at.y());
         // One f32 step at a time, in the Lua's order (#521).
-        let rock_noise = f32r(f32r(f64::from(self.noise.eval(x, y)) + 0.25) + self.size_term);
+        let rock_noise = f32r(f32r(f64::from(self.noise.eval_at(at)) + 0.25) + self.size_term);
         let distance = f64::from(distance_from_nearest_point(
             x,
             y,
@@ -164,13 +173,19 @@ impl NauvisRockFields {
     /// The three probabilities at one tile, unclamped.
     #[must_use]
     pub fn at(&self, x: f64, y: f64) -> RockProbabilities {
-        let rock_density = self.rock_density(x, y);
+        self.probabilities_at(At::point(x, y))
+    }
+
+    /// [`Self::at`] at an [`At`].
+    #[must_use]
+    pub fn probabilities_at(&self, at: At) -> RockProbabilities {
+        let rock_density = self.rock_density_at(at);
         let size = self.size;
 
-        let m = self.moisture.eval(x, y);
+        let m = self.moisture.eval_at(at);
         let moist_band = range_select_base_f32(m, 0.35, 1.0, 0.2, -10.0, 0.0);
 
-        let a = self.aux.eval(x, y);
+        let a = self.aux.eval_at(at);
         let sand_band = min2(
             range_select_base_f32(a, 0.3, 1.0, 0.3, -10.0, 0.0),
             range_select_base_f32(m, 0.0, 0.3, 0.2, -10.0, 0.0),
