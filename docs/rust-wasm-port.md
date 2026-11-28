@@ -1800,7 +1800,7 @@ and the extra windows were added beside it rather than accepting the constants.
 are now a reference (2026-11-26, see "Aquilo against a real surface" below).**
 Before that the terrain gap to the preview was 0 of 1,048,576, and since #492
 the composite's was too, inside a 4-pixel border. The spec is
-`test/wasmAquiloRenderParity.spec.ts` (32 tests since #553, 27 since the real-surface change, 24 since #492, 26 before: the
+`test/wasmAquiloRenderParity.spec.ts` (37 tests since #589, 32 since #553, 27 since the real-surface change, 24 since #492, 26 before: the
 per-colour fingerprint and the halo-radius check went. About 17 to 20 seconds on
 tealc, about 1.5 times Fulgora's). All of it uses the derived surface seed 3111923328
 for map seed 123456, and the window is -512 to 511 at one tile per pixel.
@@ -2065,6 +2065,9 @@ Gleba's recipe):
 | `test/wasmAquiloRenderParity.spec.ts` | `all`, `resources`, `rocks` against the fixture's entities painted on our terrain | 0 of 1,048,576 each |
 | same | the app's 128-pixel tiles stitched against the whole `all` render | byte for byte |
 | same | the full preview PNG, a reference: entity pixels, and tiles where both show one | 5,692 against our 4,716; 1,036 |
+| same | the paced capture (#589), a reference: pixels differing in `all`, `resources`, `rocks`; and the forced grade still 0 | 140, 45, 95; 0 |
+| `aquilo_entities_against_the_unforced_reference` | the paced capture, a reference: spawn, lithium and a 160 x 160 window west of spawn (matched, ours, game); the same window against the forced capture | (69, 69, 69), (43, 43, 43), (28, 41, 40); (41, 41, 41) |
+| `aquilo_entities_whole_window_unforced_reference` (ignored, about 8 s release) | the whole window against the paced capture, a reference | 616 of 634, 635 drawn |
 
 The `aquilo:render` digests: 11 of the 14 rows moved; the two terrain rows
 and "slider fluorine vent frequency | all" did not.
@@ -2096,7 +2099,30 @@ water into snow and ice. On the default window that rewrites 2,756 tiles,
 2,120 of them outside every well's 3 x 3 footprint, up to 5 tiles from a
 well. The outer explosion is a `cluster` of seven at a random distance, from
 the surface's own random generator (read from the Lua, not traced), so a
-tile of the preview cannot reproduce it. It moves no entity.
+tile of the preview cannot reproduce it. It moves no entity in the forced
+capture.
+
+**A paced game differs near the wells (#589, 2026-11-28).** The fixture above
+is one big forced request. A real game queues the request and the engine
+finishes it over ticks, chunk by chunk in columns order, so a later chunk's
+queue sees the tiles an earlier well's explosions rewrote and the iceberg and
+crude-oil draws shift. Captured that way (`FMW_UNFORCED=1` in
+`scripts/probes/aquilo-real-surface-entities`, fixture
+`oracle-aquilo-real-surface-entities-unforced.seed123456.json`), the map is
+deterministic and equals the forced one exactly once the wells' rewrite is
+removed. A real player's Aquilo therefore differs from the preview near wells:
+against the paced capture 616 of 634 window entities match with 635 drawn (18
+missing, 19 extra, about 3%), 2,797 tiles are rewritten, and the views differ
+by 140 (`all`), 45 (`resources`) and 95 (`rocks`) pixels of 1,048,576. A player
+who explores on foot differs more: #589 measured 95 (one chunk at a time) to
+122 (a walker) of 637. **This is a REFERENCE, not a target**: the engine draws
+the forced map, the forced grade stays exact, and the paced numbers are frozen
+only to show the distance (`test/wasmAquiloRenderParity.spec.ts`, "a PACED
+game"; `aquilo_entities_against_the_unforced_reference`, and the ignored
+`aquilo_entities_whole_window_unforced_reference`, in
+`crates/fmw-noise/src/fixtures/aquilo_real_surface.rs`). A moved count means
+the engine changed, not that the reference is wrong; do not bend the engine to
+raise it. `docs/noise/aquilo-NOTES.md` has the table.
 
 **What it costs** (the app's own preview, Aquilo at seed 123456, `?dev=1`,
 the panel's elapsed-ms readout after a warm-up render; the same production

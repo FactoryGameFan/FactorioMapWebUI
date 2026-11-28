@@ -329,8 +329,18 @@ fn neutral_stack() -> RefCell<AquiloStack> {
 /// counting the entities whose tile is in the window. `ring` is the chunks
 /// placed around the window's own.
 fn aquilo_window_replay(origin: (i64, i64), size: (i64, i64), ring: i64) -> (usize, usize, usize) {
+    aquilo_window_replay_against(AQUILO_REAL_ENTITIES, origin, size, ring)
+}
+
+/// [`aquilo_window_replay`] against the named capture.
+fn aquilo_window_replay_against(
+    capture: &str,
+    origin: (i64, i64),
+    size: (i64, i64),
+    ring: i64,
+) -> (usize, usize, usize) {
     use crate::placement::aquilo::real_surface_window;
-    let fx = load_captured_at(AQUILO_REAL_ENTITIES, "2.1.23");
+    let fx = load_captured_at(capture, "2.1.23");
     assert_eq!(fx.get("surfaceSeed").as_f64(), f64::from(SEED));
     let stack = neutral_stack();
     let surface = real_surface_window(
@@ -482,4 +492,66 @@ fn aquilo_entities_whole_window_real_surface() {
         rows,
     );
     assert_eq!(rows_order, (635, 635, 635));
+}
+
+// ---------------------------------------------------------------------------
+// #589: a REFERENCE, not a target. The same wells and icebergs on a surface
+// generated the way a game does it: queued, finished over ticks.
+// ---------------------------------------------------------------------------
+
+/// The same window captured unforced by `scripts/probes/aquilo-real-surface-entities`
+/// with `FMW_UNFORCED=1`: one queued request, no `force_generate_chunk_requests`,
+/// the engine finishing it over ticks.
+const AQUILO_UNFORCED_ENTITIES: &str =
+    "test/fixtures/oracle-aquilo-real-surface-entities-unforced.seed123456.json";
+
+/// A window west of spawn that holds a well and a lithium field whose draws
+/// the paced order shifts: 160 x 160 tiles from (-448, -160), whole chunks.
+const PACED: ((i64, i64), (i64, i64)) = ((-448, -160), (160, 160));
+
+/// **A reference, not a target: how far a game that generates the way a
+/// game does sits from our picture. Nothing here is a grade of the port, and
+/// the port must not be bent to raise these numbers.** The target is the
+/// forced capture (`aquilo_entities_replay_the_real_surface`).
+///
+/// Unforced, chunks finish one after another in columns order, and a later
+/// chunk's queue sees the tiles an earlier well rewrote with its random snow
+/// and ice explosions (#586). That shifts the iceberg and crude-oil draws
+/// near the wells. The engine cannot reproduce the explosions, so it draws the
+/// forced map.
+///
+/// (matched, ours, game), frozen on 2026-11-28 at 2.1.23. The spawn and
+/// lithium windows hold none of the shifted entities and match; the paced
+/// window does not, and its ours-against-the-forced-capture control stays
+/// exact, so the gap is the paced order and not the replay.
+#[test]
+fn aquilo_entities_against_the_unforced_reference() {
+    let spawn = aquilo_window_replay_against(AQUILO_UNFORCED_ENTITIES, SPAWN.0, SPAWN.1, 1);
+    let lithium = aquilo_window_replay_against(AQUILO_UNFORCED_ENTITIES, LITHIUM.0, LITHIUM.1, 1);
+    let paced = aquilo_window_replay_against(AQUILO_UNFORCED_ENTITIES, PACED.0, PACED.1, 1);
+    let paced_forced = aquilo_window_replay(PACED.0, PACED.1, 1);
+    eprintln!(
+        "aquilo unforced reference: spawn {spawn:?}, lithium {lithium:?}, paced {paced:?}, paced against forced {paced_forced:?}"
+    );
+    assert_eq!(spawn, (69, 69, 69));
+    assert_eq!(lithium, (43, 43, 43));
+    assert_eq!(paced, (28, 41, 40));
+    assert_eq!(paced_forced, (41, 41, 41));
+}
+
+/// **The whole default window against the unforced reference: 616 of the 634
+/// the game placed, with 635 drawn.** 18 of the game's are missing from ours
+/// and 19 of ours are not the game's, about 3% either way. A reference, not a
+/// target. Run it with `--release --ignored`.
+#[test]
+#[ignore = "about a minute in a debug build; run with --release --ignored"]
+fn aquilo_entities_whole_window_unforced_reference() {
+    let whole =
+        aquilo_window_replay_against(AQUILO_UNFORCED_ENTITIES, (-512, -512), (1024, 1024), 1);
+    eprintln!("aquilo whole window against the unforced reference: {whole:?}");
+    assert_eq!(whole, (616, 635, 634));
+    // The control that can fail: the same window against the FORCED capture
+    // stays exact, so the 18 and 19 are the paced order and not the replay.
+    let forced = aquilo_window_replay((-512, -512), (1024, 1024), 1);
+    assert_eq!(forced, (635, 635, 635));
 }
