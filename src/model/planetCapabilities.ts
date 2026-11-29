@@ -69,7 +69,7 @@ export const PLANET_CAPABILITIES: Readonly<Record<Planet, PlanetCapability>> = {
  * `crates/fmw-wasm/src/render.rs`: Aquilo's `render_aquilo_entities`, Gleba's
  * `render_gleba_entities` and Nauvis's `NauvisRealSurface`. Terrain and
  * elevation never read it, and Vulcanus and Fulgora have no such path. On
- * Nauvis the resources and cliffs views run the older passes, so only `trees`,
+ * Nauvis the cliffs view runs the older pass, so only `trees`, `resources`,
  * `rocks`, `enemies` and `all` read it (and only for the "nauvis" map type,
  * since the other map types render elevation, which is not in this list).
  *
@@ -78,7 +78,7 @@ export const PLANET_CAPABILITIES: Readonly<Record<Planet, PlanetCapability>> = {
  * drift apart. Change it only alongside the engine.
  */
 export const ACCURACY_VIEWS: Readonly<Record<Planet, readonly PreviewView[]>> = {
-  nauvis: ["trees", "rocks", "enemies", "all"],
+  nauvis: ["trees", "resources", "rocks", "enemies", "all"],
   vulcanus: [],
   fulgora: [],
   gleba: ["trees", "cliffs", "resources", "enemies", "all"],

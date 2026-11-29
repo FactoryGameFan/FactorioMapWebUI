@@ -62,6 +62,7 @@ when this file does not. Get it with `shasum -a 256 src/noise/wasm/engine.wasm`.
 | 15 (#553) | Aquilo's wells and icebergs placed as a REAL surface places them (corrected tiles plus apply), 635 of 635 over the app's default window; the preview PNG becomes a reference | done |
 | 16 (#454) | Gleba slices 4 to 6 - the plants, the cliffs and the pentapod nests, each placed as a REAL surface places them; Gleba open to every visitor (the `devOnly` flag removed 2026-11-28) | done |
 | 17 (#16) | Nauvis slice 1 - fish, rocks and trees through the per-chunk generator and apply, at one tile per pixel, 33,481 of 33,481 with the later groups off; the resources, enemies and cliffs still draw by their old rules | rocks and trees done |
+| 18 (#16, #584) | Nauvis slices 2 and 3 - the spawners and worms, then the six resources with crude oil's chunk penalty and the ores' tree removal, placed as a REAL surface places them; only the cliffs still draw by their old rule | resources and enemies done |
 
 **Every planet, every view the panel offers, renders through the engine.** Gleba
 offers terrain, trees, cliffs, resources, enemies and all, and since 2026-11-28 it is open to every visitor. The
@@ -1859,8 +1860,9 @@ off. It also holds 8 fields at 1,088 positions for tier 1 (`distance`,
   So the spawners and worms read the stream after one roll per land tile,
   on every map. Measured: the enemies arm's 91 spawners and worms stand at
   the default map's own positions; with the resource group dropped, 1 of 14
-  in the first window lands right. The port spends those rolls with a
-  stand-in group, `ORE_DRAWS`, probability 0 on land; it places nothing.
+  in the first window lands right. The port spent those rolls with a
+  stand-in group, `ORE_DRAWS`, probability 0 on land, until slice 3 put the
+  real ores there.
 - **Two groups, after the ores.** `b[enemy]-a[spawner]` (biter, spitter) and
   `b[enemy]-b[worm]` (behemoth, big, medium, small: sorted by name). Every
   richness is 1, so a full tie goes to the first listed.
@@ -1961,6 +1963,189 @@ cheaper than the old overlay.
 
 **The module** is 593,211 bytes against `main`'s 584,475 (+8,736): the six
 sources and batches, the generator's new groups and the paint.
+
+### Nauvis resources against a real surface (#16, slice 3, and #584)
+
+At one tile per pixel on a whole-tile origin, the `resources` and `all` views
+draw every coal, copper, iron, stone and uranium ore and every crude-oil well
+a REAL Nauvis surface places, and every entity view places them, because an
+ore removes the trees on its tile and a removed tree leaves room for a later
+spawner, worm or rock. Over the 1024 x 1024 window -512..511 at map seed
+123456, with the cliffs off, the engine places all 9,217 of the game's
+resources (2,258 coal, 2,050 copper, 3,136 iron, 1,442 stone, 318 uranium,
+13 crude oil) at the game's positions and no other. Over -2048..-1025, the
+window of #584's six with the most oil, it places all 48,749 entities, 12,534
+resources and 26 wells among them, exactly. Before, the `resources` view
+painted every tile whose probability reached 0.5 and rolled a salted roll
+for oil that placed 1 of 87 wells. At other zooms it still does.
+
+**The fixtures** are `oracle-nauvis-real-surface-resources.seed123456.json`
+(`FMW_ARM=resources`: every control at its default but the cliffs) and
+`oracle-nauvis-real-surface-oil.seed123456.json` (`FMW_ARM=oil`: the same
+over -2048..-1025, past every worm's distance and the 1,024 tiles within
+which a resource removes trees). Each resource carries its `amount`.
+
+**What a real surface does, and the port with it**
+(`resources::nauvis_entities`, `placement::nauvis`):
+
+- **Two groups, the real probabilities.** The `ORE_DRAWS` stand-in of slice
+  2 is gone: the ores' group (`b`: coal, copper-ore, iron-ore, stone) now
+  reads `(size > 0) * clamp(all_patches, 0, 1)` from the old view's own
+  fields (`ResourcePatches`, the app's partitioning), and the last group
+  (`c`: crude-oil, uranium-ore) follows the worms. Both always run: none of
+  the six names a `control`. A resource draws no jitter, so the ores'
+  successes move nothing later in the stream, as slice 2 found.
+- **Crude oil's penalty is the chunk batch** (#584): `random_penalty{source
+  = 1, amplitude = 48}` over the chunk's 1,024 tiles, row-major at integer
+  corners, op seed 1, so the probability is `clamp(field, 0, 1) * (1 - 48
+  U)` in f32. What #584 left open, which of the positive tiles get no
+  well, is the generator's roll (`p > U`, and `p` is mostly far below 1)
+  and then the apply step: a well's 2.8-tile box blocks other wells and
+  ores, and theirs block it. In both windows that leaves the game's 39
+  wells exactly.
+- **An ore whose richness truncates to 0 is not created.** The generator
+  queues a resource wherever its richness is above 0, but no game resource
+  has an amount below 1, and amounts are `floor(richness)` (98.4% of the 9,344 the resources arm lists;
+  the rest differ by #261's field residual). One tile shows it: iron at (107,
+  -17) rolls a success at the game's own probability 0.3849, with richness
+  0.3849, and the game has no ore there. So the port places a resource only
+  where its richness is at least 1.
+- **A tie inside a resource group goes to the higher richness**, read only
+  for a tie above 0 (a tie at or below 0 never places), and the incumbent's
+  only then. No two ores reach 1 on one tile in either window, so it decides
+  nothing there: a gap in the grade.
+- **Apply.** A resource's mask is the `resource` layer alone, so it never
+  meets a rock, tree, spawner or worm; resources meet resources, touching
+  included, held at their collision box (an ore's +-0.1, a well's +-1.4).
+- **Tree removal**, `ResourceEntity::postSetup`, as Gleba's stone: each tree
+  whose box meets the resource's collision box widened to whole tiles (an
+  ore's own tile, a well's 3 by 3) rolls `U <= probability * (1 - d^2 /
+  1024^2)`, with 0.8 for the ores and 0.7 for oil and uranium and `d` the
+  distance to the nearest starting position. The roll comes from a random
+  generator the whole surface shares, so the port takes the expected
+  outcome: a tree goes once its odds of surviving every resource that
+  reached it fall below one half. A removed tree blocks nothing applied
+  after it. The odds are honest: of the 329 trees some resource reaches in
+  the window, the game removed 208 of the 219 at odds under 0.1, 34 of 42 at
+  0.1 to 0.2, 24 of 36 at 0.2 to 0.3, 12 of 16 at 0.3 to 0.4, 1 of 4 at 0.4
+  to 0.5 and 6 of the 12 at 0.5 to 0.6; the port removes the first 317 and
+  keeps the 12. That leaves 44 trees the other way, and the four spawners
+  and worms they moved around (-358, 323): the whole difference from the
+  game in the window (42,469 of the game's 42,509 entities, 9 of ours
+  extra).
+- **The roll is not even fixed by the map.** Stripping crude oil's
+  `created_effect` (the two `aquilo-tiles-*` explosions, which change no
+  Nauvis tile: 0 of the 2,197 tiles around the 13 wells) moves 48 of those
+  trees and the same spawners. The explosions' random cluster draws from the
+  same generator. That answers #584's open question about the tile effect.
+- **Cost.** The ore fields are read per chunk (`ResourcePatches::near`):
+  each chunk gathers the spots that can reach it once, and a tile skips the
+  three basis noises wherever its spot field is too low for the blob term to
+  lift it above 0. `basis_noise` is at most 1.771875 in magnitude with every
+  gradient turned the worst way (`BASIS_NOISE_BOUND`, 1.8), so the regular
+  blob sum is at most 5.967, under the basement's 6: a tile no cone reaches
+  never pays. `the_chunk_path_is_the_point_path` checks the chunk path
+  against the point path bit for bit over eight chunks.
+- **Paint.** Each resource solid in its `map_color` over the tiles of its
+  collision box, after the trees and before the rocks, as the old `all`
+  order had it.
+- **ABI.** Unchanged. `ACCURACY_VIEWS` gains Nauvis `resources`.
+
+**Grades.**
+
+| test | what | frozen |
+| --- | --- | --- |
+| `nauvis_resources_replay_the_real_surface` | seven 128 windows, four in the resources arm (iron's edge at (107, -17); two wells at (-494, -121) with trees; the iron patch at (-355, 323); eight wells by (480, 480)), three in the oil arm (14 wells among big and behemoth worms; 9 wells; uranium) | resources 713, 2, 1,524, 8, 62, 9, 865, all exact; everything exact but 2 game trees and (2,160, 2,163, 2,172) on the iron patch |
+| `nauvis_resource_replay_controls` | no tree removal; the preview's rule; every resource at 0 | (2,168, 2,268, 2,172); wells 66 placed of 62; 0 ores, (425, 426, 1,138) |
+| `the_chunk_path_is_the_point_path` | the per-chunk fields against the point path | bit for bit over 8 chunks, 6 resources |
+| `the_basis_noise_bound_holds` | the skip's bound | 0.421875 x 4.2 < 1.8 |
+| `nauvis_resources_whole_window` (ignored, about 7 s release) | either whole window | 9,217 of 9,217 resources; 48,749 of 48,749 |
+| `test/wasmNauvisEntityParity.spec.ts` | `resources` against both arms, through the module | 0 px each (9,321 and 12,742 resource pixels) |
+| same | `all` against both arms | 67 px (the roll), 0 px |
+| same | `resources` at 256-pixel tiles | stitches byte for byte |
+| same | every resource at size 0 | the terrain |
+
+**Planted breaks, each run** (`cargo test -p fmw-noise --release`):
+
+`nauvis_resources_replay_the_real_surface` reads as the resources matched
+(or, where only the trees move, all entities matched, ours, game):
+
+| break | what went red |
+| --- | --- |
+| a resource wherever its richness is above 0, not at least 1 | the replay: iron's edge places 714 of 713 |
+| oil's penalty read column-major | the chunk path test; the replay (resources 0 of 2, 1 of 8, 48 of 62, 0 of 9 in the four windows with wells) |
+| oil's penalty batch at tile centres | the chunk path test; the replay (resources 0 of 2, 48 of 62, 0 of 9) |
+| resources not colliding with resources | the replay (1, 4 and 2 extra wells: 9, 66 and 11 resources placed for 8, 62 and 9) |
+| the tree search on the resource's own tile, not its widened box | the replay (the two wells' window, 538, 539, 538) |
+| trees removed below odds 0.4, not 0.5 | the replay (the same window, 538, 539, 538) |
+| no distance falloff in the removal | the replay (the coal window, 1,609, 1,609, 1,632) |
+| uranium in the ore group | the facts test |
+| the blob skip's bound 0.5, not 5.967 | the chunk path test; the replay (iron 1,413 of 1,524, uranium 789 of 865) |
+| 0.8 for oil and uranium too, not 0.7 | **nothing**, in the windows or the whole window |
+| the skip's bound 3.0 | **nothing** |
+| no richness tie-break | **nothing**, in either whole window |
+| the tree search counting only real overlap (`TreeRemovalOverlap`) | **nothing**, in either whole window |
+
+The last four are gaps in the GRADE. No tree near a well or uranium sits
+where 0.7 and 0.8 give different expected outcomes (548 to 627 tiles out).
+A skip bound of 3.0 would be wrong in principle (the blob sum can reach
+5.967), but no tile of the graded chunks has a blob sum above 3 where it
+matters; the bound is proven by `the_basis_noise_bound_holds` instead. No
+two ores reach probability 1 on one tile, so no tie is broken. And no tree's
+box only touches a searched tile, so Gleba's touching rule is not graded
+here. Two of the planted breaks (the 0.4 threshold, the own-tile search)
+make the two wells' window match the game better: both keep two
+dead-grey-trunks at odds 0.47 that the game kept. That is the roll, not a
+better rule; the whole-window odds above are what the 0.5 threshold and the
+widened box rest on.
+
+**Moved, against the map a player gets** (the default arm, cliffs on): the
+`trees` view 3,034 -> 2,130 px at High and 3,335 -> 2,431 at Fast, the
+`enemies` view 65 -> 40, the `rocks` view unmoved at 78. What is left is the
+cliffs (slice 4) and the roll. The trees and enemies arms, with every
+resource at size 0, do not move.
+
+**What it costs** (the app's own preview, Nauvis at seed 123456, `?dev=1`, this
+branch's production build with `main`'s engine at 1c7f1fe swapped in for
+the main arm, served statically, headless Chrome with NO DevTools client and
+the app's worker pool on hammond, machine idle; median of 7 runs
+interleaved):
+
+| view | High `main` | High this slice | Fast `main` | Fast this slice |
+| --- | ---: | ---: | ---: | ---: |
+| `all` | 1,111 ms | 968 ms (-13%) | 657 ms | 539 ms (-18%) |
+| `resources` | 624 ms | 985 ms (+58%) | 625 ms | 517 ms (-17%) |
+| `trees` | 935 ms | 966 ms (+3%) | 507 ms | 520 ms (+3%) |
+| `enemies` | 953 ms | 968 ms (+2%) | 503 ms | 516 ms (+3%) |
+| `rocks` | 940 ms | 971 ms (+3%) | 498 ms | 519 ms (+4%) |
+
+`all` got faster: the old resource overlay evaluated up to five resource
+fields at every pixel, and the generator reads them per chunk, skipping the
+basis noises wherever a field cannot reach 0. The ranges do not overlap
+(1,082 to 1,227 against 926 to 996 at High). The `resources` view at High
+costs what every other entity view does, since it now places every rock,
+tree and spawner too (an ore's tree removal decides which spawners stand);
+before, it read the resource fields alone. The other entity views pay about
+3% for the resource fields they did not read before. In native code the
+whole-window replay moved 4.6 s -> 4.7 s with the resources on; without the
+two shortcuts (the chunk's spot list and richness read only for a tie above
+0) it was 7.0 s.
+
+**Against the map a player gets, by cause.** On the default arm (cliffs
+on), the engine's entities match 41,837 of the game's 41,947 with 641
+extra. Of the 751 differences, 688 lie within 4 tiles of a cliff (the
+cliffs block trees and rocks on a real surface and are not ported), 33 are
+trees the tree-removal roll decided the other way, and 30 are nearby
+cascades (5 of them the spawners and worms by (-358, 323)). In pixels, the
+`trees` view is 2,130 px off at High (3,034 on `main`) and 2,431 at Fast
+(3,335); the `all` view, leaving out the pixels the old cliff overlay paints
+(17,031, cliffs drawn but not graded), is 2,174 px off at High (2,430 on
+`main`) and 2,497 at Fast (2,753). So about nine tenths of what is left on
+the normal map is the cliffs, and the roll is a few dozen trees: with the
+cliffs off, the `all` view is 67 px off.
+
+**The module** is 607,818 bytes against `main`'s 593,211 (+14,607): the
+resource fields in the generator, the chunk batch and the tree removal.
 
 ### Fulgora: the terrain view, graded against a real surface
 
@@ -2902,7 +3087,7 @@ the control is hidden.
 
 **Only the real-surface entity paths read it**: Gleba's `trees`, `resources`,
 `cliffs`, `enemies` and `all`, Aquilo's `resources`, `rocks` and `all`, and
-Nauvis's `trees`, `rocks`, `enemies` and `all` (#16 slices 1 and 2), at one tile per pixel (`RealSurfaceReach` in `crates/fmw-wasm/src/render.rs`).
+Nauvis's `trees`, `resources`, `rocks`, `enemies` and `all` (#16 slices 1 to 3), at one tile per pixel (`RealSurfaceReach` in `crates/fmw-wasm/src/render.rs`).
 Terrain and every other view draw the same pixels at either setting; the
 parity specs check terrain is byte-identical.
 
@@ -2926,9 +3111,13 @@ fixtures (1024 window, seed 123456), with High beside it:
 | Nauvis `trees`, trees arm      |     307 |       0 |
 | Nauvis `rocks`, trees arm      |      35 |       0 |
 | Nauvis `all`, trees arm        |     329 |       0 |
-| Nauvis `trees`, default map    |   3,335 |   3,034 |
+| Nauvis `trees`, default map    |   2,431 |   2,130 |
 | Nauvis `enemies`, enemies arm  |       8 |       0 |
 | Nauvis `all`, enemies arm      |     329 |       0 |
+| Nauvis `resources`, resources arm |    8 |       0 |
+| Nauvis `all`, resources arm    |     390 |      67 |
+| Nauvis `resources`, oil arm    |       7 |       0 |
+| Nauvis `all`, oil arm          |   1,075 |       0 |
 
 And the seams: cut into the app's tiles, a Fast render no longer stitches to
 the whole Fast render. Gleba's sixteen 256-pixel tiles differ from it at

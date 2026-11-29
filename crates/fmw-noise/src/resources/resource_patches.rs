@@ -25,6 +25,7 @@ use super::nauvis_catalog::ResourceParams;
 use super::regular_patches::{richness_distance_factor, RegularPatches, RegularPatchesCtx};
 use super::resource_math::ResourceControlLevers;
 use super::starting_patches::{StartingPatches, StartingPatchesCtx};
+use crate::spot_selection::SelectedSpot;
 
 /// Everything one `all_patches` field needs.
 #[derive(Clone, Debug)]
@@ -183,6 +184,25 @@ impl ResourcePatches {
         }
     }
 
+    /// The field over the box `[x0, x1] x [y0, y1]` (a chunk's tiles): its
+    /// spots gathered once, so [`ChunkPatches::probability`] reads no region
+    /// and skips the basis noises wherever the field cannot be above 0.
+    #[must_use]
+    pub fn near(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> ChunkPatches<'_> {
+        let (regular, starting) = match self {
+            Self::RegularOnly(r) => (r, None),
+            Self::Combined {
+                starting, regular, ..
+            } => (regular, Some(&**starting)),
+        };
+        ChunkPatches {
+            patches: self,
+            regular_spots: regular.spots_near(x0, y0, x1, y1),
+            regular_bound: regular.blob_bound(),
+            starting: starting.map(|s| (s.spots_near(x0, y0, x1, y1), s.blob_bound())),
+        }
+    }
+
     /// The `regular_patches` half, for a caller that needs the branches apart.
     ///
     /// Test-only, along with [`Self::starting`]: the shipped consumers all read
@@ -205,6 +225,52 @@ impl ResourcePatches {
             Self::RegularOnly(_) => None,
             Self::Combined { starting, .. } => Some(starting),
         }
+    }
+}
+
+/// One resource's field over a box ([`ResourcePatches::near`]).
+pub struct ChunkPatches<'a> {
+    patches: &'a ResourcePatches,
+    regular_spots: Vec<SelectedSpot>,
+    regular_bound: f64,
+    starting: Option<(Vec<SelectedSpot>, f64)>,
+}
+
+impl ChunkPatches<'_> {
+    /// [`ResourcePatches::probability`] at `(x, y)` inside the box, bit for
+    /// bit. A branch whose spot field is at or below minus its blob bound is
+    /// not above 0, so it is left out: alone, the probability is 0; beside
+    /// the other branch, the `max` is the other one wherever that is above
+    /// 0, and the clamp is 0 wherever it is not.
+    #[must_use]
+    pub fn probability(&self, x: f64, y: f64) -> f64 {
+        let (regular, starting, levers) = match self.patches {
+            ResourcePatches::RegularOnly(r) => (r, None, r.levers()),
+            ResourcePatches::Combined {
+                starting,
+                regular,
+                levers,
+                ..
+            } => (regular, Some(&**starting), *levers),
+        };
+        if levers.size <= 0.0 {
+            return 0.0;
+        }
+        let r_spot = regular.spot_field_among(&self.regular_spots, x, y);
+        let r = (r_spot + self.regular_bound > 0.0).then(|| regular.field_with_spot(r_spot, x, y));
+        let s = match (starting, &self.starting) {
+            (Some(st), Some((spots, bound))) => {
+                let s_spot = st.spot_field_among(spots, x, y);
+                (s_spot + bound > 0.0).then(|| st.field_with_spot(s_spot, x, y))
+            }
+            _ => None,
+        };
+        let field = match (s, r) {
+            (Some(s), Some(r)) => max2(s, r),
+            (Some(v), None) | (None, Some(v)) => v,
+            (None, None) => return 0.0,
+        };
+        min2(max2(field, 0.0), 1.0)
     }
 }
 

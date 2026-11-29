@@ -724,6 +724,60 @@ worms against a real surface (#16, slice 2)" has the grades.
   the window): spawners and worms share the rocks' and trees' layers, so the
   later chunk's tree is tested against the spawner's collision box.
 
+## Nauvis (2026-11-29): the six resources, and the trees they remove
+
+Graded against `oracle-nauvis-real-surface-resources.seed123456.json`
+(cliffs off, everything else on) and `oracle-nauvis-real-surface-oil.seed123456.json`
+(the same over -2048..-1025); the port doc's "Nauvis resources against a
+real surface (#16, slice 3, and #584)" has the grades.
+
+- **Two resource groups, neither with a control.** The ores are one group,
+  `b` (coal, copper-ore, iron-ore, stone by name), after the dead trees;
+  crude oil and uranium are another, `c`, after the worms. Read at runtime,
+  none of the six names a `control`, so both groups always run. MEASURED:
+  on our corrected tiles the stream places every one of the 9,217 resources
+  of the 1024 window and the 12,534 of the oil window at the game's
+  positions, and no other.
+- **Crude oil's penalty is the chunk batch** (#584): `random_penalty{source
+  = 1, amplitude = 48}`, one batch of the chunk's 1,024 tiles, row-major at
+  integer corners, seed 1. Its probability is `clamp(field, 0, 1) * (1 -
+  48 U)`, the product in f32. What turns the issue's positive tiles into
+  the game's few wells is the generator's roll, `p > U` with `p` mostly far
+  below 1, then the apply step: wells block wells and ores (a well's box is
+  2.8 tiles). MEASURED in the two graded windows: 39 of 39 wells, no extra.
+- **A resource whose richness truncates to 0 is not created.** The
+  generator queues a resource wherever its richness is above 0 (READ,
+  `generateEntities`), but no game resource has an amount below 1, and
+  amounts are `floor(richness)` (MEASURED, 98.4% of 9,344; the rest differ
+  by the port's field residual, #261). Iron at (107, -17) rolls a success at
+  the game's probability 0.3849 (`calculate_tile_properties`), with richness
+  0.3849, and is not there. Where it is dropped (apply or entity creation)
+  was not read; the port drops it at the generator, which draws nothing
+  for a resource either way.
+- **The richness tie-break inside a resource group decided nothing in
+  either window**: no two ores reach probability 1 on one tile. A tie at
+  or below 0 never places (`p > U` needs `p > 0`), so the port reads a
+  richness only for a tie above 0.
+- **`ResourceEntity::postSetup` removes Nauvis trees too**, as Gleba's
+  stone does (section "Gleba (2026-11-27): the plants, and stone removing
+  them"): `tree_removal_probability` 0.8 for the ores and 0.7 for oil and
+  uranium, `tree_removal_max_distance` 1,024 tiles, the search box the
+  resource's collision box widened to whole tiles (an ore's tile, a well's
+  3 by 3). MEASURED on the expected outcome: of the 329 trees in the window
+  that some resource reaches, the odds of surviving match the game's
+  outcome as odds should (game removed 208 of 219 at odds under 0.1, 34 of
+  42 at 0.1 to 0.2, 24 of 36 at 0.2 to 0.3, 12 of 16, 1 of 4, then 6 of 12 at
+  0.5 to 0.6); taking the expected outcome leaves 44 of them the other way.
+  No tree's box only touches a searched tile here, so the touching rule
+  Gleba measured is not graded on Nauvis.
+- **That generator is shared with the wells' tile effect.** Crude oil's
+  `created_effect` (the two `aquilo-tiles-*` explosions, with a random
+  cluster) changes no Nauvis tile: MEASURED, 0 of the 2,197 tiles within 6
+  of the 13 wells move when it is stripped. But stripping it moves 48 trees
+  and with them the spawners at (-358, 323): the cluster's draws come from
+  the same generator the tree removal rolls. So the outcome of a tree's roll
+  depends even on effects that change nothing else.
+
 ## What `generate.rs` does not port, and why each is unreachable today
 
 - **`placement_density`.** The attempt count per tile. No entity prototype

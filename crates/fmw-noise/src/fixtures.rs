@@ -12972,3 +12972,6 @@ mod nauvis_enemies;
 
 // Nauvis (#16): the rocks and trees against a real surface.
 mod nauvis_entities;
+
+// Nauvis (#16, slice 3, and #584): the resources against a real surface.
+mod nauvis_resources;

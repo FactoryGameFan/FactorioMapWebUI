@@ -59,12 +59,15 @@ use fmw_noise::placement::gleba_cliffs::{
 };
 use fmw_noise::placement::nauvis::{
     columns as nauvis_columns, nauvis_groups, place_chunks, NauvisEntityFields, NauvisGroups,
-    NauvisPlaced, NAUVIS_ENTITY_RING_CHUNKS,
+    NauvisPlaced, FIRST_RESOURCE, NAUVIS_ENTITY_RING_CHUNKS,
 };
 use fmw_noise::placement::roll::PLACEMENT_MARK_RADIUS_PX;
 use fmw_noise::resources::aquilo_wells::AquiloWell;
 use fmw_noise::resources::fulgora_catalog::{FulgoraScrapPlacement, SCRAP_MAP_COLOR};
 use fmw_noise::resources::nauvis_catalog::NAUVIS_RESOURCE_CATALOG;
+use fmw_noise::resources::nauvis_entities::{
+    NauvisResourceFields, NauvisResourceInputs, STREAM_TO_CATALOG,
+};
 use fmw_noise::resources::nauvis_oil::{crude_oil, NauvisOilPlacement};
 use fmw_noise::resources::resolve_resource::{
     compare_priority, ResourceResolver, ResourceResolverCtx,
@@ -1447,19 +1450,20 @@ impl NauvisTerrainGrid {
 /// Gleba's and Aquilo's are, to the app's largest worker tile with its ring.
 const NAUVIS_KEPT_CHUNKS_MAX: i64 = 324;
 
-/// Nauvis's fish, rocks and trees as a REAL surface places them (#16), for a
-/// window at one tile per pixel on a whole-tile origin.
+/// Nauvis's fish, rocks, trees, spawners, worms and resources as a REAL
+/// surface places them (#16, #584), for a window at one tile per pixel on a
+/// whole-tile origin.
 ///
 /// The game's per-chunk generator and its apply step
 /// (`fmw_noise::placement::nauvis`) run over the window's chunks and
 /// [`NAUVIS_ENTITY_RING_CHUNKS`] around them, in COLUMNS order, on the
 /// corrected tiles of all of them (tile correction over that area plus its
-/// own margin). Over the 1024 window at seed 123456, with the resources and
-/// cliffs off, that places all 33,572 of the game's fish, rocks, trees,
-/// spawners and worms at its positions and nothing else (#16, slices 1 and
-/// 2). The resources and cliffs come later in the stream or the apply step,
-/// and their effect on the others (cliffs blocking them, ores removing trees
-/// and so leaving room for a spawner) is not here yet.
+/// own margin). Over the 1024 window at seed 123456, with the cliffs off,
+/// that places every one of the game's 9,217 resources at its position, and
+/// every fish, rock, tree, spawner and worm but the few that the resources'
+/// tree removal decides with a roll no preview can reproduce (#16, slices 1
+/// to 3). The cliffs, which block entities on a real surface, are not here
+/// yet.
 struct NauvisRealSurface {
     /// The corrected tiles of the generated area, row-major from `(ox, oy)`.
     tiles: Vec<NauvisTile>,
@@ -1554,12 +1558,25 @@ impl NauvisRealSurface {
             starting_area_radius: ctx.starting_area_radius,
         };
 
+        // The resources draw no jitter, so they move no other entity's
+        // place in the stream; but each removes trees near it, which frees
+        // the ground for a later spawner, worm or rock. So every entity view
+        // places them.
+        let resources = NauvisResourceFields::new(&NauvisResourceInputs {
+            seed0: ctx.seed0,
+            controls: ctx.resource_controls,
+            starting_positions: ctx.starting_positions.clone(),
+            segmentation_multiplier: ctx.segmentation_multiplier,
+            water_level: ctx.water_level,
+        });
+
         let sources = NauvisEntityFields {
             trees: &trees,
             rocks: &rocks,
             exact: false,
             climate: kept.as_ref(),
             enemies: Some(&enemies),
+            resources: Some(&resources),
         };
         #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
         let at = |tx: i64, ty: i64| {
@@ -1568,14 +1585,20 @@ impl NauvisRealSurface {
         };
         // A control at size 0 drops its own autoplacers, which then spend no
         // draws (`docs/noise/entity-generation-NOTES.md`, section 1). The
-        // ores' autoplace names no control, so their group always runs.
+        // resources' autoplace names no control, so their groups always run.
         let groups = nauvis_groups(NauvisGroups {
             rocks: ctx.rock_controls.size > 0.0,
             trees: ctx.trees_size > 0.0,
             ores: true,
             enemies: ctx.enemy_controls.size > 0.0,
         });
-        let placed = place_chunks(&sources, &at, &nauvis_columns(cx, cy), &groups);
+        let placed = place_chunks(
+            &sources,
+            &at,
+            &nauvis_columns(cx, cy),
+            &groups,
+            &ctx.starting_positions,
+        );
         Self {
             tiles,
             ox,
@@ -1606,7 +1629,9 @@ impl NauvisRealSurface {
     /// to the window: a tree blends toward the chart's default tree colour,
     /// `{0.19, 0.39, 0.19, 0.40}` (trees have no `map_color`), at 102 / 256,
     /// once per tree, so overlapping trees compound, as Gleba's ten trees do;
-    /// a rock paints its `map_color` (129, 105, 78) solid; a spawner or worm,
+    /// a resource paints its `map_color` solid over its collision box (an
+    /// ore's tile, a crude-oil well's 3 by 3); a rock paints its `map_color`
+    /// (129, 105, 78) solid; a spawner or worm,
     /// which has no `map_color`, paints the enemy colour the other Nauvis
     /// enemy overlay uses, [`ENEMY_MAP_COLOR`], solid. (The game's Gleba
     /// preview draws its nests at (255, 25, 25), the same `{1, 0.1, 0.1}`
@@ -1627,6 +1652,9 @@ impl NauvisRealSurface {
                         }
                     } else if e.is_enemy() {
                         px.copy_from_slice(&ENEMY_MAP_COLOR);
+                    } else if e.is_resource() {
+                        let c = STREAM_TO_CATALOG[e.proto - FIRST_RESOURCE];
+                        px.copy_from_slice(&NAUVIS_RESOURCE_CATALOG[c].map_color);
                     } else {
                         px.copy_from_slice(&ROCK_MAP_COLOR);
                     }
@@ -1663,7 +1691,10 @@ fn render_nauvis(req: &Request, p: &NauvisParams, out: &mut [u8]) {
         && whole(req.origin_y)
         && req.width > 0
         && req.height > 0
-        && matches!(req.view, VIEW_TREES | VIEW_ROCKS | VIEW_ENEMIES | VIEW_ALL))
+        && matches!(
+            req.view,
+            VIEW_TREES | VIEW_ROCKS | VIEW_ENEMIES | VIEW_RESOURCES | VIEW_ALL
+        ))
     .then(|| NauvisRealSurface::new(req, &ctx, &stack, &catalog));
 
     // The terrain grid is the window, plus the old rock pass's sweep halo when
@@ -1728,7 +1759,10 @@ fn render_nauvis(req: &Request, p: &NauvisParams, out: &mut [u8]) {
         }
     }
     if matches!(req.view, VIEW_RESOURCES | VIEW_ALL) {
-        paint_nauvis_resources(req, p, &stack, &catalog, out);
+        match &real {
+            Some(r) => r.paint(req, out, NauvisPlaced::is_resource),
+            None => paint_nauvis_resources(req, p, &stack, &catalog, out),
+        }
     }
     // An empty window has no terrain grid to read, so it paints no rocks.
     if matches!(req.view, VIEW_ROCKS | VIEW_ALL) && req.width > 0 && req.height > 0 {
@@ -3236,14 +3270,32 @@ mod tests {
         b
     }
 
-    /// The nine pixels of that window, as RGB.
+    /// The nine pixels of that window, as RGB, through the OLDER resource
+    /// overlay (`paint_nauvis_resources`) over the terrain, as every zoom
+    /// but one tile per pixel still draws it. At one tile per pixel the
+    /// window now takes the real-surface path (#16, slice 3), where uranium
+    /// wins a tile its patch saturates, as the game's arbitration has it, so
+    /// the overlay is called directly here.
     fn oil_probe(seed0: u32, wx: f64, wy: f64, control: f64) -> Vec<[u8; 3]> {
+        let bytes = oil_probe_request(seed0, wx, wy, control);
+        let req = abi::decode(&bytes).expect("the probe must decode");
+        let Params::Nauvis(p) = req.params else {
+            panic!("a Nauvis request");
+        };
+        let ctx = nauvis_ctx(req.seed0, &p);
+        let stack = NauvisStack::new(&ctx);
+        let catalog = NauvisTileCatalog::new(req.seed0);
+        let terrain = NauvisTerrainGrid::new(&req, &stack, &catalog, None);
         let mut out = vec![0u8; 3 * 3 * 4];
-        assert_eq!(
-            render(&oil_probe_request(seed0, wx, wy, control), &mut out),
-            Status::Ok,
-            "the probe must render"
-        );
+        for py in 0..3_i64 {
+            for px in 0..3_i64 {
+                #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+                let o = ((py * 3 + px) * 4) as usize;
+                out[o..o + 3].copy_from_slice(&nauvis_tile_color(terrain.at(px, py)));
+                out[o + 3] = 255;
+            }
+        }
+        paint_nauvis_resources(&req, &p, &stack, &catalog, &mut out);
         (0..9)
             .map(|i| [out[i * 4], out[i * 4 + 1], out[i * 4 + 2]])
             .collect()

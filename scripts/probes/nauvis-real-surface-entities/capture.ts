@@ -53,8 +53,20 @@ const INSTALL = {
 };
 
 const ARM = process.env.FMW_ARM ?? "trees";
-if (ARM !== "trees" && ARM !== "enemies" && ARM !== "default") {
-  throw new Error(`FMW_ARM must be trees, enemies or default, not ${ARM}`);
+if (!["trees", "enemies", "default", "resources", "oil"].includes(ARM)) {
+  throw new Error(`FMW_ARM must be trees, enemies, default, resources or oil, not ${ARM}`);
+}
+/**
+ * Scratch switches for #584's open question, never used for a fixture:
+ * `FMW_OIL_TILES=1` adds every tile within 6 of each crude-oil well to the
+ * dump, and `FMW_STRIP_OIL_EFFECT=1` removes crude oil's `created_effect`
+ * (the `aquilo-tiles-*` explosions) at the data stage. Comparing the two
+ * runs' tiles says whether that effect changes any Nauvis tile.
+ */
+const OIL_TILES = process.env.FMW_OIL_TILES === "1";
+const STRIP_OIL_EFFECT = process.env.FMW_STRIP_OIL_EFFECT === "1";
+if ((OIL_TILES || STRIP_OIL_EFFECT) && process.env.FMW_OUT === undefined) {
+  throw new Error("the scratch switches need FMW_OUT, so no fixture is overwritten");
 }
 const OUT =
   process.env.FMW_OUT ??
@@ -66,12 +78,19 @@ const OUT =
       trees: "oracle-nauvis-real-surface-trees.seed123456.json",
       enemies: "oracle-nauvis-real-surface-enemies.seed123456.json",
       default: "oracle-nauvis-real-surface-entities-default.seed123456.json",
-    }[ARM],
+      resources: "oracle-nauvis-real-surface-resources.seed123456.json",
+      oil: "oracle-nauvis-real-surface-oil.seed123456.json",
+    }[ARM] as string,
   );
 
 const MAP_SEED = 123456;
-/** The window: tiles X0 .. X0 + SIDE - 1 on both axes. Chunk aligned. */
-const X0 = -512;
+/**
+ * The window: tiles X0 .. X0 + SIDE - 1 on both axes. Chunk aligned. The
+ * `oil` arm's window is the one of six 1024 windows that holds the most
+ * crude-oil wells (26, #584), past every worm's distance threshold and the
+ * resources' tree-removal distance.
+ */
+const X0 = ARM === "oil" ? -2048 : -512;
 const SIDE = 1024;
 const MARGIN_CHUNKS = 2;
 /**
@@ -119,13 +138,24 @@ const GRADED: readonly string[] = {
   trees: ["fish", ...ROCKS, ...TREES],
   enemies: ["fish", ...ROCKS, ...TREES, ...ENEMIES],
   default: ["fish", ...ROCKS, ...TREES, ...RESOURCES, ...ENEMIES, "cliff"],
-}[ARM];
+  resources: ["fish", ...ROCKS, ...TREES, ...RESOURCES, ...ENEMIES],
+  oil: ["fish", ...ROCKS, ...TREES, ...RESOURCES, ...ENEMIES],
+}[ARM] as string[];
 /** Controls an arm turns off: everything that places something it does not grade. */
 const OFF: readonly string[] = {
   trees: ["enemy-base", "nauvis_cliff", ...RESOURCES],
   enemies: ["nauvis_cliff", ...RESOURCES],
   default: [],
-}[ARM];
+  resources: ["nauvis_cliff"],
+  oil: ["nauvis_cliff"],
+}[ARM] as string[];
+/**
+ * Entities the census may hold that no arm lists: each crude-oil well's
+ * `created_effect` makes one of each, and they place nothing.
+ */
+const IGNORED: readonly string[] = ["aquilo-tiles-inner-explosion", "aquilo-tiles-outer-explosion"];
+/** Whether a resource's entry carries its `amount` as a fourth element. */
+const AMOUNTS = ARM === "resources" || ARM === "oil";
 /** Whether the arm turns the cliffs off with the cliff richness too. */
 const NO_CLIFFS = ARM !== "default";
 
@@ -205,6 +235,8 @@ function controlLua(positions: [number, number][]): string {
 local X0, SIDE, MARGIN, RING = ${String(X0)}, ${String(SIDE)}, ${String(MARGIN_CHUNKS)}, ${String(RING)}
 local ARM = "${ARM}"
 local NO_CLIFFS = ${String(NO_CLIFFS)}
+local AMOUNTS = ${String(AMOUNTS)}
+local OIL_TILES = ${String(OIL_TILES)}
 local OFF = helpers.json_to_table([==[${JSON.stringify(OFF)}]==])
 local GRADED = helpers.json_to_table([==[${JSON.stringify(GRADED)}]==])
 local FIELDS = helpers.json_to_table([==[${JSON.stringify(ARM === "enemies" ? ENEMY_FIELDS : FIELDS)}]==])
@@ -270,7 +302,9 @@ script.on_init(function()
     end
   end
 
-  s.request_to_generate_chunks({ x = 16, y = 16 }, math.max(-c0, c1))
+  -- Centred on the window's middle chunk: chunk (0, 0) for the default window.
+  local cc = math.floor((X0 + SIDE / 2) / 32)
+  s.request_to_generate_chunks({ x = cc * 32 + 16, y = cc * 32 + 16 }, math.max(cc - c0, c1 - cc))
   s.force_generate_chunk_requests()
 
   local graded = {}
@@ -284,7 +318,26 @@ script.on_init(function()
       census[e.name] = (census[e.name] or 0) + 1
     end
     if graded[e.name] and tx >= X0 - RING and tx < X0 + SIDE + RING and ty >= X0 - RING and ty < X0 + SIDE + RING then
-      entities[#entities + 1] = { e.name, e.position.x, e.position.y, e.type == "cliff" and e.cliff_orientation or nil }
+      local extra = nil
+      if e.type == "cliff" then extra = e.cliff_orientation
+      elseif AMOUNTS and e.type == "resource" then extra = e.amount end
+      entities[#entities + 1] = { e.name, e.position.x, e.position.y, extra }
+    end
+  end
+
+  -- Scratch: the tiles within 6 of each crude-oil well, by name.
+  local oilTiles = nil
+  if OIL_TILES then
+    oilTiles = {}
+    for _, e in pairs(s.find_entities_filtered({ area = area, name = "crude-oil" })) do
+      local tx, ty = math.floor(e.position.x), math.floor(e.position.y)
+      local row = {}
+      for dy = -6, 6 do
+        for dx = -6, 6 do
+          row[#row + 1] = s.get_tile(tx + dx, ty + dy).name
+        end
+      end
+      oilTiles[#oilTiles + 1] = { tx, ty, table.concat(row, " ") }
     end
   end
 
@@ -340,6 +393,7 @@ script.on_init(function()
     autoplacers = autoplacers,
     tiles = tiles,
     fields = fields,
+    oilTiles = oilTiles,
   }))
   error("DUMPED-OK")
 end)
@@ -365,11 +419,12 @@ interface Dump {
   controls: Record<string, { frequency: number; size: number; richness: number }>;
   cliffSettings: Record<string, number | string>;
   pregenerated: number;
-  entities: [string, number, number, string?][];
+  entities: [string, number, number, (string | number)?][];
   census: Record<string, number>;
   autoplacers: Autoplacer[];
   tiles: Record<string, string[]>;
   fields: Record<string, (number | string)[]> | [];
+  oilTiles?: [number, number, string][];
 }
 
 async function capture(positions: [number, number][]): Promise<{ dump: Dump; buildLine: string }> {
@@ -387,6 +442,9 @@ async function capture(positions: [number, number][]): Promise<{ dump: Dump; bui
           version: "0.0.1",
           dependencies: ["base", "space-age"],
           control_lua_file: controlPath,
+          ...(STRIP_OIL_EFFECT
+            ? { data_final_fixes_lua: 'data.raw.resource["crude-oil"].created_effect = nil\n' }
+            : {}),
         },
         seed: MAP_SEED,
         timeout_seconds: 900,
@@ -478,14 +536,16 @@ for (const n of OFF) {
 }
 if (NO_CLIFFS) {
   if (dump.cliffSettings.richness !== 0) throw new Error("cliff richness read back non-zero");
-  const others = Object.keys(dump.census).filter((n) => !GRADED.includes(n));
+  const others = Object.keys(dump.census).filter(
+    (n) => !GRADED.includes(n) && !IGNORED.includes(n),
+  );
   if (others.length > 0) throw new Error(`entities left in the window: ${others.join(", ")}`);
 }
 
 const names = [...GRADED];
 /** The cliff orientations seen, sorted, so a cliff entry holds an index. */
 const orientations = [
-  ...new Set(dump.entities.flatMap((e) => (e[3] === undefined ? [] : [e[3]]))),
+  ...new Set(dump.entities.flatMap((e) => (typeof e[3] === "string" ? [e[3]] : []))),
 ].sort();
 type Entry = [number, number, number] | [number, number, number, number];
 const entities: Entry[] = dump.entities
@@ -495,7 +555,9 @@ const entities: Entry[] = dump.entities
     const fy = y * 256;
     if (!Number.isInteger(fx) || !Number.isInteger(fy))
       throw new Error(`off the 1/256 grid: ${n} ${String(x)} ${String(y)}`);
-    return o === undefined ? [k, fx, fy] : [k, fx, fy, orientations.indexOf(o)];
+    if (o === undefined) return [k, fx, fy];
+    // A resource's amount, or a cliff's orientation as an index.
+    return [k, fx, fy, typeof o === "number" ? o : orientations.indexOf(o)];
   })
   // Sorted so a re-run writes the same bytes: by y, then x, then name.
   .sort((a, b) => a[2] - b[2] || a[1] - b[1] || a[0] - b[0]);
@@ -595,6 +657,9 @@ const fixture = {
       "The fish, the three rocks, the twenty trees, the two spawners and the four worms on a REAL Nauvis surface with nauvis_cliff and the six resource controls at size 0 and cliff richness 0, enemy-base at its default, otherwise as the trees arm. Fields are calculate_tile_properties at positions (512 overall within 600 tiles, then 128 there where enemy_base_probability is above 0, then 128 each from a second pool within 4,000 tiles past 600, 1,700 and 2,700 tiles from spawn, then up to 64 from it where the medium worm's probability is above 0), as f32 hex bits. Written by FMW_ARM=enemies scripts/probes/nauvis-real-surface-entities/capture.ts.",
     default:
       "Every autoplaced entity on a REAL Nauvis surface with every control at its default (the map a player gets), otherwise as the trees arm: fish, rocks, trees, resources, spawners, worms and cliffs. Each cliff carries a fourth element, an index into orientations (LuaEntity.cliff_orientation). Written by FMW_ARM=default scripts/probes/nauvis-real-surface-entities/capture.ts.",
+    resources:
+      "The fish, rocks, trees, six resources, spawners and worms on a REAL Nauvis surface with nauvis_cliff at size 0 and cliff richness 0, every other control at its default, otherwise as the trees arm. Each resource carries a fourth element, its amount (LuaEntity.amount). The census also counts each crude-oil well's two aquilo-tiles explosions, which are not listed. Written by FMW_ARM=resources scripts/probes/nauvis-real-surface-entities/capture.ts.",
+    oil: "The resources arm over the window -2048..-1025 on both axes, the one of six 1024 windows with the most crude-oil wells (#584), past every worm's distance threshold and the resources' tree_removal_max_distance. Written by FMW_ARM=oil scripts/probes/nauvis-real-surface-entities/capture.ts.",
   }[ARM],
   buildLine,
   mapSeed: MAP_SEED,
@@ -612,6 +677,7 @@ const fixture = {
   autoplacers: dump.autoplacers,
   tiles: dump.tiles,
   ...(ARM === "trees" ? fieldBlock() : ARM === "enemies" ? enemyFieldBlock() : {}),
+  ...(OIL_TILES ? { oilTiles: dump.oilTiles ?? [] } : {}),
   entities,
 };
 /**

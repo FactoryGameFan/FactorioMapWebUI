@@ -6,6 +6,8 @@ import { withDiffArtifacts } from "./diffArtifacts";
 import treesArm from "./fixtures/oracle-nauvis-real-surface-trees.seed123456.json";
 import defaultArm from "./fixtures/oracle-nauvis-real-surface-entities-default.seed123456.json";
 import enemiesArm from "./fixtures/oracle-nauvis-real-surface-enemies.seed123456.json";
+import resourcesArm from "./fixtures/oracle-nauvis-real-surface-resources.seed123456.json";
+import oilArm from "./fixtures/oracle-nauvis-real-surface-oil.seed123456.json";
 import { planTiles, stitchTiles, type ImageBox } from "../src/noise/preview/tiling";
 import {
   compileEngine,
@@ -40,12 +42,22 @@ import type { NauvisRenderRequest } from "../src/noise/wasm/request";
  * trees differ from the trees arm's by one: a spawner of an earlier chunk
  * blocks a tree-09, and a dead-dry-hairy-tree stands there instead.
  *
+ * The resources arm, `oracle-nauvis-real-surface-resources.seed123456.json`,
+ * is the map a player gets with the cliffs off (#16, slice 3, and #584):
+ * the six resources too, each painted solid in its `map_color` over its
+ * collision box. Every resource stands where the game's does. Its trees
+ * differ from the game's by a few dozen: an ore removes the trees on its
+ * tile with a roll from a random generator the whole surface shares, which
+ * no preview can reproduce, and the engine takes the expected outcome. The
+ * oil arm, `oracle-nauvis-real-surface-oil.seed123456.json`, is the same
+ * over -2048..-1025, past the distance where a resource removes any tree,
+ * and the engine draws all of it exactly.
+ *
  * The default arm, `oracle-nauvis-real-surface-entities-default.seed123456.json`,
- * is the map a player gets. Its trees and rocks differ from the trees arm
- * where its cliffs block them and its ores remove trees, neither of which the
- * engine does yet, so against it the counts below are frozen, not zero. So do
- * four of its spawners and worms, which stand where an ore removed the trees
- * that block them in the enemies arm.
+ * is the map a player gets. Its trees and rocks differ from the engine's
+ * where its cliffs block them, which the engine does not do yet, and where
+ * the ores' tree-removal roll came out the other way, so against it the
+ * counts below are frozen, not zero.
  */
 const wasmPath = join(import.meta.dirname, "..", "src", "noise", "wasm", "engine.wasm");
 
@@ -120,12 +132,39 @@ const TREES_WINDOW = {
 /** The enemies arm: the resources and cliffs off, the enemies on. */
 const ENEMIES_WINDOW = { ...TREES_WINDOW, enemySize: 1 } as const satisfies NauvisRenderRequest;
 
+/** The resources arm: the cliffs off, everything else on. */
+const RESOURCES_WINDOW = {
+  ...DEFAULT_WINDOW,
+  cliffContinuity: 0,
+  cliffRichness: 0,
+} as const satisfies NauvisRenderRequest;
+
+/** The oil arm: the resources arm over -2048..-1025. */
+const OIL_X0 = oilArm.window.x0;
+const OIL_WINDOW = {
+  ...RESOURCES_WINDOW,
+  originX: OIL_X0,
+  originY: OIL_X0,
+} as const satisfies NauvisRenderRequest;
+
 /** The chart's default tree colour, blended at 102 / 256 once per tree. */
 const TREE_BLEND: readonly number[] = [48, 99, 48];
 /** The three rocks' `map_color`, painted solid. */
 const ROCK: readonly number[] = [129, 105, 78];
 /** The Nauvis enemy colour, `ENEMY_MAP_COLOR`, painted solid over a spawner or worm. */
 const ENEMY: readonly number[] = [255, 26, 26];
+/**
+ * Each resource's `map_color` (base/prototypes/entity/resources.lua) times
+ * 255, rounded half up, painted solid over its collision box.
+ */
+const RESOURCE_COLOR: Readonly<Record<string, readonly number[]>> = {
+  coal: [0, 0, 0],
+  "copper-ore": [205, 99, 55],
+  "iron-ore": [106, 134, 148],
+  stone: [176, 156, 109],
+  "crude-oil": [199, 51, 196],
+  "uranium-ore": [0, 179, 0],
+};
 
 type Autoplacer = { name: string; type: string; collisionBox: number[] };
 type Fixture = { names: string[]; entities: number[][]; autoplacers: Autoplacer[] };
@@ -140,31 +179,44 @@ const BOXES = new Map(
 const isTree = (name: string) => BOXES.get(name)?.tree === true;
 const isRock = (name: string) => ["huge-rock", "big-rock", "big-sand-rock"].includes(name);
 const isEnemy = (name: string) => name.endsWith("-spawner") || name.endsWith("-worm-turret");
+const isResource = (name: string) => RESOURCE_COLOR[name] !== undefined;
 
 /**
- * `terrain` with a fixture's trees (when `trees`), then rocks (when `rocks`),
- * then spawners and worms (when `enemies`) painted on it, each over the tiles
- * `floor(left)` to `ceil(right) - 1` of its collision box, as the module
- * paints them: trees first, blended, then rocks and enemies, solid.
+ * `terrain` with a fixture's trees (when `trees`), then resources (when
+ * `resources`), then rocks (when `rocks`), then spawners and worms (when
+ * `enemies`) painted on it, each over the tiles `floor(left)` to
+ * `ceil(right) - 1` of its collision box, as the module paints them: trees
+ * first, blended, then the rest solid. `x0` is the window's origin.
  */
 function expectedFrom(
   f: Fixture,
   terrain: Uint8ClampedArray,
-  { trees, rocks, enemies = false }: { trees: boolean; rocks: boolean; enemies?: boolean },
+  {
+    trees,
+    rocks,
+    enemies = false,
+    resources = false,
+    x0 = X0,
+  }: { trees: boolean; rocks: boolean; enemies?: boolean; resources?: boolean; x0?: number },
 ): Uint8ClampedArray {
   const out = terrain.slice();
-  const paint = (keep: (name: string) => boolean, blend: boolean, solid = ROCK) => {
+  const paint = (
+    keep: (name: string) => boolean,
+    blend: boolean,
+    solidOf: (name: string) => readonly number[] = () => ROCK,
+  ) => {
     for (const [k, x, y] of f.entities) {
       const name = f.names[k as number] as string;
       if (!keep(name)) continue;
+      const solid = solidOf(name);
       const [l, t, r, b] = BOXES.get(name)!.box as [number, number, number, number];
       const fx0 = Math.floor(((x as number) + l) / 256);
       const fx1 = Math.floor(((x as number) + r - 1) / 256);
       const fy0 = Math.floor(((y as number) + t) / 256);
       const fy1 = Math.floor(((y as number) + b - 1) / 256);
-      for (let ty = Math.max(fy0, X0); ty <= Math.min(fy1, X0 + SIDE - 1); ty++) {
-        for (let tx = Math.max(fx0, X0); tx <= Math.min(fx1, X0 + SIDE - 1); tx++) {
-          const p = ((ty - X0) * SIDE + (tx - X0)) * 4;
+      for (let ty = Math.max(fy0, x0); ty <= Math.min(fy1, x0 + SIDE - 1); ty++) {
+        for (let tx = Math.max(fx0, x0); tx <= Math.min(fx1, x0 + SIDE - 1); tx++) {
+          const p = ((ty - x0) * SIDE + (tx - x0)) * 4;
           for (let c = 0; c < 3; c++) {
             const want = (blend ? TREE_BLEND : solid)[c] as number;
             out[p + c] = blend ? ((256 - 102) * (out[p + c] as number) + 102 * want) >> 8 : want;
@@ -174,8 +226,9 @@ function expectedFrom(
     }
   };
   if (trees) paint(isTree, true);
+  if (resources) paint(isResource, false, (name) => RESOURCE_COLOR[name] as number[]);
   if (rocks) paint(isRock, false);
-  if (enemies) paint(isEnemy, false, ENEMY);
+  if (enemies) paint(isEnemy, false, () => ENEMY);
   return out;
 }
 
@@ -250,11 +303,11 @@ describe("Nauvis rocks and trees against a real surface", () => {
 
   /**
    * The map a player gets: the same engine output (it does not yet model the
-   * cliffs or the ores' tree removal) against the default arm's trees and
-   * rocks. The differing pixels are where a default-map cliff stands or an
-   * ore removed a tree; `docs/rust-wasm-port.md` has the breakdown.
+   * cliffs) against the default arm's trees and rocks. The differing pixels
+   * are where a default-map cliff stands, or where the ores' tree-removal
+   * roll came out the other way; `docs/rust-wasm-port.md` has the breakdown.
    */
-  it("differs from the default map only where its cliffs and ores take trees and rocks", async () => {
+  it("differs from the default map only where its cliffs and the ores' roll take trees and rocks", async () => {
     const terrain = await render({ ...DEFAULT_WINDOW, view: "terrain" });
     const trees = await render(DEFAULT_WINDOW);
     const rocks = await render({ ...DEFAULT_WINDOW, view: "rocks" });
@@ -317,7 +370,7 @@ describe("Nauvis rocks and trees against a real surface", () => {
     expect(differing(trees, await render(TREES_WINDOW))).toBeGreaterThan(0);
   }, 300000);
 
-  it("differs from the default map's spawners and worms only where its ores removed trees", async () => {
+  it("differs from the default map's spawners and worms only where the ores' roll removed trees", async () => {
     const terrain = await render({ ...DEFAULT_WINDOW, view: "terrain" });
     const ours = await render({ ...DEFAULT_WINDOW, view: "enemies" });
     const want = expectedFrom(defaultArm as unknown as Fixture, terrain, {
@@ -344,23 +397,101 @@ describe("Nauvis rocks and trees against a real surface", () => {
   }, 300000);
 });
 
+describe("Nauvis resources against a real surface", () => {
+  it("is the map a player gets with the cliffs off, near spawn and far from it", () => {
+    for (const arm of [resourcesArm, oilArm]) {
+      expect(arm.surfaceSeed).toBe(SEED0);
+      expect(arm.buildLine).toContain("Version: 2.1.23 ");
+      const controls = arm.controls as Record<string, { size: number }>;
+      expect(controls["nauvis_cliff"]?.size).toBe(0);
+      for (const n of ["enemy-base", "coal", "copper-ore", "iron-ore", "stone", "crude-oil"]) {
+        expect(controls[n]?.size, n).toBe(1);
+      }
+    }
+    expect(resourcesArm.window.x0).toBe(X0);
+    expect(oilArm.window.width).toBe(SIDE);
+  });
+
+  it.each([
+    ["resources", RESOURCES_WINDOW, resourcesArm, X0],
+    ["oil", OIL_WINDOW, oilArm, OIL_X0],
+  ] as const)(
+    "draws every resource of the %s arm the game placed, at every pixel",
+    async (label, window, arm, x0) => {
+      const terrain = await render({ ...window, view: "terrain" });
+      const ours = await render({ ...window, view: "resources" });
+      const want = expectedFrom(arm as unknown as Fixture, terrain, {
+        trees: false,
+        rocks: false,
+        resources: true,
+        x0,
+      });
+      // Non-vacuity: the ores and wells cover thousands of pixels.
+      expect(differing(terrain, want)).toBe(RESOURCE_PX[label]);
+      grade(`${label}-arm-resources`, want, ours, 0);
+    },
+    300000,
+  );
+
+  it.each([
+    ["resources", RESOURCES_WINDOW, resourcesArm, X0],
+    ["oil", OIL_WINDOW, oilArm, OIL_X0],
+  ] as const)(
+    "draws the %s arm's all view, every pixel but where the ores' roll went the other way",
+    async (label, window, arm, x0) => {
+      const terrain = await render({ ...window, view: "terrain" });
+      const ours = await render({ ...window, view: "all" });
+      const want = expectedFrom(arm as unknown as Fixture, terrain, {
+        trees: true,
+        rocks: true,
+        enemies: true,
+        resources: true,
+        x0,
+      });
+      grade(`${label}-arm-all`, want, ours, ALL_PX[label]);
+    },
+    300000,
+  );
+
+  it("draws no resource with every resource control at size 0", async () => {
+    const terrain = await render({ ...RESOURCES_WINDOW, view: "terrain" });
+    expect(differing(terrain, await render({ ...TREES_WINDOW, view: "resources" }))).toBe(0);
+  }, 300000);
+});
+
 /** Pixels where the default map's trees differ from ours. */
-const DEFAULT_TREE_PX = 3034;
+const DEFAULT_TREE_PX = 2130;
 /** Pixels where the default map's rocks differ from ours. */
 const DEFAULT_ROCK_PX = 78;
 /** Pixels the enemies arm's 91 spawners and worms cover. */
 const ENEMY_ARM_ENEMY_PX = 1466;
 /** Pixels where the default map's spawners and worms differ from ours. */
-const DEFAULT_ENEMY_PX = 65;
+const DEFAULT_ENEMY_PX = 40;
+/** Pixels each resources view covers: the arm's resources painted on its terrain. */
+const RESOURCE_PX = { resources: 9321, oil: 12742 } as const;
+/**
+ * Pixels where each arm's `all` view differs from the game at High: the trees
+ * the ores' roll removed or kept against the expected outcome, and what
+ * that moved (0 for the oil arm, past the removal distance).
+ */
+const ALL_PX = { resources: 67, oil: 0 } as const;
 
 /**
  * Pixels where each Fast view differs from the real surface (#589): the
  * trees arm's `trees`, `rocks` and `all` (High: 0 each), and the default
  * map's trees (High: `DEFAULT_TREE_PX`).
  */
-const FAST_PX = { trees: 307, rocks: 35, all: 329, defaultTrees: 3335 } as const;
+const FAST_PX = { trees: 307, rocks: 35, all: 329, defaultTrees: 2431 } as const;
 /** The same for the enemies arm's `enemies` and `all` views (High: 0 each). */
 const FAST_ENEMY_PX = { enemies: 8, all: 329 } as const;
+/**
+ * The same for the `resources` and `all` views of the resources and oil arms
+ * (High: 0 for `resources`, `ALL_PX` for `all`).
+ */
+const FAST_RESOURCE_PX = {
+  resources: { resources: 8, all: 390 },
+  oil: { resources: 7, all: 1075 },
+} as const;
 /** Pixels where sixteen Fast 256-pixel tiles differ from one Fast render. */
 const FAST_SEAM_PX_256 = { trees: 1273, rocks: 155 } as const;
 
@@ -395,6 +526,31 @@ describe("the Fast accuracy setting", () => {
         enemies: true,
       });
       expect(differing(want, fast)).toBe(FAST_ENEMY_PX[view]);
+    },
+    300000,
+  );
+
+  it.each([
+    ["resources", RESOURCES_WINDOW, resourcesArm, X0],
+    ["oil", OIL_WINDOW, oilArm, OIL_X0],
+  ] as const)(
+    "the resources and all views differ from the %s arm at their frozen counts",
+    async (label, window, arm, x0) => {
+      const terrain = await render({ ...window, view: "terrain" });
+      const got = [];
+      for (const view of ["resources", "all"] as const) {
+        const fast = await render({ ...window, view, accuracy: "fast" });
+        const all = view === "all";
+        const want = expectedFrom(arm as unknown as Fixture, terrain, {
+          trees: all,
+          rocks: all,
+          enemies: all,
+          resources: true,
+          x0,
+        });
+        got.push(differing(want, fast));
+      }
+      expect(got).toEqual([FAST_RESOURCE_PX[label].resources, FAST_RESOURCE_PX[label].all]);
     },
     300000,
   );
@@ -454,6 +610,7 @@ describe("tiling the whole window at the app's tile sizes", () => {
     ["trees", 128],
     ["rocks", 256],
     ["enemies", 256],
+    ["resources", 256],
   ] as const) {
     it(`stitches ${String(size)}-pixel tiles of the ${view} view to the whole render`, async () => {
       const e = await engine();

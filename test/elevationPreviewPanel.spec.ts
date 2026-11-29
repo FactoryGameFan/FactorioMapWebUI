@@ -1197,7 +1197,7 @@ describe("ElevationPreviewPanel", () => {
       ["nauvis", "all", true],
       ["nauvis", "elevation", false],
       ["nauvis", "terrain", false],
-      ["nauvis", "resources", false],
+      ["nauvis", "resources", true],
       ["nauvis", "cliffs", false],
       ["gleba", "terrain", false],
       ["gleba", "trees", true],
