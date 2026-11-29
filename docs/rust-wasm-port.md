@@ -2934,11 +2934,12 @@ And the seams: cut into the app's tiles, a Fast render no longer stitches to
 the whole Fast render. Gleba's sixteen 256-pixel tiles differ from it at
 2,177 pixels (0.21%), Aquilo's sixty-four 128-pixel tiles at 432 (0.04%),
 and Nauvis's sixteen 256-pixel tiles at 1,273 (`trees`) and 155 (`rocks`).
-High stitches to 0 on all three. So the frozen Fast counts in the table above
-are for one whole 1024 window, and the app also renders in worker tiles whose
-seams add more (Gleba 2,177, Aquilo 432, Nauvis 1,273 trees and 155 rocks
-pixels, measured against the whole Fast render): a visitor on Fast sees at
-least the table's count, never fewer.
+High stitches to 0 on all three. The frozen Fast counts in the table above
+are for one whole 1024 window against the reference. The app also renders in
+worker tiles, and those tiled renders differ from the whole Fast render at the
+seam counts just given. The two measure different comparisons, so the seam
+counts are not a lower bound or an upper bound on what a visitor's tiled Fast
+render differs by.
 
 Two planted breaks check the setting is load-bearing in both directions:
 Fast running High's reach turns all six Fast counts red (each falls to High's
