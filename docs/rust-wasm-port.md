@@ -2894,8 +2894,11 @@ the boxes) caught none of the eleven and constrain the FIXTURE.
 The app's preview has one global setting beside it, **Accuracy: Fast / High**,
 Fast by default, kept in `src/store/ui.ts` under `fmw.accuracy` and saved at
 once like the Debug flag. It crosses the boundary as the prefix's `accuracy`
-word, so every planet and view gets it, and the preview re-renders when it
-changes.
+word, so every request carries it. The panel shows the dropdown, and
+re-renders when it changes, only for the planet and view pairs that read it
+(`ACCURACY_VIEWS` in `src/model/planetCapabilities.ts`, the one list the
+dropdown, the note and the watcher share). The stored preference is kept when
+the control is hidden.
 
 **Only the real-surface entity paths read it**: Gleba's `trees`, `resources`,
 `cliffs`, `enemies` and `all`, Aquilo's `resources`, `rocks` and `all`, and
@@ -2931,7 +2934,12 @@ And the seams: cut into the app's tiles, a Fast render no longer stitches to
 the whole Fast render. Gleba's sixteen 256-pixel tiles differ from it at
 2,177 pixels (0.21%), Aquilo's sixty-four 128-pixel tiles at 432 (0.04%),
 and Nauvis's sixteen 256-pixel tiles at 1,273 (`trees`) and 155 (`rocks`).
-High stitches to 0 on all three.
+High stitches to 0 on all three. The frozen Fast counts in the table above
+are for one whole 1024 window against the reference. The app also renders in
+worker tiles, and those tiled renders differ from the whole Fast render at the
+seam counts just given. The two measure different comparisons, so the seam
+counts are not a lower bound or an upper bound on what a visitor's tiled Fast
+render differs by.
 
 Two planted breaks check the setting is load-bearing in both directions:
 Fast running High's reach turns all six Fast counts red (each falls to High's
@@ -2939,8 +2947,8 @@ number), and High running Fast's turns the High parity specs red.
 
 The note under the preview says why a real map can still differ: entities
 match the map as the game first generates it, and exploring in a different
-order can change some of them (#589's measurements). It shows on every view
-that draws entities, not on terrain or elevation.
+order can change some of them (#589's measurements). It shows on the same
+pairs as the dropdown, not on terrain or elevation.
 
 ### The cutover, and why an early render is not a bug
 

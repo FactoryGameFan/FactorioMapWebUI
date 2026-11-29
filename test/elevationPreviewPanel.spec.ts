@@ -1162,21 +1162,81 @@ describe("ElevationPreviewPanel", () => {
       expect(w.find(".accuracy").text()).toContain("Accuracy");
     });
 
-    it.each(["nauvis", "vulcanus", "fulgora", "gleba", "aquilo"] as const)(
-      "sends the setting with every %s render",
-      async (planet) => {
+    it.each([
+      ["nauvis", true],
+      ["vulcanus", false],
+      ["fulgora", false],
+      ["gleba", true],
+      ["aquilo", true],
+    ] as const)(
+      "sends the setting with every %s render, and re-renders on a change only where it is read (%s)",
+      async (planet, read) => {
         stubCanvas();
         const renderer = okRenderer();
-        const w = setup("nauvis", renderer, { planet });
+        const w = setup("nauvis", renderer, { planet, dev: false });
         await w.find('[data-test="generate"]').trigger("click");
         await flushPromises();
         expect(calls(renderer)[0][0]).toMatchObject({ planet, accuracy: "fast" });
+        // The default "all" view: the dropdown is there only where it counts.
+        expect(w.find('[data-test="accuracy-select"]').exists()).toBe(read);
 
-        await w.find('[data-test="accuracy-select"]').setValue("high");
+        useUiStore().setAccuracy("high");
         await flushPromises();
-        expect(calls(renderer)[1][0]).toMatchObject({ planet, accuracy: "high" });
+        expect(calls(renderer)).toHaveLength(read ? 2 : 1);
+        if (read) expect(calls(renderer)[1][0]).toMatchObject({ planet, accuracy: "high" });
+        // Hiding the control never resets the stored preference.
+        expect(useUiStore().accuracy).toBe("high");
+        expect(localStorage.getItem("fmw.accuracy")).toBe("high");
       },
     );
+
+    it.each([
+      ["nauvis", "trees", true],
+      ["nauvis", "rocks", true],
+      ["nauvis", "enemies", true],
+      ["nauvis", "all", true],
+      ["nauvis", "elevation", false],
+      ["nauvis", "terrain", false],
+      ["nauvis", "resources", false],
+      ["nauvis", "cliffs", false],
+      ["gleba", "terrain", false],
+      ["gleba", "trees", true],
+      ["gleba", "cliffs", true],
+      ["gleba", "resources", true],
+      ["gleba", "enemies", true],
+      ["gleba", "all", true],
+      ["aquilo", "terrain", false],
+      ["aquilo", "resources", true],
+      ["aquilo", "rocks", true],
+      ["aquilo", "all", true],
+      ["vulcanus", "terrain", false],
+      ["vulcanus", "resources", false],
+      ["vulcanus", "cliffs", false],
+      ["vulcanus", "rocks", false],
+      ["vulcanus", "all", false],
+      ["fulgora", "terrain", false],
+      ["fulgora", "all", false],
+    ] as const)(
+      "on %s, the %s view shows the dropdown and the note: %s",
+      async (planet, view, shown) => {
+        stubCanvas();
+        const renderer = okRenderer();
+        const w = setup("nauvis", renderer, { planet, dev: true });
+        await w.find(`[data-test="view-${view}"]`).trigger("click");
+        expect(w.find('[data-test="accuracy-select"]').exists()).toBe(shown);
+        await w.find('[data-test="generate"]').trigger("click");
+        await flushPromises();
+        expect(w.find('[data-test="entity-note"]').exists()).toBe(shown);
+        useUiStore().setAccuracy("high");
+        await flushPromises();
+        expect(calls(renderer)).toHaveLength(shown ? 2 : 1);
+      },
+    );
+
+    it("hides the dropdown on a Nauvis map type that renders elevation only", () => {
+      const w = setup("lakes", okRenderer(), { dev: true });
+      expect(w.find('[data-test="accuracy-select"]').exists()).toBe(false);
+    });
 
     it("stores the choice at once, under fmw.accuracy", async () => {
       const w = setup("nauvis", okRenderer());
@@ -1234,6 +1294,32 @@ describe("ElevationPreviewPanel", () => {
       await w.find('[data-test="generate"]').trigger("click");
       await flushPromises();
       expect(w.find('[data-test="generate"]').text()).toBe("Rendering...");
+
+      await w.find('[data-test="accuracy-select"]').setValue("high");
+      await flushPromises();
+      expect(calls(renderer)).toHaveLength(2);
+      expect(calls(renderer)[1][0]).toMatchObject({ accuracy: "high" });
+      release(false);
+      await flushPromises();
+      expect(w.find('[data-test="generate"]').text()).toBe("Generate");
+    });
+
+    it("supersedes a render in flight that has not painted a tile yet", async () => {
+      stubCanvas();
+      let release: (done: boolean) => void = () => {};
+      const renderer: ElevationRenderer = {
+        render: vi
+          .fn()
+          // The first render emits no tile and waits: there is no picture yet.
+          .mockImplementationOnce(() => new Promise<boolean>((r) => (release = r)))
+          .mockImplementation(okRenderer().render),
+        dispose: vi.fn(),
+      };
+      const w = setup("nauvis", renderer, { planet: "gleba" });
+      await w.find('[data-test="generate"]').trigger("click");
+      await flushPromises();
+      expect(w.find('[data-test="generate"]').text()).toBe("Rendering...");
+      expect(calls(renderer)[0][0]).toMatchObject({ accuracy: "fast" });
 
       await w.find('[data-test="accuracy-select"]').setValue("high");
       await flushPromises();

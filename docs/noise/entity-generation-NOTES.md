@@ -771,8 +771,11 @@ Two smaller gaps in the Aquilo inputs:
    order and second under the other. Columns is also the order tile
    correction runs in for the same kind of request
    (`tile-correction-NOTES.md`). Aquilo's and Gleba's captures could not tell
-   the two orders apart, so they still apply rows; nothing there says they
-   should, and a capture that tells them apart would settle it.
+   the two orders apart, so they were first written to apply rows. Both
+   #589 and #590 now apply COLUMNS (Aquilo `columns(cx, cy)` in
+   `real_surface_window`, Gleba `columns(ecx, ecy)` in
+   `render_gleba_entities`). Those captures do not show which order is
+   correct, and a capture that tells the two orders apart would settle it.
 3. **The generation-time tile grid.** `buildArea` copies tiles from the
    surface (cpp:101-103). The replay shows they are the post-correction
    tiles, at least for this surface. Which stages have run on the
