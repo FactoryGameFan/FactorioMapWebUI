@@ -8,6 +8,7 @@
 //! the measurements behind the tests - in particular why the exact f32 match
 //! count on this field measures MAGNITUDE rather than accuracy.
 
+pub mod autoplace;
 pub mod catalog;
 pub mod field;
 pub mod placement;

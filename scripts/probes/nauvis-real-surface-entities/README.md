@@ -6,6 +6,7 @@ default window, tiles -512..511 at map seed 123456. The engine's Nauvis
 
 ```bash
 node --experimental-strip-types scripts/probes/nauvis-real-surface-entities/capture.ts
+FMW_ARM=enemies node --experimental-strip-types scripts/probes/nauvis-real-surface-entities/capture.ts
 FMW_ARM=default node --experimental-strip-types scripts/probes/nauvis-real-surface-entities/capture.ts
 ```
 
@@ -26,7 +27,7 @@ Factorio 2.1.23 once through `factorio-oracle`, with `--factorio` and
    autoplacer's facts from the prototypes at runtime; every tile's collision
    layers.
 
-## The two arms
+## The three arms
 
 - `trees` writes `test/fixtures/oracle-nauvis-real-surface-trees.seed123456.json`.
   `enemy-base`, `nauvis_cliff` and the six resource controls are at size 0
@@ -37,6 +38,15 @@ Factorio 2.1.23 once through `factorio-oracle`, with `--factorio` and
   probability is above 0, and 64 from a wider pool (4,000 tiles) where the
   moisture is below 0.2 and `dead-tree-desert` is above 0, the only places
   `tree_dead_desert`'s `desert` local can matter.
+- `enemies` writes `test/fixtures/oracle-nauvis-real-surface-enemies.seed123456.json`
+  (#16, slice 2): the trees arm with `enemy-base` back at its default, so
+  only the cliffs and the six resources are off. It lists the spawners and
+  worms too, and reads 8 fields at 1,088 positions for tier 1: `distance`,
+  `enemy_base_probability` and the six enemy probabilities, at 512 positions
+  anywhere within 600 tiles, 128 there where the field is above 0, 128 each
+  from the wide pool past 600, 1,700 and 2,700 tiles (where each worm's
+  distance term turns on), and 64 where the medium worm's probability is
+  above 0.
 - `default` writes `...-entities-default.seed123456.json`: every control at
   its default, every autoplaced entity listed, cliffs with their orientation.
 
@@ -55,4 +65,15 @@ Factorio 2.1.23 once through `factorio-oracle`, with `--factorio` and
   dead and dry trees, the four ores (one group, `b`), the two spawners (one
   group), the four worms (one group), then crude oil and uranium (one group,
   `c`).
-- **Re-running either arm wrote a byte-identical file** (`cmp`).
+- **Enemies arm, in the window:** the trees arm's fish, rocks and trees but
+  one (a spawner of an earlier chunk blocks a tree-09 at (98.375, 370.1875),
+  and a dead-dry-hairy-tree stands there instead), 19 biter and 27 spitter
+  spawners, 45 small worms, no other worm. The engine places all 33,572 at
+  the game's positions (`crates/fmw-noise/src/fixtures/nauvis_enemies.rs`).
+- **The spawners and worms do not move when the resources are turned off.**
+  All 91 of the enemies arm's stand at the default arm's positions; the
+  default arm has 4 more, on an iron patch whose ore removed the trees that
+  block them here. The ores' autoplace names no `control`, so a size-0
+  resource control does not drop their group: it still spends one roll per
+  land tile.
+- **Re-running any arm wrote a byte-identical file** (`cmp`).

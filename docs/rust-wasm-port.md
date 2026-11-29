@@ -1649,8 +1649,8 @@ autoplacers as the prototypes report them at runtime), sorted by (autoplace
 | `a[tree]-b[forest]-...` | 15 forest trees, one group each | the same, each |
 | `a[tree]-d[dead]-...` | 5 dead and dry trees, one group each | the same, each |
 | `b` | coal, copper-ore, iron-ore, stone (one group) | one draw per land tile, no jitter |
-| `b[enemy]-a[spawner]` | biter-spawner, spitter-spawner (one group) | not ported |
-| `b[enemy]-b[worm]` | the four worms (one group) | not ported |
+| `b[enemy]-a[spawner]` | biter-spawner, spitter-spawner (one group) | slice 2, below |
+| `b[enemy]-b[worm]` | the four worms (one group) | slice 2, below |
 | `c` | crude-oil, uranium-ore (one group) | not ported |
 
 Everything this slice places comes before the resources, so nothing a later
@@ -1714,7 +1714,7 @@ jitter draws.
 | `nauvis_tree_placement_agrees_with_the_exact_path` | the early-out against the exact path | the same set; 16,208 positive values bit-identical |
 | `nauvis_trees_whole_window` (ignored, about 5 s release) | the whole window | 33,481 of 33,481 |
 | `test/wasmNauvisEntityParity.spec.ts` | `trees`, `rocks`, `all` against the trees arm, through the module | 0 of 1,048,576 each |
-| same | against the default map | trees 3,040 pixels, rocks 78 |
+| same | against the default map | trees 3,040 pixels (3,034 since slice 2), rocks 78 |
 | same | trees or rocks control at size 0 | the terrain |
 | same | `trees` at 128-pixel and `rocks` at 256-pixel tiles | stitch byte for byte |
 
@@ -1812,6 +1812,155 @@ swapped. What it saved, same bench as above, median of 7, interleaved:
 
 About 11 to 13% at either setting. Temperature is the trees' other climate
 input; the tile pass does not read it, so it is not kept.
+
+### Nauvis spawners and worms against a real surface (#16, slice 2)
+
+At one tile per pixel on a whole-tile origin, the `enemies` and `all` views
+draw every spawner and worm a REAL Nauvis surface places, and every entity
+view places them, because a spawner of one chunk can block a tree of the
+next. Over the 1024 x 1024 window -512..511 at map seed 123456, with the
+cliffs and resources off, the engine places all 91 of the game's spawners
+and worms (19 biter, 27 spitter, 45 small worms) at the game's position to
+the 1/256 tile, and all 33,481 fish, rocks and trees, and nothing else:
+33,572 of 33,572. Before, the `enemies` view rolled a salted placement per
+pixel against `enemy_base_probability` and painted 3-pixel marks, at no
+entity's position. At other zooms it still does.
+
+**The fixture** is `oracle-nauvis-real-surface-enemies.seed123456.json`
+(`FMW_ARM=enemies scripts/probes/nauvis-real-surface-entities`): the trees
+arm with `enemy-base` back at its default, so cliffs and the six resources
+off. It also holds 8 fields at 1,088 positions for tier 1 (`distance`,
+`enemy_base_probability` and the six probabilities), with quotas past 600,
+1,700 and 2,700 tiles where each worm's distance term turns on.
+
+**What a real surface does, and the port with it**
+(`enemies::autoplace`, `placement::nauvis`):
+
+- **Six penalty batches.** Each prototype reads its own
+  `enemy_autoplace_base(distance_factor, seed)`: the spawners (0, 6) and
+  (0, 7), the small, medium, big and behemoth worms (0, 2), (2, 3), (5, 4)
+  and (8, 5). Each `random_penalty` batch is the chunk's 1,024 tiles,
+  row-major, at `(x + seed, y)`, op seed 1, amplitude f32(0.1): Gleba's nest
+  layout with each prototype's own `seed`, so six streams. The source is
+  `min(enemy_base_probability * max(0, 1 + 0.002 * df * (-312 * df -
+  starting_area_radius + distance)), 0.25 + df * 0.05)`, every step f32.
+  The Nauvis `EnemyBaseField` is unchanged. It matched at 1,088 of 1,088
+  positions on the first run, as did `distance`.
+- **Only a positive value can place, and only a positive source draws.** So
+  `ChunkEnemies` evaluates the field only where the spot field alone does not
+  already hold it below 0 (spot field under -10; the blob term stays far
+  inside 10), and reports -1 elsewhere. Dropping the shortcut changes no
+  test.
+- **The resource group spends its rolls even with every resource at size
+  0.** Read at runtime, the four ores' autoplace names no `control`, so a
+  size-0 resource control does not drop the group; it only makes each ore's
+  probability `(size > 0) * ...` zero. Every land tile still wins with a
+  finite value and draws one roll, and a resource draws nothing on success.
+  So the spawners and worms read the stream after one roll per land tile,
+  on every map. Measured: the enemies arm's 91 spawners and worms stand at
+  the default map's own positions; with the resource group dropped, 1 of 14
+  in the first window lands right. The port spends those rolls with a
+  stand-in group, `ORE_DRAWS`, probability 0 on land; it places nothing.
+- **Two groups, after the ores.** `b[enemy]-a[spawner]` (biter, spitter) and
+  `b[enemy]-b[worm]` (behemoth, big, medium, small: sorted by name). Every
+  richness is 1, so a full tie goes to the first listed.
+- **A spawner stands at its tile's centre.** Not `placeable-off-grid`, and its
+  collision box (+-2.2) is 5 tiles wide, an odd number, so `buildPosition`
+  snaps it to the centre (`Positioning::GridCentre`, no draws). The fish's
+  box is 2 tiles wide and snaps to the corner. The facts test pins the rule
+  for every grid prototype. The worms are off grid and jitter like trees.
+- **Apply.** A new entity's map-gen box against the placed entities'
+  collision boxes, touching included, as before. Spawners and worms share
+  the rocks' and trees' layers, so a tree of the same chunk blocks a
+  spawner, a spawner blocks the worms after it, and a spawner of a chunk
+  applied earlier blocks a later chunk's tree. That last one happens once in
+  the window: a spitter at (95.5, 372.5) blocks a tree-09 at (98.375,
+  370.1875) of the next chunk, and a dead-dry-hairy-tree stands there
+  instead, in the game as in the port. Each placed spawner and worm occupies
+  its collision box, a tile smaller than its map-gen box on every side.
+- **A size-0 enemy control drops both groups.** Their autoplace names
+  `enemy-base`.
+- **Paint.** Solid over the tiles of the collision box, last of all the
+  passes, in the old overlay's (255, 26, 26), so Nauvis keeps one enemy
+  colour at every zoom. Gleba's nests paint (255, 25, 25), measured from the
+  game's own preview: the same `{1, 0.1, 0.1}`, truncated there and rounded
+  here.
+- **ABI.** Unchanged.
+
+**Grades.**
+
+| test | what | frozen |
+| --- | --- | --- |
+| `nauvis_enemy_fields_match_the_game` | `distance` and `enemy_base_probability` at 1,088 positions; each probability exact where its source is `<= 0`, within the penalty's range where it is above 0 | 1,088 each; exact 852, 852, 1,009, 989, 920, 852 (penalised 236, 236, 79, 99, 168, 236) |
+| `nauvis_autoplacer_facts_match_the_game` | the whole stream's sort with the ores as one stand-in, boxes, layers, controls, the grid snap rule | |
+| `nauvis_enemies_replay_the_real_surface` | three 128 windows around bases, by position | enemies 14, 11, 16; everything 481, 487, 176, all exact |
+| `nauvis_enemy_replay_controls` | first window: no resource rolls; a placed entity holding its map-gen box; the preview's rule | enemies (1, 16, 14), (6, 9, 14), (14, 140, 14) |
+| `nauvis_enemies_whole_window` (ignored, about 5 s release) | the whole window | 33,572 of 33,572; 91 of 91 enemies |
+| `test/wasmNauvisEntityParity.spec.ts` | `enemies`, `all` and `trees` against the enemies arm | 0 px each (1,466 enemy pixels) |
+| same | `enemies` against the default map | 65 px |
+| same | enemy control at size 0 | the terrain |
+| same | `enemies` at 256-pixel tiles | stitches byte for byte |
+
+**Planted breaks, each run** (`cargo test -p fmw-noise --release --lib
+nauvis_`; the replay as the enemies matched in each window, of 14, 11 and
+16):
+
+| break | what went red |
+| --- | --- |
+| a spawner at the tile corner | the facts test; the replay (2, 4, 5) |
+| the penalty batch at `x + 0`, not `x + seed` | the replay (1, 3, 7) |
+| the batch column-major | the replay (7, 5, 6) |
+| `random_penalty`'s own seed 0, not 1 | the replay (3, 4, 5) |
+| the worms served before the spawners | the facts test; the replay (0, 0, 0) |
+| the two spawners as two groups | the facts test; the replay and the controls |
+| spawners and worms not blocked by rocks and trees | the replay (8, 3, 16, with 15, 12 and 18 placed) |
+| placed spawners and worms blocking nothing | the replay (all there, among 91, 84 and 105 placed) |
+| the distance term dropped (factor 1) | the field test (the behemoth exact at 0 of its pass-through positions); the replay (8, 6, 8) |
+| `0.002 * (df * t)`, not `(0.002 * df) * t` | the field test (the behemoth exact at 892 of 1,009) |
+| the cap 0.25 for every worm | the field test (the behemoth inside the penalty range at 4 of 79) |
+| no resource rolls, in the module | `enemies` 1,568 px against the enemies arm, `all` 1,573 |
+| the amplitude the f64 0.1, not f32(0.1) | **nothing** |
+
+The last row is a gap in the GRADE, as on Gleba: the amplitude differs by
+1.5e-9 times a uniform draw, too little to move a roll in the window. Two
+more are stated rather than hidden. **No medium, big or behemoth worm stands
+in the window** (their terms turn on past 524, 1,610 and 2,584 tiles), so
+their placement is graded only by the field test, where the source is `<= 0`,
+and the bound where it is above 0. And the shortcut is not a break: dropping
+it changes nothing, as it should.
+
+**Against the map a player gets** (the default arm), the same engine output
+matches 91 of its 95 spawners and worms with no extras. The 4 missing (two
+spitters and two small worms around (-355, 323)) stand on an iron patch whose
+ore removed, with `ResourceEntity::postSetup`'s surface-wide roll, the trees
+that block them in the enemies arm. That waits for the ores and an expected
+outcome for the roll, as on Gleba. The default map's trees view moves 3,040
+-> 3,034 pixels at High (3,341 -> 3,335 at Fast): the spawners now block a
+few of its trees as the game's do. The rocks' 78 does not move.
+
+**What it costs** (the app's own preview, Nauvis at seed 123456, `?dev=1`,
+the same production build with `main`'s engine at acfac2e swapped in for the
+main arm, served statically, headless Chrome with NO DevTools client and the
+app's worker pool on hammond; median of 7 runs interleaved):
+
+| view | High `main` | High this slice | Fast `main` | Fast this slice |
+| --- | ---: | ---: | ---: | ---: |
+| `terrain` | 456 ms | 455 ms | 456 ms | 460 ms |
+| `trees` | 869 ms | 942 ms (+8%) | 456 ms | 490 ms (+7%) |
+| `enemies` | 509 ms | 938 ms (+84%) | 511 ms | 488 ms |
+| `all` | 1,095 ms | 1,099 ms | 665 ms | 656 ms |
+
+The ranges do not overlap for `trees` (853 to 896 against 927 to 951 at
+High) or `enemies`. `all` does not move: it now evaluates the enemy field
+only on the tiles of each chunk near a spot, where the old overlay rolled it
+at every pixel, and the two cost about the same. The `trees` view pays for
+the enemy field it did not read before. The `enemies` view at High costs
+what `trees` does, because it now places every rock and tree too (they block
+spawners); before, it read the enemy field alone. At Fast it is a little
+cheaper than the old overlay.
+
+**The module** is 593,211 bytes against `main`'s 584,475 (+8,736): the six
+sources and batches, the generator's new groups and the paint.
 
 ### Fulgora: the terrain view, graded against a real surface
 
@@ -2750,7 +2899,7 @@ changes.
 
 **Only the real-surface entity paths read it**: Gleba's `trees`, `resources`,
 `cliffs`, `enemies` and `all`, Aquilo's `resources`, `rocks` and `all`, and
-Nauvis's `trees`, `rocks` and `all` (#16 slice 1), at one tile per pixel (`RealSurfaceReach` in `crates/fmw-wasm/src/render.rs`).
+Nauvis's `trees`, `rocks`, `enemies` and `all` (#16 slices 1 and 2), at one tile per pixel (`RealSurfaceReach` in `crates/fmw-wasm/src/render.rs`).
 Terrain and every other view draw the same pixels at either setting; the
 parity specs check terrain is byte-identical.
 
@@ -2774,7 +2923,9 @@ fixtures (1024 window, seed 123456), with High beside it:
 | Nauvis `trees`, trees arm      |     307 |       0 |
 | Nauvis `rocks`, trees arm      |      35 |       0 |
 | Nauvis `all`, trees arm        |     329 |       0 |
-| Nauvis `trees`, default map    |   3,341 |   3,040 |
+| Nauvis `trees`, default map    |   3,335 |   3,034 |
+| Nauvis `enemies`, enemies arm  |       8 |       0 |
+| Nauvis `all`, enemies arm      |     329 |       0 |
 
 And the seams: cut into the app's tiles, a Fast render no longer stitches to
 the whole Fast render. Gleba's sixteen 256-pixel tiles differ from it at

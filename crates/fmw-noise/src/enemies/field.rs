@@ -121,6 +121,12 @@ impl EnemyBaseField {
         ))
     }
 
+    /// `distance` to the nearest starting position, as the field reads it.
+    #[must_use]
+    pub fn distance(&self, x: f64, y: f64) -> f64 {
+        self.distance_at(x, y)
+    }
+
     /// The selected spots of one region, computed once and cached.
     fn region_spots(&self, region_x: i64, region_y: i64) -> Vec<SelectedSpot> {
         if let Some(hit) = self.region_cache.borrow().get(&(region_x, region_y)) {
@@ -246,14 +252,19 @@ impl EnemyBaseField {
     /// `enemy_base_probability` - the raw field.
     #[must_use]
     pub fn field(&self, x: f64, y: f64) -> f64 {
+        self.field_with_spot(x, y, self.spot_field(x, y))
+    }
+
+    /// [`Self::field`] given [`Self::spot_field`] at the same position, for a
+    /// caller that has already read it.
+    #[must_use]
+    pub fn field_with_spot(&self, x: f64, y: f64, spot: f64) -> f64 {
         let d = self.distance_at(x, y);
         // `20 / starting_area_radius * distance - 20`, with the constant
         // quotient folded to f32 first.
         let start = f32r(f32r(f32r(20.0 / self.starting_area_radius) * d) - 20.0);
         // `spot + blob - 0.3 + min(0, ...)`, left to right.
-        f32r(
-            f32r(f32r(self.spot_field(x, y) + self.blob_term(x, y)) - f32r(0.3)) + min2(0.0, start),
-        )
+        f32r(f32r(f32r(spot + self.blob_term(x, y)) - f32r(0.3)) + min2(0.0, start))
     }
 
     /// `clamp(min(field, cap), 0, 1)` - what the deterministic spawner reads.
