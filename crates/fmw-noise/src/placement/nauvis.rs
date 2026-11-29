@@ -1,5 +1,6 @@
-//! Nauvis's fish, three rocks, twenty trees, two spawners and four worms,
-//! placed as a REAL surface places them (#16): the game's own per-chunk generator
+//! Nauvis's fish, three rocks, twenty trees, two spawners, four worms and six
+//! resources, placed as a REAL surface places them (#16, #584): the game's
+//! own per-chunk generator
 //! ([`super::generate`]), then the apply step's entity-against-entity
 //! collision, which the game's map preview skips.
 //!
@@ -17,15 +18,23 @@
 //! | `a[doodad]-a[rock]-b[big]` | `big-rock`, `big-sand-rock` (one group) | off grid | see [`NAUVIS_AUTOPLACERS`] |
 //! | `a[tree]-b[forest]-...` | fifteen forest trees, one group each | off grid | +-204 square |
 //! | `a[tree]-d[dead]-...` | five dead and dry trees, one group each | off grid | +-153, dry-tree -102..102 by -204..51 |
-//! | `b` | coal, copper-ore, iron-ore, stone (one group) | tile centre | rolls only: [`ORE_DRAWS`] |
+//! | `b` | coal, copper-ore, iron-ore, stone (one group) | tile centre | +-25 square |
 //! | `b[enemy]-a[spawner]` | biter-spawner, spitter-spawner (one group) | grid, tile centre | +-947 by +-819 |
 //! | `b[enemy]-b[worm]` | the four worms (one group) | off grid | see [`NAUVIS_AUTOPLACERS`] |
-//! | `c` | crude-oil, uranium-ore | tile centre | not here yet |
+//! | `c` | crude-oil, uranium-ore (one group) | tile centre | oil +-358, uranium +-25 |
 //!
-//! This module runs every group but the last. The resource group places
-//! nothing here, but it spends its rolls, one per land tile, so the spawners
-//! and worms after it read the stream where the game's do. The resources
-//! themselves, and crude oil and uranium after the worms, are not placed yet.
+//! **The resources** (#16, slice 3, and #584) read
+//! [`crate::resources::nauvis_entities`]: each probability and richness at
+//! the tile's integer corner, crude oil's `random_penalty` one batch per
+//! chunk. Their autoplace names no control, so both resource groups run
+//! whatever the resource controls are: at size 0 a resource's probability is
+//! 0, and the group still draws one roll per land tile. A resource draws no
+//! jitter, so the spawners and worms after the ores read the stream where
+//! the ores' rolls end. A tie inside a group goes to the higher richness,
+//! which would decide a tile two saturated ore patches share (no such tile
+//! is in the graded windows). A resource is created only where its richness
+//! truncates to an amount of at least 1 (measured: iron at (107, -17) rolls
+//! a success with richness 0.38 and the game has no ore there).
 //!
 //! **The spawners and worms** (#16, slice 2) read
 //! `enemy_autoplace_base`, one `random_penalty` batch per prototype per
@@ -69,24 +78,34 @@
 //! tree's map-gen box (+-0.8) is twice its collision box (+-0.4); the rocks
 //! declare the same box for both.
 //!
+//! **Resources against everything else.** A resource's collision mask is the
+//! `resource` layer alone, which no rock, tree, spawner or worm carries, so
+//! a resource and an object never block each other at apply; resources
+//! block resources (crude oil's 2.8-tile box keeps an ore off the eight
+//! tiles around a well, and the reverse). What a resource does to a tree is
+//! `ResourceEntity::postSetup`: within `tree_removal_max_distance` (1,024
+//! tiles) of a starting position, each tree whose box meets the resource's
+//! box widened to whole tiles (touching included) is destroyed by a roll
+//! from a random generator the whole surface shares, which no preview can
+//! reproduce. As on Gleba ([`super::gleba`]) this takes the expected
+//! outcome: a tree goes once its odds of surviving every resource that
+//! reached it fall below one half. A removed tree no longer blocks the
+//! entities applied after it, which is how a spawner on an ore patch can
+//! stand where a tree stood.
+//!
 //! ## What a real default map adds, not modelled yet
 //!
-//! On the map a player gets, two later steps take trees and rocks away: the
-//! cliffs, which a real surface applies before each chunk's entities and
-//! which block them; and the resources, whose `ResourceEntity::postSetup`
-//! removes the trees under an ore within 1,024 tiles of spawn with a roll
-//! from a surface-wide random generator (Gleba's stone does the same,
-//! `placement::gleba`). Over the 1024 window at seed 123456 this module's
-//! output matches 32,556 of the default map's fish, rocks and trees, has 925
-//! it lacks (mostly within 3.5 tiles of a cliff or on an ore tile) and lacks
-//! 79 it has; and it matches 91 of its 95 spawners and worms with no extras.
-//! The 4 missing stand on an iron patch at (-355, 323) whose ore removed the
-//! trees that block them in the enemies arm (`fixtures::nauvis_enemies`).
+//! The cliffs, which a real surface applies before each chunk's entities and
+//! which block them, and which a resource's `postSetup` removes in turn.
 
 use super::generate::{generate_chunk, Autoplacer, ChunkInputs, MapGenBox, Positioning, Queued};
 use super::roll::{CHUNK, TILES_PER_CHUNK};
 use crate::at::At;
+use crate::distance_from_nearest_point::Point;
 use crate::enemies::autoplace::{ChunkEnemies, NauvisEnemyFields, NAUVIS_ENEMY_NAMES};
+use crate::resources::nauvis_entities::{
+    tree_removal_chance, ChunkResources, NauvisResourceFields, NAUVIS_RESOURCE_ENTITY_NAMES,
+};
 use crate::rocks::field::{NauvisRockFields, RockProbabilities};
 use crate::tiles::nauvis_catalog::NauvisTile;
 use crate::tiles::nauvis_correction::KeptClimate;
@@ -113,22 +132,26 @@ pub const BITER_SPAWNER: usize = FIRST_ENEMY;
 pub const SPITTER_SPAWNER: usize = FIRST_ENEMY + 1;
 /// `behemoth-worm-turret`, the first worm.
 pub const FIRST_WORM: usize = FIRST_ENEMY + 2;
-/// How many prototypes this module places.
-pub const NAUVIS_ENTITY_COUNT: usize = FIRST_ENEMY + NAUVIS_ENEMY_NAMES.len();
-/// Not a prototype: the resource group's stand-in (`b`: coal, copper-ore,
-/// iron-ore and stone). Every ore's probability is finite on every land tile
-/// (`(size > 0) * clamp(..., 0, 1)`, times a positive penalty), so the group
-/// draws one roll per land tile whatever the ores are. A resource draws
-/// nothing on success, so the spawners and worms after it read the stream
-/// where those rolls end. The stand-in reads probability 0 on land: it
-/// draws the same rolls and places nothing.
+/// `coal`, the first resource; the six follow in
+/// [`NAUVIS_RESOURCE_ENTITY_NAMES`] order.
 ///
-/// **The ores' autoplace names no control** (read at runtime: `control` is
-/// nil), so a resource control at size 0 does not drop the group; it only
-/// makes the ores' probability 0. Measured: the spawners and worms of the
-/// enemies arm (every resource at size 0) stand at the default map's
-/// positions, which they could not if the group had spent no rolls there.
-pub const ORE_DRAWS: usize = NAUVIS_ENTITY_COUNT;
+/// **The resources' autoplace names no control** (read at runtime: `control`
+/// is nil), so a resource control at size 0 does not drop a resource group;
+/// it only makes the probability 0, and every land tile still spends one
+/// roll. Measured: the spawners and worms of the enemies arm (every resource
+/// at size 0) stand at the default map's positions, which they could not if
+/// the ores' group had spent no rolls there.
+pub const FIRST_RESOURCE: usize = FIRST_ENEMY + NAUVIS_ENEMY_NAMES.len();
+/// `coal`.
+pub const COAL: usize = FIRST_RESOURCE;
+/// `stone`, the last ore of the `b` group.
+pub const STONE: usize = FIRST_RESOURCE + 3;
+/// `crude-oil`.
+pub const CRUDE_OIL: usize = FIRST_RESOURCE + 4;
+/// `uranium-ore`.
+pub const URANIUM_ORE: usize = FIRST_RESOURCE + 5;
+/// How many prototypes this module places.
+pub const NAUVIS_ENTITY_COUNT: usize = FIRST_RESOURCE + NAUVIS_RESOURCE_ENTITY_NAMES.len();
 
 /// The prototype names, by index.
 pub const NAUVIS_ENTITY_NAMES: [&str; NAUVIS_ENTITY_COUNT] = [
@@ -162,6 +185,12 @@ pub const NAUVIS_ENTITY_NAMES: [&str; NAUVIS_ENTITY_COUNT] = [
     "big-worm-turret",
     "medium-worm-turret",
     "small-worm-turret",
+    "coal",
+    "copper-ore",
+    "iron-ore",
+    "stone",
+    "crude-oil",
+    "uranium-ore",
 ];
 
 const fn off_grid(left: i64, top: i64, right: i64, bottom: i64) -> Autoplacer {
@@ -188,10 +217,15 @@ const SPAWNER: Autoplacer = Autoplacer {
 };
 /// The big and behemoth worms': 2.3984375 by 2.19921875.
 const BIG_WORM: Autoplacer = off_grid(-614, -563, 614, 563);
+/// An ore's and uranium's: `collision_box` +-0.1, 25.6 / 256 truncated.
+const ORE: Autoplacer = Autoplacer {
+    positioning: Positioning::Resource,
+    map_gen_box: MapGenBox::centred(25, 25),
+};
 
 /// Each prototype's positioning and map-gen box, as the game reports them,
-/// each edge times 256 truncated toward zero, then [`ORE_DRAWS`].
-pub const NAUVIS_AUTOPLACERS: [Autoplacer; NAUVIS_ENTITY_COUNT + 1] = [
+/// each edge times 256 truncated toward zero.
+pub const NAUVIS_AUTOPLACERS: [Autoplacer; NAUVIS_ENTITY_COUNT] = [
     Autoplacer {
         positioning: Positioning::Grid,
         map_gen_box: MapGenBox::centred(192, 192),
@@ -225,16 +259,22 @@ pub const NAUVIS_AUTOPLACERS: [Autoplacer; NAUVIS_ENTITY_COUNT + 1] = [
     BIG_WORM,
     off_grid(-537, -512, 537, 512), // medium-worm-turret: 2.09765625 by 2
     off_grid(-486, -460, 486, 460), // small-worm-turret: 1.8984375 by 1.796875
+    ORE,
+    ORE,
+    ORE,
+    ORE,
+    // crude-oil: +-1.4, 358.4 / 256 truncated.
     Autoplacer {
         positioning: Positioning::Resource,
-        map_gen_box: MapGenBox::centred(25, 25),
+        map_gen_box: MapGenBox::centred(358, 358),
     },
+    ORE,
 ];
 
 /// The box a placed entity occupies: its collision box. A forest tree's is
 /// +-0.3984375 (102 / 256), half its map-gen box; each spawner's and worm's
-/// is a tile smaller than its map-gen box on every side; the rocks and the
-/// dead trees declare the same box for both.
+/// is a tile smaller than its map-gen box on every side; the rocks, the dead
+/// trees and the resources declare the same box for both.
 #[must_use]
 pub fn collision_box(proto: usize) -> MapGenBox {
     match proto {
@@ -257,13 +297,16 @@ const MAX_REACH: i64 = 384;
 /// How far a placed spawner's or worm's reaches. They are bucketed apart, so
 /// the many rock and tree tests do not widen their search for them.
 const ENEMY_REACH: i64 = 563;
+/// How far a placed resource's reaches: crude oil's +-1.4. The resources are
+/// bucketed apart too, as they share no layer with anything else.
+const RESOURCE_REACH: i64 = 358;
 /// The same under [`Apply::MapGenBoxOccupied`], where a placed spawner holds
 /// its map-gen box (3.69921875 tiles). The rocks' and trees' map-gen boxes
 /// stay inside [`MAX_REACH`].
 const ENEMY_MAP_GEN_REACH: i64 = 947;
 
 /// The groups in stream order, as prototype indices.
-pub const NAUVIS_GROUPS: [&[usize]; 26] = [
+pub const NAUVIS_GROUPS: [&[usize]; 27] = [
     &[FISH],
     &[HUGE_ROCK],
     &[BIG_ROCK, BIG_SAND_ROCK],
@@ -287,16 +330,17 @@ pub const NAUVIS_GROUPS: [&[usize]; 26] = [
     &[21],
     &[22],
     &[23],
-    &[ORE_DRAWS],
+    &[COAL, COAL + 1, COAL + 2, STONE],
     &[BITER_SPAWNER, SPITTER_SPAWNER],
     &[FIRST_WORM, FIRST_WORM + 1, FIRST_WORM + 2, FIRST_WORM + 3],
+    &[CRUDE_OIL, URANIUM_ORE],
 ];
 
 /// Which groups the generator runs. A group whose autoplace control is at
 /// size 0 is dropped and spends no draws: `rocks` and `trees` for theirs,
-/// `enemies` for `enemy-base`. Fish and the ores have no control, so a real
-/// surface always runs them; `ores` false is a control that drops the
-/// resource group anyway.
+/// `enemies` for `enemy-base`. Fish and the resources have no control, so a
+/// real surface always runs them; `ores` false is a control that drops both
+/// resource groups anyway.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NauvisGroups {
     pub rocks: bool,
@@ -324,7 +368,7 @@ pub fn nauvis_groups(on: NauvisGroups) -> Vec<&'static [usize]> {
         .filter(|g| match g[0] {
             FISH => true,
             HUGE_ROCK | BIG_ROCK => on.rocks,
-            ORE_DRAWS => on.ores,
+            p if p >= FIRST_RESOURCE => on.ores,
             p if p >= FIRST_ENEMY => on.enemies,
             _ => on.trees,
         })
@@ -332,16 +376,22 @@ pub fn nauvis_groups(on: NauvisGroups) -> Vec<&'static [usize]> {
 }
 
 /// Whether a prototype is a rock, a tree, a spawner or a worm, the ones that
-/// collide with each other and with water. Fish is the only other placed
-/// prototype.
+/// collide with each other (the `object` layers) and with water.
 #[must_use]
 pub fn is_object(proto: usize) -> bool {
-    proto != FISH && proto != ORE_DRAWS
+    proto != FISH && !is_resource(proto)
+}
+
+/// Whether a prototype is one of the six resources, which collide only with
+/// each other (the `resource` layer).
+#[must_use]
+pub fn is_resource(proto: usize) -> bool {
+    (FIRST_RESOURCE..NAUVIS_ENTITY_COUNT).contains(&proto)
 }
 
 /// Whether a tile's collision mask blocks the prototype. Rocks, trees,
 /// spawners and worms collide with water (`item`, `player`, `water_tile`),
-/// and the ores with its `resource` layer; fish, whose mask is
+/// and the resources with its `resource` layer; fish, whose mask is
 /// `ground_tile`, with land.
 #[must_use]
 pub fn tile_blocks(proto: usize, tile: NauvisTile) -> bool {
@@ -380,7 +430,13 @@ impl NauvisPlaced {
     /// Whether it is a spawner or a worm.
     #[must_use]
     pub fn is_enemy(&self) -> bool {
-        (FIRST_ENEMY..NAUVIS_ENTITY_COUNT).contains(&self.proto)
+        (FIRST_ENEMY..FIRST_RESOURCE).contains(&self.proto)
+    }
+
+    /// Whether it is one of the six resources.
+    #[must_use]
+    pub fn is_resource(&self) -> bool {
+        is_resource(self.proto)
     }
 
     /// The tiles a map paints for it, `(x0, x1, y0, y1)` inclusive:
@@ -427,6 +483,10 @@ pub struct NauvisEntityFields<'a> {
     pub climate: Option<&'a KeptClimate>,
     /// The enemy fields, read only when the enemy groups run.
     pub enemies: Option<&'a NauvisEnemyFields<'a>>,
+    /// The resource fields. `None` reads every resource's probability as 0,
+    /// which is what a real surface computes with every resource at size 0:
+    /// the resource groups still draw their rolls and place nothing.
+    pub resources: Option<&'a NauvisResourceFields>,
 }
 
 /// One chunk's generator inputs: the corrected tiles, and the probabilities at
@@ -442,6 +502,9 @@ pub struct NauvisChunkInputs<'a> {
     /// The six enemy probabilities at every tile, one batch each, made the
     /// first time a spawner or worm asks.
     enemies: Option<ChunkEnemies>,
+    /// The six resource fields over the chunk, made the first time a
+    /// resource asks.
+    resources: Option<ChunkResources<'a>>,
     cx: i64,
     cy: i64,
 }
@@ -462,9 +525,21 @@ impl<'a> NauvisChunkInputs<'a> {
             rocks: vec![None; TILES_PER_CHUNK],
             trees: vec![None; TILES_PER_CHUNK],
             enemies: None,
+            resources: None,
             cx,
             cy,
         }
+    }
+
+    /// Resource `proto`'s probability at tile `(tx, ty)`.
+    fn resource_probability(&mut self, proto: usize, tx: i64, ty: i64) -> f64 {
+        let Some(fields) = self.fields.resources else {
+            return 0.0;
+        };
+        let (cx, cy) = (self.cx, self.cy);
+        self.resources
+            .get_or_insert_with(|| fields.chunk(cx, cy))
+            .probability(proto - FIRST_RESOURCE, tx, ty)
     }
 
     #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
@@ -488,7 +563,7 @@ impl ChunkInputs for NauvisChunkInputs<'_> {
         let i = self.index(tx, ty);
         match proto {
             FISH => f64::from(0.01f32),
-            ORE_DRAWS => 0.0,
+            p if p >= FIRST_RESOURCE => self.resource_probability(p, tx, ty),
             p if p >= FIRST_ENEMY => {
                 let (fields, cx, cy) = (self.fields.enemies, self.cx, self.cy);
                 let e = self.enemies.get_or_insert_with(|| {
@@ -522,8 +597,21 @@ impl ChunkInputs for NauvisChunkInputs<'_> {
         }
     }
 
-    fn richness_positive(&mut self, _proto: usize, _tx: i64, _ty: i64) -> bool {
-        true
+    /// A resource is placed only where its richness is above 0.
+    fn richness_positive(&mut self, proto: usize, tx: i64, ty: i64) -> bool {
+        self.richness(proto, tx, ty) >= 1.0
+    }
+
+    /// A resource's richness (read only to break a probability tie, and to
+    /// check a successful roll); 0 for the rest, which set none.
+    fn richness(&mut self, proto: usize, tx: i64, ty: i64) -> f64 {
+        match self.fields.resources {
+            #[allow(clippy::cast_precision_loss)]
+            Some(f) if is_resource(proto) => {
+                f.richness(proto - FIRST_RESOURCE, tx as f64, ty as f64)
+            }
+            _ => 0.0,
+        }
     }
 
     fn tile_blocks(&mut self, proto: usize, tx: i64, ty: i64) -> bool {
@@ -547,26 +635,45 @@ pub enum Apply {
     MapGenBoxOccupied,
     /// Every queued entity is kept, as the game's map preview draws them.
     Preview,
+    /// [`Apply::RealSurface`] without the resources' tree removal. A control.
+    NoTreeRemoval,
+    /// [`Apply::RealSurface`] with a resource's tree search requiring a real
+    /// overlap, so a tree whose box only touches the searched tiles is not
+    /// found. A control.
+    TreeRemovalOverlap,
 }
 
-/// The surface the apply step tests against: every placed rock and tree,
-/// bucketed by the tile its position is on.
-struct Surface {
+/// The surface the apply step tests against: every placed entity, bucketed
+/// by the tile its position is on.
+struct Surface<'a> {
     rule: Apply,
+    /// The starting positions the resources' tree removal measures from.
+    starts: &'a [Point],
     placed: Vec<NauvisPlaced>,
+    /// Whether each placed entity is still there (a resource can remove a
+    /// tree).
+    alive: Vec<bool>,
+    /// Each placed tree's odds of surviving the resources' rolls so far.
+    survival: Vec<f64>,
     buckets: BTreeMap<(i64, i64), Vec<usize>>,
     /// The spawners and worms, bucketed apart: their boxes reach
     /// [`ENEMY_REACH`].
     enemy_buckets: BTreeMap<(i64, i64), Vec<usize>>,
+    /// The resources, bucketed apart: they collide only with each other.
+    resource_buckets: BTreeMap<(i64, i64), Vec<usize>>,
 }
 
-impl Surface {
-    fn new(rule: Apply) -> Self {
+impl<'a> Surface<'a> {
+    fn new(rule: Apply, starts: &'a [Point]) -> Self {
         Self {
             rule,
+            starts,
             placed: Vec::new(),
+            alive: Vec::new(),
+            survival: Vec::new(),
             buckets: BTreeMap::new(),
             enemy_buckets: BTreeMap::new(),
+            resource_buckets: BTreeMap::new(),
         }
     }
 
@@ -607,7 +714,8 @@ impl Surface {
                 };
                 for &k in list {
                     let o = self.placed[k].bounds;
-                    if b[0] + edge <= o[2]
+                    if self.alive[k]
+                        && b[0] + edge <= o[2]
                         && o[0] + edge <= b[2]
                         && b[1] + edge <= o[3]
                         && o[1] + edge <= b[3]
@@ -622,9 +730,21 @@ impl Surface {
 
     fn apply(&mut self, q: &Queued) {
         let object = is_object(q.proto);
+        let resource = is_resource(q.proto);
         // The new entity is tested with its map-gen box, and occupies its
-        // collision box once placed. Fish collides with no entity.
+        // collision box once placed. Fish collides with no entity; a
+        // resource only with the resources.
         if object && self.collides(q.bounds(&NAUVIS_AUTOPLACERS)) {
+            return;
+        }
+        if resource
+            && self.rule != Apply::Preview
+            && self.collides_in(
+                &self.resource_buckets,
+                RESOURCE_REACH,
+                q.bounds(&NAUVIS_AUTOPLACERS),
+            )
+        {
             return;
         }
         let c = if self.rule == Apply::MapGenBoxOccupied {
@@ -633,10 +753,12 @@ impl Surface {
             collision_box(q.proto)
         };
         let bounds = [q.x + c.left, q.y + c.top, q.x + c.right, q.y + c.bottom];
-        if object {
+        if object || resource {
             let one = super::generate::FIXED_ONE;
             let key = (q.x.div_euclid(one), q.y.div_euclid(one));
-            let buckets = if q.proto >= FIRST_ENEMY {
+            let buckets = if resource {
+                &mut self.resource_buckets
+            } else if q.proto >= FIRST_ENEMY {
                 &mut self.enemy_buckets
             } else {
                 &mut self.buckets
@@ -649,6 +771,73 @@ impl Surface {
             y: q.y,
             bounds,
         });
+        self.alive.push(true);
+        self.survival.push(1.0);
+        if resource {
+            self.remove_trees(q.proto, q.x, q.y, bounds);
+        }
+    }
+
+    /// A resource's tree removal (`ResourceEntity::postSetup`): every tree
+    /// whose box meets the resource's collision box widened outward to whole
+    /// tiles, touching included, rolls once against the surface's own random
+    /// generator, and is destroyed on a hit. That generator is shared by the
+    /// whole surface, so a roll depends on every draw before it in the whole
+    /// generation, which a preview cannot know. So this is the expected
+    /// outcome instead: each roll multiplies the tree's odds of surviving,
+    /// and it goes when they fall below one half (as Gleba's stone,
+    /// [`super::gleba`]).
+    fn remove_trees(&mut self, proto: usize, x: i64, y: i64, bounds: [i64; 4]) {
+        let edge = match self.rule {
+            Apply::RealSurface | Apply::MapGenBoxOccupied => 0,
+            Apply::TreeRemovalOverlap => 1,
+            Apply::StrictOverlap | Apply::Preview | Apply::NoTreeRemoval => return,
+        };
+        let p = tree_removal_chance(proto - FIRST_RESOURCE, x, y, self.starts);
+        if p <= 0.0 {
+            return;
+        }
+        let one = super::generate::FIXED_ONE;
+        // The collision box widened outward to whole tiles: an ore's own
+        // tile, crude oil's 3 by 3.
+        let b = [
+            bounds[0].div_euclid(one) * one,
+            bounds[1].div_euclid(one) * one,
+            (bounds[2] + one - 1).div_euclid(one) * one,
+            (bounds[3] + one - 1).div_euclid(one) * one,
+        ];
+        let (x0, x1) = (
+            (b[0] - MAX_REACH).div_euclid(one),
+            (b[2] + MAX_REACH).div_euclid(one),
+        );
+        let (y0, y1) = (
+            (b[1] - MAX_REACH).div_euclid(one),
+            (b[3] + MAX_REACH).div_euclid(one),
+        );
+        for by in y0..=y1 {
+            for bx in x0..=x1 {
+                let Some(list) = self.buckets.get(&(bx, by)) else {
+                    continue;
+                };
+                for &k in list {
+                    let o = self.placed[k];
+                    // A tree already gone keeps multiplying its odds, so
+                    // they stay the odds of surviving every resource that
+                    // reached it; it cannot come back.
+                    if o.is_tree()
+                        && b[0] + edge <= o.bounds[2]
+                        && o.bounds[0] + edge <= b[2]
+                        && b[1] + edge <= o.bounds[3]
+                        && o.bounds[1] + edge <= b[3]
+                    {
+                        self.survival[k] *= 1.0 - p;
+                        if self.survival[k] < 0.5 {
+                            self.alive[k] = false;
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -670,17 +859,20 @@ pub fn queue_chunks(
 }
 
 /// Generate and apply `chunks` in the order given, running `groups`, as a
-/// real surface does. Returns every entity placed, in apply order.
+/// real surface does, with the resources' tree removal measured from
+/// `starts`. Returns every entity still standing, in apply order.
 #[must_use]
 pub fn place_chunks(
     fields: &NauvisEntityFields<'_>,
     tiles: NauvisTiles<'_>,
     chunks: &[(i64, i64)],
     groups: &[&[usize]],
+    starts: &[Point],
 ) -> Vec<NauvisPlaced> {
     apply(
         &queue_chunks(fields, tiles, chunks, groups),
         Apply::RealSurface,
+        starts,
     )
 }
 
@@ -708,17 +900,44 @@ pub fn rows(cx: (i64, i64), cy: (i64, i64)) -> Vec<(i64, i64)> {
         .collect()
 }
 
-/// Apply queues in order under `rule`. Returns every entity kept, in apply
+/// Apply queues in order under `rule`, with the resources' tree removal
+/// measured from `starts`. Returns every entity still standing, in apply
 /// order.
 #[must_use]
-pub fn apply(queues: &[Vec<Queued>], rule: Apply) -> Vec<NauvisPlaced> {
-    let mut surface = Surface::new(rule);
+pub fn apply(queues: &[Vec<Queued>], rule: Apply, starts: &[Point]) -> Vec<NauvisPlaced> {
+    apply_with_odds(queues, rule, starts)
+        .into_iter()
+        .filter_map(|(p, alive, _)| alive.then_some(p))
+        .collect()
+}
+
+/// [`apply`], keeping every entity ever placed, each with whether it still
+/// stands and its odds of having survived the resources' tree removal (1
+/// for anything no resource reached).
+#[must_use]
+pub fn apply_with_odds(
+    queues: &[Vec<Queued>],
+    rule: Apply,
+    starts: &[Point],
+) -> Vec<(NauvisPlaced, bool, f64)> {
+    let mut surface = Surface::new(rule, starts);
     for queue in queues {
         for q in queue {
             surface.apply(q);
         }
     }
-    surface.placed
+    let Surface {
+        placed,
+        alive,
+        survival,
+        ..
+    } = surface;
+    placed
+        .into_iter()
+        .zip(alive)
+        .zip(survival)
+        .map(|((p, a), s)| (p, a, s))
+        .collect()
 }
 
 #[cfg(test)]
@@ -732,7 +951,7 @@ mod tests {
         for t in TILE_ORDER {
             let water = is_water_tile(t);
             assert_eq!(tile_blocks(FISH, t), !water, "{t:?}");
-            for proto in HUGE_ROCK..=ORE_DRAWS {
+            for proto in HUGE_ROCK..NAUVIS_ENTITY_COUNT {
                 assert_eq!(tile_blocks(proto, t), water, "{t:?}");
             }
         }
@@ -745,15 +964,22 @@ mod tests {
             &NAUVIS_ENTITY_NAMES[FIRST_TREE..FIRST_ENEMY],
             &NAUVIS_TREES[..]
         );
-        assert_eq!(&NAUVIS_ENTITY_NAMES[FIRST_ENEMY..], &NAUVIS_ENEMY_NAMES[..]);
-        assert_eq!(NAUVIS_GROUPS.len(), 6 + NAUVIS_TREES.len());
+        assert_eq!(
+            &NAUVIS_ENTITY_NAMES[FIRST_ENEMY..FIRST_RESOURCE],
+            &NAUVIS_ENEMY_NAMES[..]
+        );
+        assert_eq!(
+            &NAUVIS_ENTITY_NAMES[FIRST_RESOURCE..],
+            &NAUVIS_RESOURCE_ENTITY_NAMES[..]
+        );
+        assert_eq!(NAUVIS_GROUPS.len(), 7 + NAUVIS_TREES.len());
     }
 
     /// Touching boxes collide; boxes a 1/256 tile apart do not. A forest tree
     /// is tested with its map-gen box and occupies its collision box.
     #[test]
     fn touching_boxes_collide() {
-        let mut s = Surface::new(Apply::RealSurface);
+        let mut s = Surface::new(Apply::RealSurface, &[]);
         s.apply(&Queued {
             proto: FIRST_TREE,
             x: 0,

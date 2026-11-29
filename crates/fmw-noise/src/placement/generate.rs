@@ -150,8 +150,12 @@ pub trait ChunkInputs {
     /// The autoplace probability, an f32 widened to f64.
     fn probability(&mut self, proto: usize, tx: i64, ty: i64) -> f64;
 
-    /// Whether the richness is above 0. Read only for resources, and only on
-    /// a tile that rolled a success.
+    /// Whether the resource is created: the generator queues it where its
+    /// richness is above 0 (cpp, `0.0 < richness`). Read only for resources,
+    /// and only on a tile that rolled a success. A resource whose amount,
+    /// the richness truncated, is 0 is not created either (measured on
+    /// Nauvis, `placement::nauvis`); it draws nothing, so an input may apply
+    /// that here instead.
     fn richness_positive(&mut self, proto: usize, tx: i64, ty: i64) -> bool;
 
     /// The autoplace richness, an f32 widened to f64: the tie-break when two
@@ -217,6 +221,12 @@ pub fn generate_chunk(
     // Not reset between groups (cpp:469-470 resets only the other two). It
     // matters only for a -inf tie, which no ported expression produces.
     let mut best_rich = [0.0f64; TILES_PER_CHUNK];
+    // Whether `best_rich[i]` holds the current winner's richness. The game
+    // reads every prototype's richness at every tile of a shared group; it
+    // only decides a probability TIE, so it is read here only then (the
+    // incumbent's too), which picks the same winner. Nauvis's ores make
+    // that worth it: their richness is a whole resource field.
+    let mut rich_known = [true; TILES_PER_CHUNK];
 
     for group in groups {
         let shared = group.len() > 1;
@@ -229,17 +239,29 @@ pub fn generate_chunk(
                     continue;
                 }
                 let p = inputs.probability(proto, tx, ty);
-                // A lone prototype never meets a tie, so its richness is not
-                // read: an expression nobody ported is not evaluated.
-                let r = if shared {
-                    inputs.richness(proto, tx, ty)
-                } else {
-                    0.0
-                };
-                if p > best[i] || (p == best[i] && r > best_rich[i]) {
+                if p > best[i] {
                     best[i] = p;
                     winner[i] = Some(proto);
-                    best_rich[i] = r;
+                    // A lone prototype never meets a tie, so its richness
+                    // is never read: an expression nobody ported is not
+                    // evaluated.
+                    best_rich[i] = 0.0;
+                    rich_known[i] = !shared;
+                } else if p == best[i] && shared && p > 0.0 {
+                    // A tie at or below 0 never places whoever wins it (the
+                    // roll needs `p > U` with `U >= 0`), and the tile draws
+                    // its one roll either way, so it is not broken.
+                    if !rich_known[i] {
+                        if let Some(w) = winner[i] {
+                            best_rich[i] = inputs.richness(w, tx, ty);
+                        }
+                        rich_known[i] = true;
+                    }
+                    let r = inputs.richness(proto, tx, ty);
+                    if r > best_rich[i] {
+                        winner[i] = Some(proto);
+                        best_rich[i] = r;
+                    }
                 }
             }
         }

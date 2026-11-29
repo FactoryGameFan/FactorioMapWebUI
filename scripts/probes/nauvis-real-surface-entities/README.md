@@ -1,13 +1,16 @@
 # nauvis-real-surface-entities
 
 Captures every autoplaced entity on a real Nauvis surface over the app's
-default window, tiles -512..511 at map seed 123456. The engine's Nauvis
-`trees`, `rocks` and `all` views are graded against it (#16).
+default window, tiles -512..511 at map seed 123456 (the `oil` arm: a window
+farther out). The engine's Nauvis `trees`, `rocks`, `enemies`, `resources`
+and `all` views are graded against it (#16, #584).
 
 ```bash
 node --experimental-strip-types scripts/probes/nauvis-real-surface-entities/capture.ts
 FMW_ARM=enemies node --experimental-strip-types scripts/probes/nauvis-real-surface-entities/capture.ts
 FMW_ARM=default node --experimental-strip-types scripts/probes/nauvis-real-surface-entities/capture.ts
+FMW_ARM=resources node --experimental-strip-types scripts/probes/nauvis-real-surface-entities/capture.ts
+FMW_ARM=oil node --experimental-strip-types scripts/probes/nauvis-real-surface-entities/capture.ts
 ```
 
 Run it from the repository root. Each arm takes about 20 seconds and runs
@@ -20,14 +23,15 @@ Factorio 2.1.23 once through `factorio-oracle`, with `--factorio` and
    `map_gen_settings` and seed 123456. The game's own `nauvis` surface makes
    its spawn chunks before `on_init`, so a control set there would not reach
    them. No chunk may exist before the request.
-2. **Generate.** One `request_to_generate_chunks({16, 16}, 18)`, then
+2. **Generate.** One `request_to_generate_chunks` centred on the window's
+   middle chunk with radius 18 (`{16, 16}` for the default window), then
    `force_generate_chunk_requests()`: the window and two chunks of margin.
 3. **Read.** Every listed entity whose tile, `floor(position)`, is in the
    window or within 4 tiles of it, at its exact position; every entity
    autoplacer's facts from the prototypes at runtime; every tile's collision
    layers.
 
-## The three arms
+## The arms
 
 - `trees` writes `test/fixtures/oracle-nauvis-real-surface-trees.seed123456.json`.
   `enemy-base`, `nauvis_cliff` and the six resource controls are at size 0
@@ -49,6 +53,21 @@ Factorio 2.1.23 once through `factorio-oracle`, with `--factorio` and
   above 0.
 - `default` writes `...-entities-default.seed123456.json`: every control at
   its default, every autoplaced entity listed, cliffs with their orientation.
+- `resources` writes `...-resources.seed123456.json` (#16, slice 3, and
+  #584): every control at its default but `nauvis_cliff`, which is at size 0
+  with the cliff richness 0. It lists the six resources too, each with its
+  `amount` as a fourth element, and lets the census hold the two
+  `aquilo-tiles-*` explosions each crude-oil well makes.
+- `oil` writes `...-oil.seed123456.json`: the `resources` arm over
+  -2048..-1025, the one of six 1024 windows with the most crude-oil wells
+  (26). It is past every worm's distance threshold and past the 1,024 tiles
+  within which a resource removes trees.
+
+Two scratch switches answer #584's question about the wells' tile effect and
+never write a fixture (they refuse to run without `FMW_OUT`):
+`FMW_OIL_TILES=1` adds every tile within 6 of each well to the dump, and
+`FMW_STRIP_OIL_EFFECT=1` removes crude oil's `created_effect` at the data
+stage.
 
 ## Result (2026-11-28, 2.1.23 build 87750)
 
@@ -76,4 +95,28 @@ Factorio 2.1.23 once through `factorio-oracle`, with `--factorio` and
   block them here. The ores' autoplace names no `control`, so a size-0
   resource control does not drop their group: it still spends one roll per
   land tile.
+- **Resources arm, in the window:** the trees arm's fish and rocks, 29,867
+  trees (2,249 fewer: the ores removed them), 2,258 coal, 2,050 copper-ore,
+  3,136 iron-ore, 1,442 stone, 318 uranium-ore, 13 crude-oil, and the
+  default arm's 95 spawners and worms. The resources are the default arm's
+  exactly: the cliffs move none of them. The engine places every resource
+  (`crates/fmw-noise/src/fixtures/nauvis_resources.rs`).
+- **Oil arm, in the window:** 26 crude-oil wells, 871 uranium-ore, 944
+  spawners, 42 behemoth, 654 big and 93 medium worms among 48,749 entities.
+  The engine places all of them at the game's positions.
+- **The wells' tile effect changes no Nauvis tile.** With crude oil's
+  `created_effect` stripped, the 2,197 tiles within 6 of the 13 wells of the
+  resources arm are the same, water included. (The effect's `set-tile`
+  collision mask is `ground_tile` and `resource`; every Nauvis land tile is
+  `ground_tile` and both waters carry `resource`, which would explain it.)
+  But the effect's random cluster still draws from the surface's
+  shared generator: the two runs place 48 trees differently (27 only with
+  the effect, 21 only without it), because the ores' tree removal reads that
+  generator, and with them the spawners and worms around (-358, 323).
+- **A resource whose richness truncates to 0 is not created.** Every listed
+  amount is at least 1 and is `floor(richness)` for 98.4% of them (the rest
+  are within the port's known field residual, #261). Iron at (107, -17) rolls
+  a success at the game's own probability 0.3849 (read with
+  `calculate_tile_properties`), and its richness is 0.3849: the game has no
+  ore there.
 - **Re-running any arm wrote a byte-identical file** (`cmp`).

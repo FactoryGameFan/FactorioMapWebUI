@@ -20,6 +20,7 @@
 pub mod aquilo_wells;
 pub mod fulgora_catalog;
 pub mod nauvis_catalog;
+pub mod nauvis_entities;
 pub mod nauvis_oil;
 pub mod regular_patches;
 pub mod resolve_resource;

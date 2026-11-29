@@ -244,34 +244,85 @@ impl RegularPatches {
                 ..=region_index(y + MAX_SPOT_BASEMENT_RADIUS)
             {
                 for s in self.region_spots(region_x, region_y) {
-                    let dx = x - s.x as f64;
-                    let dy = y - s.y as f64;
-                    let d2 = dx * dx + dy * dy;
-                    if d2 > MAX_SPOT_BASEMENT_RADIUS * MAX_SPOT_BASEMENT_RADIUS {
-                        continue;
-                    }
-                    // The cap 32 first, as the TypeScript writes it. Regular
-                    // patches have no hard-target shrink, so `cone_scale` is
-                    // always 1 and is not read here.
-                    let radius = min2(
-                        MAX_SPOT_RADIUS,
-                        f64::from(
-                            (self.params.regular_rq_factor
-                                * f64::from(fast_cbrt(s.quantity as f32)))
-                                as f32,
-                        ),
-                    );
-                    let peak = cone_peak(s.quantity, radius);
-                    let cone = cone_at(peak, radius, d2);
-                    // NOT `max2`: the strict `>` keeps `basement` on a NaN or a
-                    // tie, and `f64::max` would not.
-                    if cone > best {
-                        best = cone;
-                    }
+                    self.raise_to_cone(&mut best, &s, x, y);
                 }
             }
         }
         best
+    }
+
+    /// Raise `best` to spot `s`'s cone at `(x, y)` if that is higher, culling
+    /// the spot past [`MAX_SPOT_BASEMENT_RADIUS`].
+    fn raise_to_cone(&self, best: &mut f64, s: &SelectedSpot, x: f64, y: f64) {
+        let dx = x - s.x as f64;
+        let dy = y - s.y as f64;
+        let d2 = dx * dx + dy * dy;
+        if d2 > MAX_SPOT_BASEMENT_RADIUS * MAX_SPOT_BASEMENT_RADIUS {
+            return;
+        }
+        // The cap 32 first, as the TypeScript writes it. Regular patches have
+        // no hard-target shrink, so `cone_scale` is always 1 and is not read
+        // here.
+        let radius = min2(
+            MAX_SPOT_RADIUS,
+            f64::from(
+                (self.params.regular_rq_factor * f64::from(fast_cbrt(s.quantity as f32))) as f32,
+            ),
+        );
+        let peak = cone_peak(s.quantity, radius);
+        let cone = cone_at(peak, radius, d2);
+        // NOT `max2`: the strict `>` keeps `basement` on a NaN or a tie, and
+        // `f64::max` would not.
+        if cone > *best {
+            *best = cone;
+        }
+    }
+
+    /// Every spot whose cone [`Self::spot_field_at`] reads anywhere in the box
+    /// `[x0, x1] x [y0, y1]`: each within [`MAX_SPOT_BASEMENT_RADIUS`] of it.
+    #[must_use]
+    pub(crate) fn spots_near(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<SelectedSpot> {
+        spots_within(
+            (x0, y0, x1, y1),
+            MAX_SPOT_BASEMENT_RADIUS,
+            region_index,
+            |rx, ry| self.region_spots(rx, ry),
+        )
+    }
+
+    /// [`Self::spot_field_at`] over `spots`, which must hold every spot near
+    /// `(x, y)` ([`Self::spots_near`]): the same value, bit for bit, as the
+    /// cones are the same and their maximum does not depend on their order.
+    #[must_use]
+    pub(crate) fn spot_field_among(&self, spots: &[SelectedSpot], x: f64, y: f64) -> f64 {
+        let mut best = self.basement;
+        for s in spots {
+            self.raise_to_cone(&mut best, s, x, y);
+        }
+        best
+    }
+
+    /// An upper bound on [`Self::blob_term_at`] anywhere: the blob sum is at
+    /// most [`REGULAR_BLOB_SUM_BOUND`] and its amplitude at most the one at
+    /// the maximum distance. So where the spot field is at or below minus
+    /// this, the field is not above 0 and the probability is 0, without the
+    /// three basis noises. The basement is `-6` times an amplitude at least
+    /// that large, so a position no cone reaches always qualifies.
+    #[must_use]
+    pub(crate) fn blob_bound(&self) -> f64 {
+        REGULAR_BLOB_SUM_BOUND
+            * regular_blob_amplitude_at(
+                super::resource_math::regular_blob_amplitude_maximum_distance(&self.params),
+                &self.params,
+                &self.controls,
+            )
+    }
+
+    /// The field from a spot field already taken: `spot + blob`, as
+    /// [`Self::field`] adds them.
+    #[must_use]
+    pub(crate) fn field_with_spot(&self, spot: f64, x: f64, y: f64) -> f64 {
+        f32r(spot + self.blob_term_at(x, y))
     }
 
     /// `(blobs0 + basis_noise{1/64,1.5} - 1/3) * regular_blob_amplitude_at(distance)`.
@@ -299,6 +350,12 @@ impl RegularPatches {
         );
         let sum = f32r(f32r(blobs0 + extra) - f32r(1.0 / 3.0));
         f32r(sum * regular_blob_amplitude_at(self.distance_at(x, y), &self.params, &self.controls))
+    }
+
+    /// The levers this field was built with.
+    #[must_use]
+    pub(crate) fn levers(&self) -> ResourceControlLevers {
+        self.levers
     }
 
     /// The raw `regular_patches` field value.
@@ -343,6 +400,43 @@ impl RegularPatches {
     pub(crate) fn basement(&self) -> f64 {
         self.basement
     }
+}
+
+/// The most `basis_noise` can reach anywhere: each of a cell's four corners
+/// adds `g . (p - c) * (1 - r^2)^3` within `r < 1`, at most `|g| r (1 -
+/// r^2)^3`, and the four together peak at 1.771875 times the largest gradient
+/// (4.2, `basis_gradient_table`) at a cell edge's midpoint; rounded up. The
+/// test `the_basis_noise_bound_holds` checks the corner sum and the table.
+pub(crate) const BASIS_NOISE_BOUND: f64 = 1.8;
+
+/// The most the regular blob sum `b{1/8} + b{1/24} + 1.5 b{1/64} - 1/3` can
+/// reach: 5.967 with [`BASIS_NOISE_BOUND`], below the basement's 6.
+pub(crate) const REGULAR_BLOB_SUM_BOUND: f64 =
+    BASIS_NOISE_BOUND + BASIS_NOISE_BOUND + 1.5 * BASIS_NOISE_BOUND - 1.0 / 3.0;
+
+/// Every spot of the regions a box reaches within `radius` that lies within
+/// `radius` of the box `(x0, y0, x1, y1)`, region by region.
+pub(crate) fn spots_within(
+    (x0, y0, x1, y1): (f64, f64, f64, f64),
+    radius: f64,
+    region: fn(f64) -> i64,
+    spots: impl Fn(i64, i64) -> Vec<SelectedSpot>,
+) -> Vec<SelectedSpot> {
+    let mut out = Vec::new();
+    for region_x in region(x0 - radius)..=region(x1 + radius) {
+        for region_y in region(y0 - radius)..=region(y1 + radius) {
+            for s in spots(region_x, region_y) {
+                #[allow(clippy::cast_precision_loss)]
+                let (sx, sy) = (s.x as f64, s.y as f64);
+                let dx = (x0 - sx).max(sx - x1).max(0.0);
+                let dy = (y0 - sy).max(sy - y1).max(0.0);
+                if dx * dx + dy * dy <= radius * radius {
+                    out.push(s);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// `3q / (pi r^2)`, per operation in f32.
@@ -398,6 +492,52 @@ mod tests {
 
     fn built(seed0: u32) -> RegularPatches {
         RegularPatches::new(iron(), &RegularPatchesCtx::defaults(seed0))
+    }
+
+    /// [`BASIS_NOISE_BOUND`] bounds `basis_noise` with every gradient turned
+    /// the worst way: the largest gradient in the table is 4.2, and the four
+    /// corners' `r (1 - r^2)^3` peak together at 0.421875 (a cell edge's
+    /// midpoint), searched on a 1/512 grid whose step moves the sum by far
+    /// less than the margin. And the regular blob sum's bound stays under the
+    /// basement's 6, which is what lets a position no cone reaches skip the
+    /// noise.
+    #[test]
+    fn the_basis_noise_bound_holds() {
+        use crate::basis_gradient_table::{GRADIENT_X, GRADIENT_Y};
+        let g = GRADIENT_X
+            .iter()
+            .zip(GRADIENT_Y)
+            .map(|(&x, y)| f64::from(x).hypot(f64::from(y)))
+            .fold(0.0, f64::max);
+        assert!(g <= 4.2 + 1e-6, "{g}");
+        let mut peak = 0.0f64;
+        for i in 0..=512 {
+            for j in 0..=512 {
+                let (x, y) = (f64::from(i) / 512.0, f64::from(j) / 512.0);
+                let mut sum = 0.0;
+                for (cx, cy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                    let d: f64 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+                    if d < 1.0 {
+                        sum += d.sqrt() * (1.0 - d).powi(3);
+                    }
+                }
+                peak = peak.max(sum);
+            }
+        }
+        assert!((peak - 0.421_875).abs() < 1e-12, "{peak}");
+        assert!(g * peak < BASIS_NOISE_BOUND - 0.02);
+        const { assert!(REGULAR_BLOB_SUM_BOUND < 6.0) };
+        // Measured, not only bounded: the largest |basis_noise| over a
+        // hundred thousand points of a seed stays inside it.
+        let tables = tables_from_seed(123_456, 100);
+        let mut seen = 0.0f32;
+        for i in 0..300 {
+            for j in 0..300 {
+                let v = basis_noise(f64::from(i) * 0.437, f64::from(j) * 0.413, &tables);
+                seen = seen.max(v.abs());
+            }
+        }
+        assert!(f64::from(seen) < BASIS_NOISE_BOUND, "{seen}");
     }
 
     #[test]

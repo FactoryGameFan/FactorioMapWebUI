@@ -240,35 +240,80 @@ impl StartingPatches {
         for region_x in region_index(x - r)..=region_index(x + r) {
             for region_y in region_index(y - r)..=region_index(y + r) {
                 for s in self.region_spots(region_x, region_y) {
-                    let dx = x - s.x as f64;
-                    let dy = y - s.y as f64;
-                    let d2 = dx * dx + dy * dy;
-                    // A HARD cull, not a scan bound - see the module header.
-                    if d2 > r * r {
-                        continue;
-                    }
-                    // No `min(32, ...)` cap here; the hard-target trim's
-                    // `cone_scale` shrinks the last kept spot's radius and peak
-                    // self-similarly. The radius base is the CONSTANT quantity,
-                    // and `s.quantity` appears only in the peak - using it for
-                    // the radius too would double-apply the shrink.
-                    let radius = f64::from((self.cone_radius_base * s.cone_scale) as f32);
-                    let numerator = f64::from((3.0 * s.quantity) as f32);
-                    let area = f64::from((f64::from((PI * radius) as f32) * radius) as f32);
-                    let peak = f64::from((numerator / area) as f32);
-                    let slope = f64::from((peak / radius) as f32);
-                    let cone = f64::from(
-                        (peak - f64::from((f64::from(d2.sqrt() as f32) * slope) as f32)) as f32,
-                    );
-                    // NOT `max2`: the strict `>` keeps `basement` on a NaN or a
-                    // tie.
-                    if cone > best {
-                        best = cone;
-                    }
+                    self.raise_to_cone(&mut best, &s, x, y);
                 }
             }
         }
         best
+    }
+
+    /// Raise `best` to spot `s`'s cone at `(x, y)` if that is higher, culling
+    /// the spot past the maximum basement radius.
+    fn raise_to_cone(&self, best: &mut f64, s: &SelectedSpot, x: f64, y: f64) {
+        let r = self.max_basement_radius;
+        let dx = x - s.x as f64;
+        let dy = y - s.y as f64;
+        let d2 = dx * dx + dy * dy;
+        // A HARD cull, not a scan bound - see the module header.
+        if d2 > r * r {
+            return;
+        }
+        // No `min(32, ...)` cap here; the hard-target trim's `cone_scale`
+        // shrinks the last kept spot's radius and peak self-similarly. The
+        // radius base is the CONSTANT quantity, and `s.quantity` appears only
+        // in the peak - using it for the radius too would double-apply the
+        // shrink.
+        let radius = f64::from((self.cone_radius_base * s.cone_scale) as f32);
+        let numerator = f64::from((3.0 * s.quantity) as f32);
+        let area = f64::from((f64::from((PI * radius) as f32) * radius) as f32);
+        let peak = f64::from((numerator / area) as f32);
+        let slope = f64::from((peak / radius) as f32);
+        let cone =
+            f64::from((peak - f64::from((f64::from(d2.sqrt() as f32) * slope) as f32)) as f32);
+        // NOT `max2`: the strict `>` keeps `basement` on a NaN or a tie.
+        if cone > *best {
+            *best = cone;
+        }
+    }
+
+    /// Every spot whose cone [`Self::spot_field_at`] reads anywhere in the box
+    /// `[x0, x1] x [y0, y1]`.
+    #[must_use]
+    pub(crate) fn spots_near(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<SelectedSpot> {
+        super::regular_patches::spots_within(
+            (x0, y0, x1, y1),
+            self.max_basement_radius,
+            region_index,
+            |rx, ry| self.region_spots(rx, ry),
+        )
+    }
+
+    /// [`Self::spot_field_at`] over `spots`, which must hold every spot near
+    /// `(x, y)` ([`Self::spots_near`]): the same value, bit for bit.
+    #[must_use]
+    pub(crate) fn spot_field_among(&self, spots: &[SelectedSpot], x: f64, y: f64) -> f64 {
+        let mut best = self.basement;
+        for s in spots {
+            self.raise_to_cone(&mut best, s, x, y);
+        }
+        best
+    }
+
+    /// An upper bound on [`Self::blob_term_at`] anywhere: `b{1/8} + b{1/24} -
+    /// 1/4` is at most twice the basis bound less a quarter, times the
+    /// constant amplitude. The basement is `-6` times an amplitude at least
+    /// this large, so a position no cone reaches is never above 0.
+    #[must_use]
+    pub(crate) fn blob_bound(&self) -> f64 {
+        (2.0 * super::regular_patches::BASIS_NOISE_BOUND - 0.25)
+            * starting_blob_amplitude(&self.params, &self.controls)
+    }
+
+    /// The field from a spot field already taken, as [`Self::field`] adds
+    /// them.
+    #[must_use]
+    pub(crate) fn field_with_spot(&self, spot: f64, x: f64, y: f64) -> f64 {
+        f32r(spot + self.blob_term_at(x, y))
     }
 
     /// `(blobs0 - 1/4) * starting_blob_amplitude`.
