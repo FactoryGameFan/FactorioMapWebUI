@@ -62,3 +62,30 @@ export const PLANET_CAPABILITIES: Readonly<Record<Planet, PlanetCapability>> = {
     fallToTerrain: ["enemies", "cliffs", "trees", "landmask"],
   },
 };
+
+/**
+ * The views that read the Fast / High accuracy setting, per planet. The engine
+ * reads `req.accuracy` only on the real-surface entity paths in
+ * `crates/fmw-wasm/src/render.rs`: Aquilo's `render_aquilo_entities`, Gleba's
+ * `render_gleba_entities` and Nauvis's `NauvisRealSurface`. Terrain and
+ * elevation never read it, and Vulcanus and Fulgora have no such path. On
+ * Nauvis the resources and cliffs views run the older passes, so only `trees`,
+ * `rocks`, `enemies` and `all` read it (and only for the "nauvis" map type,
+ * since the other map types render elevation, which is not in this list).
+ *
+ * This is the ONE definition: the panel's dropdown, its note and its
+ * re-render watcher all read it through `viewReadsAccuracy`, so they cannot
+ * drift apart. Change it only alongside the engine.
+ */
+export const ACCURACY_VIEWS: Readonly<Record<Planet, readonly PreviewView[]>> = {
+  nauvis: ["trees", "rocks", "enemies", "all"],
+  vulcanus: [],
+  fulgora: [],
+  gleba: ["trees", "cliffs", "resources", "enemies", "all"],
+  aquilo: ["resources", "rocks", "all"],
+};
+
+/** True when rendering `view` on `planet` makes the engine read the accuracy. */
+export function viewReadsAccuracy(planet: Planet, view: PreviewView): boolean {
+  return ACCURACY_VIEWS[planet].includes(view);
+}

@@ -3,7 +3,11 @@
 import { computed, ref, watch } from "vue";
 import { ACCURACY_OPTIONS } from "../model/accuracy";
 import { elevationCtxFromPreset } from "../model/elevationPreviewCtx";
-import { PLANET_CAPABILITIES, type PreviewView } from "../model/planetCapabilities";
+import {
+  PLANET_CAPABILITIES,
+  viewReadsAccuracy,
+  type PreviewView,
+} from "../model/planetCapabilities";
 import { PLANET_LABELS, PLANETS, type Planet } from "../model/planets";
 import { NAUVIS_MAX_STARTING_POINTS, type Accuracy } from "../noise/wasm/request";
 import { surfaceSeedForPlanet } from "../model/planetSurfaceSeed";
@@ -158,17 +162,18 @@ const effectiveView = computed<PreviewView>(() => {
   return ui.devMode ? view.value : "all";
 });
 
-// The note under the picture, on the views that draw entities. A real surface
-// places entities chunk by chunk, so a map explored in a different order can
-// end up with some of them elsewhere (#589); the preview matches the order the
-// game first generates. Terrain and elevation draw no entity, so no note.
+// Whether the picture being asked for depends on the accuracy setting. The
+// engine reads it only for the entity views of Aquilo, Gleba and Nauvis (see
+// `ACCURACY_VIEWS`), so the dropdown, the note below and the re-render watcher
+// all key off this one value.
+const readsAccuracy = computed(() => viewReadsAccuracy(planet.value, effectiveView.value));
+
+// The note under the picture, on the views that draw entities where the setting
+// applies. A real surface places entities chunk by chunk, so a map explored in a
+// different order can end up with some of them elsewhere (#589); the preview
+// matches the order the game first generates.
 const showEntityNote = computed(
-  () =>
-    supported.value &&
-    hasRendered.value &&
-    !error.value &&
-    effectiveView.value !== "terrain" &&
-    effectiveView.value !== "elevation",
+  () => supported.value && hasRendered.value && !error.value && readsAccuracy.value,
 );
 
 // Each generate() takes the next number. Results from an older number (a render
@@ -319,11 +324,15 @@ watch(
 // A change of accuracy redraws the picture on screen, if there is one, at the
 // same seed. A render still in flight was asked for at the old setting, so it
 // is superseded rather than waited for: its tiles are dropped (`generation`),
-// and the real renderer stops dispatching it when the new one starts.
+// and the real renderer stops dispatching it when the new one starts. That holds
+// before the first tile lands too, when there is no picture yet but a render is
+// running. Where the view does not read the setting nothing changes, so nothing
+// re-renders.
 watch(
   () => ui.accuracy,
   () => {
-    if (!hasRendered.value) return;
+    if (!readsAccuracy.value) return;
+    if (!hasRendered.value && !loading.value) return;
     generation++;
     loading.value = false;
     void generate();
@@ -453,12 +462,12 @@ function setAccuracy(value: string) {
         </FButton>
       </div>
       <span class="spacer" />
-      <label class="accuracy">
+      <label v-if="readsAccuracy" class="accuracy">
         Accuracy
         <FDropdown
           data-test="accuracy-select"
           aria-label="Preview accuracy"
-          title="Fast draws the map in about half the time. High matches a real surface at every worker-tile seam."
+          title="Applies to the entity views on Nauvis, Gleba and Aquilo. Fast draws them in about half the time. High matches the game more closely where the preview is drawn in pieces."
           :model-value="ui.accuracy"
           :options="[...ACCURACY_OPTIONS]"
           @update:model-value="setAccuracy"
