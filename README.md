@@ -47,8 +47,8 @@ Beyond the codec editor, the app renders map previews **entirely in the
 browser** - no server round-trip - with a Rust/WebAssembly port of the game's
 noise/autoplace expressions, checked point by point against a headless-Factorio
 oracle (`test/oracle/`). The Factorio version it targets is the app's own badge
-(see `src/model/factorioTarget.ts`). It covers Nauvis, Vulcanus and Fulgora;
-Gleba and Aquilo are not done yet. Shipped so far:
+(see `src/model/factorioTarget.ts`). It covers all five planets: Nauvis, Vulcanus,
+Fulgora, Gleba and Aquilo. Shipped so far:
 
 - **Terrain / elevation** (M1-M2): land/water/coastline plus colored Nauvis
   terrain tiles (grass/sand/dirt/desert variants), matching the game's tile
@@ -58,7 +58,8 @@ Gleba and Aquilo are not done yet. Shipped so far:
   uranium, crude-oil) as a solid-footprint overlay - both the whole-map
   `regular_patches` and the near-spawn guaranteed `starting_patches`
   (`max(starting, regular)`), responding to the frequency/size/richness sliders
-  and excluded from water. Next: M3.5 (per-tile placement stipple).
+  and excluded from water. At one tile per pixel they are placed the way a real
+  surface places them, entity by entity (`docs/rust-wasm-port.md` has the grades).
 
 The two reverse-engineered noise primitives that make this possible (`basis_noise`,
 `spot_noise`, plus `random_penalty` and the multioctave family) are documented in

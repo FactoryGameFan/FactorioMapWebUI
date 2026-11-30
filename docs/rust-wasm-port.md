@@ -61,8 +61,9 @@ when this file does not. Get it with `shasum -a 256 src/noise/wasm/engine.wasm`.
 | 14 (#454) | Gleba slice 3 - stone and both stromatolites in `resources` and `all`, placed as a REAL surface places them (the per-chunk generator plus apply), 5,193 of 5,193 | stone and stromatolites done |
 | 15 (#553) | Aquilo's wells and icebergs placed as a REAL surface places them (corrected tiles plus apply), 635 of 635 over the app's default window; the preview PNG becomes a reference | done |
 | 16 (#454) | Gleba slices 4 to 6 - the plants, the cliffs and the pentapod nests, each placed as a REAL surface places them; Gleba open to every visitor (the `devOnly` flag removed 2026-11-28) | done |
-| 17 (#16) | Nauvis slice 1 - fish, rocks and trees through the per-chunk generator and apply, at one tile per pixel, 33,481 of 33,481 with the later groups off; the resources, enemies and cliffs still draw by their old rules | rocks and trees done |
-| 18 (#16, #584) | Nauvis slices 2 and 3 - the spawners and worms, then the six resources with crude oil's chunk penalty and the ores' tree removal, placed as a REAL surface places them; only the cliffs still draw by their old rule | resources and enemies done |
+| 17 (#16) | Nauvis slice 1 - fish, rocks and trees through the per-chunk generator and apply, at one tile per pixel, 33,481 of 33,481 with the later groups off; at that point the resources, enemies and cliffs still drew by their old rules | rocks and trees done |
+| 18 (#16, #584) | Nauvis slices 2 and 3 - the spawners and worms, then the six resources with crude oil's chunk penalty and the ores' tree removal, placed as a REAL surface places them; only the cliffs still drew by their old rule | resources and enemies done |
+| 19 (#16) | Nauvis slice 4 - the cliffs, placed as a REAL surface places them, with the cascade and the entities' blocking; #16 closed. The ores' tree-removal roll is the one thing a preview cannot reproduce (75 px in `all` at High) | done |
 
 **Every planet, every view the panel offers, renders through the engine.** Gleba
 offers terrain, trees, cliffs, resources, enemies and all, and since 2026-11-28 it is open to every visitor. The
@@ -1652,7 +1653,7 @@ autoplacers as the prototypes report them at runtime), sorted by (autoplace
 | `b` | coal, copper-ore, iron-ore, stone (one group) | one draw per land tile, no jitter |
 | `b[enemy]-a[spawner]` | biter-spawner, spitter-spawner (one group) | slice 2, below |
 | `b[enemy]-b[worm]` | the four worms (one group) | slice 2, below |
-| `c` | crude-oil, uranium-ore (one group) | not ported |
+| `c` | crude-oil, uranium-ore (one group) | slice 3, below |
 
 Everything this slice places comes before the resources, so nothing a later
 group draws can move it. That is why it is the first slice: the spawners need
@@ -2134,7 +2135,7 @@ two shortcuts (the chunk's spot list and richness read only for a tie above
 **Against the map a player gets, by cause.** On the default arm (cliffs
 on), the engine's entities match 41,837 of the game's 41,947 with 641
 extra. Of the 751 differences, 688 lie within 4 tiles of a cliff (the
-cliffs block trees and rocks on a real surface and are not ported), 33 are
+cliffs block trees and rocks on a real surface; slice 4, next, ports them), 33 are
 trees the tree-removal roll decided the other way, and 30 are nearby
 cascades (5 of them the spawners and worms by (-358, 323)). In pixels, the
 `trees` view is 2,130 px off at High (3,034 on `main`) and 2,431 at Fast
@@ -3269,7 +3270,7 @@ the control is hidden.
 
 **Only the real-surface entity paths read it**: Gleba's `trees`, `resources`,
 `cliffs`, `enemies` and `all`, Aquilo's `resources`, `rocks` and `all`, and
-Nauvis's `trees`, `resources`, `rocks`, `enemies` and `all` (#16 slices 1 to 3), at one tile per pixel (`RealSurfaceReach` in `crates/fmw-wasm/src/render.rs`).
+Nauvis's `trees`, `cliffs`, `resources`, `rocks`, `enemies` and `all` (#16 slices 1 to 4), at one tile per pixel (`RealSurfaceReach` in `crates/fmw-wasm/src/render.rs`).
 Terrain and every other view draw the same pixels at either setting; the
 parity specs check terrain is byte-identical.
 
@@ -3293,7 +3294,9 @@ fixtures (1024 window, seed 123456), with High beside it:
 | Nauvis `trees`, trees arm      |     307 |       0 |
 | Nauvis `rocks`, trees arm      |      35 |       0 |
 | Nauvis `all`, trees arm        |     329 |       0 |
-| Nauvis `trees`, default map    |   2,431 |   2,130 |
+| Nauvis `trees`, default map    |     416 |     104 |
+| Nauvis `cliffs`, default map   |     150 |       0 |
+| Nauvis `all`, default map      |     544 |      75 |
 | Nauvis `enemies`, enemies arm  |       8 |       0 |
 | Nauvis `all`, enemies arm      |     329 |       0 |
 | Nauvis `resources`, resources arm |    8 |       0 |
@@ -3304,7 +3307,7 @@ fixtures (1024 window, seed 123456), with High beside it:
 And the seams: cut into the app's tiles, a Fast render no longer stitches to
 the whole Fast render. Gleba's sixteen 256-pixel tiles differ from it at
 2,177 pixels (0.21%), Aquilo's sixty-four 128-pixel tiles at 432 (0.04%),
-and Nauvis's sixteen 256-pixel tiles at 1,273 (`trees`) and 155 (`rocks`).
+and Nauvis's sixteen 256-pixel tiles at 1,278 (`trees`), 155 (`rocks`) and 246 (`cliffs`).
 High stitches to 0 on all three. The frozen Fast counts in the table above
 are for one whole 1024 window against the reference. The app also renders in
 worker tiles, and those tiled renders differ from the whole Fast render at the
