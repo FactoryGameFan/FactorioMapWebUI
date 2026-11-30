@@ -233,6 +233,12 @@ POISONED_TESTS=(
   # `poison::bool_result` roll. Watched going red under `--features poison`.
   fixtures::nauvis_entities::nauvis_tree_and_rock_fields_match_the_game
   fixtures::nauvis_entities::nauvis_trees_replay_the_real_surface
+  # Nauvis's cliffs (#16, slice 4): `cliff_elevation_nauvis` reads the
+  # poisoned hills and the gate carries `poison::bool_result`, and the replay
+  # reaches the cliff crossing hook and the generator's roll. Watched going
+  # red under `--features poison`: the fields 474 and 0 of 1,536.
+  fixtures::nauvis_cliffs::nauvis_cliff_fields_match_the_game
+  fixtures::nauvis_cliffs::nauvis_cliffs_replay_the_real_surface
 
   # The tile argmax is a DISCRETE output, so `poison::f64_result` cannot reach
   # it - a one-ULP nudge essentially never changes which side of a comparison a

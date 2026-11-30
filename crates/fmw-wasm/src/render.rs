@@ -14,6 +14,7 @@ use fmw_noise::cliffs::catalog::{modified_elevation_interval, CliffControls, Cli
 use fmw_noise::cliffs::catalog::{CLIFF_MAP_COLOR, CLIFF_MARK_BACK_PX, CLIFF_MARK_SIZE_PX};
 use fmw_noise::cliffs::fields::{CliffFieldParams, NauvisCliffFields};
 use fmw_noise::cliffs::placement::{CliffBands, CliffPlacement};
+use fmw_noise::cliffs::standing::StandingCliff;
 use fmw_noise::cliffs::vulcanus_fields::{
     VulcanusCliffFields, VulcanusLavaTiles, VULCANUS_CLIFF_ELEVATION_0,
     VULCANUS_CLIFF_ELEVATION_INTERVAL, VULCANUS_CLIFF_SMOOTHING,
@@ -58,9 +59,10 @@ use fmw_noise::placement::gleba_cliffs::{
     gleba_cliffs, stone_tiles, GlebaCliffControls, GlebaCliffObstacles, GLEBA_CLIFF_COLOR,
 };
 use fmw_noise::placement::nauvis::{
-    columns as nauvis_columns, nauvis_groups, place_chunks, NauvisEntityFields, NauvisGroups,
-    NauvisPlaced, FIRST_RESOURCE, NAUVIS_ENTITY_RING_CHUNKS,
+    columns as nauvis_columns, nauvis_groups, place_chunks_with_cliffs, queue_chunks, CliffApply,
+    NauvisEntityFields, NauvisGroups, NauvisPlaced, FIRST_RESOURCE, NAUVIS_ENTITY_RING_CHUNKS,
 };
+use fmw_noise::placement::nauvis_cliffs::{nauvis_cliffs, NauvisCliffRules, ResourceTiles};
 use fmw_noise::placement::roll::PLACEMENT_MARK_RADIUS_PX;
 use fmw_noise::resources::aquilo_wells::AquiloWell;
 use fmw_noise::resources::fulgora_catalog::{FulgoraScrapPlacement, SCRAP_MAP_COLOR};
@@ -1462,8 +1464,12 @@ const NAUVIS_KEPT_CHUNKS_MAX: i64 = 324;
 /// that places every one of the game's 9,217 resources at its position, and
 /// every fish, rock, tree, spawner and worm but the few that the resources'
 /// tree removal decides with a roll no preview can reproduce (#16, slices 1
-/// to 3). The cliffs, which block entities on a real surface, are not here
-/// yet.
+/// to 3). The cliffs too (#16, slice 4): placed over the same chunks
+/// (their cells one chunk further, for the connection pass, on no extra
+/// tiles), created at the start of each chunk's queue, blocking the rocks,
+/// trees, spawners and worms, and removed by the resources and by the
+/// entities of earlier chunks as a real surface removes them
+/// (`fmw_noise::placement::nauvis_cliffs`).
 struct NauvisRealSurface {
     /// The corrected tiles of the generated area, row-major from `(ox, oy)`.
     tiles: Vec<NauvisTile>,
@@ -1471,6 +1477,8 @@ struct NauvisRealSurface {
     oy: i64,
     aw: i64,
     placed: Vec<NauvisPlaced>,
+    /// The cliffs still standing once every chunk is applied.
+    cliffs: Vec<StandingCliff>,
 }
 
 impl NauvisRealSurface {
@@ -1592,12 +1600,35 @@ impl NauvisRealSurface {
             ores: true,
             enemies: ctx.enemy_controls.size > 0.0,
         });
-        let placed = place_chunks(
-            &sources,
+        let chunks = nauvis_columns(cx, cy);
+        let queues = queue_chunks(&sources, &at, &chunks, &groups);
+        // The cliffs stand before each chunk's entities, so every entity
+        // view places them; and the entities remove some, so the cliffs view
+        // places every entity.
+        let fields = NauvisCliffFields::new(&CliffFieldParams {
+            seed0: ctx.seed0,
+            controls: ctx.cliff_controls,
+            settings: ctx.cliff_settings,
+            segmentation_multiplier: ctx.segmentation_multiplier,
+            water_level: ctx.water_level,
+            starting_positions: ctx.starting_positions.clone(),
+            starting_lake_positions: None,
+        });
+        let queued = nauvis_cliffs(
+            &fields,
+            &ctx.cliff_controls,
+            &ctx.cliff_settings,
             &at,
-            &nauvis_columns(cx, cy),
-            &groups,
+            &ResourceTiles::default(),
+            (cx, cy),
+            NauvisCliffRules::default(),
+        );
+        let (placed, cliffs) = place_chunks_with_cliffs(
+            &queues,
+            &chunks,
             &ctx.starting_positions,
+            &queued,
+            CliffApply::GAME,
         );
         Self {
             tiles,
@@ -1605,6 +1636,24 @@ impl NauvisRealSurface {
             oy,
             aw,
             placed,
+            cliffs,
+        }
+    }
+
+    /// Paint every standing cliff solid in its `map_color` over the tiles of
+    /// its orientation's box AABB, from the fixed table
+    /// (`StandingCliff::footprint`), clipped to the window.
+    fn paint_cliffs(&self, req: &Request, out: &mut [u8]) {
+        let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
+        let (w, h) = (i64::from(req.width), i64::from(req.height));
+        for c in &self.cliffs {
+            let (fx0, fx1, fy0, fy1) = c.footprint();
+            for ty in fy0.max(y0)..=fy1.min(y0 + h - 1) {
+                for tx in fx0.max(x0)..=fx1.min(x0 + w - 1) {
+                    let o = (((ty - y0) * w + (tx - x0)) * 4) as usize;
+                    out[o..o + 3].copy_from_slice(&CLIFF_MAP_COLOR);
+                }
+            }
         }
     }
 
@@ -1693,7 +1742,7 @@ fn render_nauvis(req: &Request, p: &NauvisParams, out: &mut [u8]) {
         && req.height > 0
         && matches!(
             req.view,
-            VIEW_TREES | VIEW_ROCKS | VIEW_ENEMIES | VIEW_RESOURCES | VIEW_ALL
+            VIEW_TREES | VIEW_ROCKS | VIEW_ENEMIES | VIEW_RESOURCES | VIEW_CLIFFS | VIEW_ALL
         ))
     .then(|| NauvisRealSurface::new(req, &ctx, &stack, &catalog));
 
@@ -1749,7 +1798,11 @@ fn render_nauvis(req: &Request, p: &NauvisParams, out: &mut [u8]) {
     // a single-overlay view triggers exactly one of them. `all` is the first
     // request that runs more than one, so it is the first thing that grades the
     // order at all. `paints resources under the obstructions` freezes it.
-    if matches!(req.view, VIEW_CLIFFS | VIEW_ALL) {
+    //
+    // **On a real surface the cliffs paint after the trees' blend** and
+    // before the solid entities, as Gleba's do: a tree's footprint can share a
+    // tile with a cliff's box AABB, and the cliff covers it.
+    if matches!(req.view, VIEW_CLIFFS | VIEW_ALL) && real.is_none() {
         paint_nauvis_cliffs(req, p, out);
     }
     if matches!(req.view, VIEW_TREES | VIEW_ALL) {
@@ -1757,6 +1810,9 @@ fn render_nauvis(req: &Request, p: &NauvisParams, out: &mut [u8]) {
             Some(r) => r.paint(req, out, NauvisPlaced::is_tree),
             None => paint_nauvis_trees(req, &ctx, out),
         }
+    }
+    if let (true, Some(r)) = (matches!(req.view, VIEW_CLIFFS | VIEW_ALL), &real) {
+        r.paint_cliffs(req, out);
     }
     if matches!(req.view, VIEW_RESOURCES | VIEW_ALL) {
         match &real {

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
+import { CLIFF_AABB, CLIFF_COLOR } from "./cliffFootprint";
 import { withDiffArtifacts } from "./diffArtifacts";
 import graded from "./fixtures/oracle-gleba-real-surface-entities.seed123456.json";
 import defaults from "./fixtures/oracle-gleba-real-surface-entities-default.seed123456.json";
@@ -155,36 +156,7 @@ function paintRules(autoplacers: Autoplacer[]) {
 const PLANT_RULES = paintRules(nestArm.autoplacers as Autoplacer[]);
 
 /** `cliff-gleba`'s `map_color`, painted solid. */
-const CLIFF: readonly number[] = [144, 119, 87];
-
-/**
- * Each cliff orientation's box AABB relative to the cell centre, in 1/256
- * tile: left, top, right, bottom. Printed from `GlebaCliff::oriented` and
- * `get_aabb` (`print_footprint_offsets` in `placement/gleba_cliffs.rs`); the
- * cell centres all sit at the same tile fraction, so they are constants.
- */
-const CLIFF_AABB: Record<string, readonly [number, number, number, number]> = {
-  "west-to-east": [-512, -384, 512, 384],
-  "north-to-south": [-256, -512, 256, 512],
-  "east-to-west": [-512, -128, 512, 128],
-  "south-to-north": [-256, -512, 256, 512],
-  "west-to-north": [-896, -767, 256, 383],
-  "north-to-east": [-255, -767, 895, 383],
-  "east-to-south": [-257, -127, 639, 767],
-  "south-to-west": [-639, -128, 255, 766],
-  "west-to-south": [-895, -383, 255, 767],
-  "north-to-west": [-640, -767, 256, 127],
-  "east-to-north": [-255, -767, 639, 127],
-  "south-to-east": [-257, -383, 895, 767],
-  "west-to-none": [-768, -383, 0, 383],
-  "none-to-east": [-1, -383, 767, 383],
-  "east-to-none": [-1, -127, 639, 511],
-  "none-to-west": [-640, -128, 2, 512],
-  "north-to-none": [-255, -639, 511, 127],
-  "none-to-south": [-256, -127, 510, 639],
-  "south-to-none": [-511, -128, 255, 638],
-  "none-to-north": [-511, -639, 255, 127],
-};
+const CLIFF = CLIFF_COLOR;
 
 type EntityFixture = {
   names: string[];

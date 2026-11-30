@@ -490,6 +490,49 @@ fn cascade(live: &mut Live, k: (i64, i64), orientation: u8, no_cascade: bool) {
     }
 }
 
+/// `Entity::forceDestroy` on the cliff in cell `k` of `live` (cell index to
+/// orientation), with `Cliff::destroyEnd`'s self-destroy: a neighbour that
+/// loses its facing end and keeps a smaller box searches that box again, and
+/// destroys itself when `collides(cell, new orientation)` says a non-cliff
+/// entity meets it (#84's destroy trace, 2.0.77 `0x100713344`). Nauvis's ores
+/// remove cliffs after the chunk's trees stand, so a trimmed cliff can land on
+/// a tree (#16, slice 4).
+pub fn force_destroy_checked(
+    live: &mut BTreeMap<(i64, i64), u8>,
+    k: (i64, i64),
+    collides: &mut dyn FnMut((i64, i64), u8) -> bool,
+) {
+    if let Some(&orientation) = live.get(&k) {
+        cascade_checked(live, k, orientation, collides);
+    }
+}
+
+fn cascade_checked(
+    live: &mut Live,
+    k: (i64, i64),
+    orientation: u8,
+    collides: &mut dyn FnMut((i64, i64), u8) -> bool,
+) {
+    let sides = connected_sides(orientation);
+    live.remove(&k);
+    for s in sides {
+        let nk = neighbour_key(k, s);
+        let Some(&theirs) = live.get(&nk) else {
+            continue;
+        };
+        match destroy_end(theirs, opposite_side(s)) {
+            DestroyEnd::Unchanged => (),
+            DestroyEnd::Became(next) => {
+                live.insert(nk, next);
+                if collides(nk, next) {
+                    cascade_checked(live, nk, next, collides);
+                }
+            }
+            DestroyEnd::Destroyed => cascade_checked(live, nk, theirs, collides),
+        }
+    }
+}
+
 fn emit(live: &Live) -> Vec<ConnectedCliffCell> {
     live.iter()
         .map(|(&(cx, cy), &orientation)| {

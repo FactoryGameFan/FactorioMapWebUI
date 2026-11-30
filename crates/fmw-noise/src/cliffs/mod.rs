@@ -18,5 +18,6 @@ pub mod connections;
 pub mod fields;
 pub mod gleba_fields;
 pub mod placement;
+pub mod standing;
 pub mod vulcanus_fields;
 pub mod vulcanus_ore_rejection;
