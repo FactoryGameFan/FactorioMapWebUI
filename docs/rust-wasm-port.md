@@ -2147,6 +2147,188 @@ cliffs off, the `all` view is 67 px off.
 **The module** is 607,818 bytes against `main`'s 593,211 (+14,607): the
 resource fields in the generator, the chunk batch and the tree removal.
 
+### Nauvis cliffs against a real surface (#16, slice 4)
+
+At one tile per pixel on a whole-tile origin, the `cliffs` and `all` views
+draw every cliff a REAL Nauvis surface places, and every entity view places
+them, because they block rocks, trees, spawners and worms. The entities
+destroy cliffs in turn, so the `cliffs` view places every entity too. Over
+the 1024 x 1024 window -512..511 at map seed 123456, with the enemies and
+the resources off, the engine places all 1,077 of the game's cliffs at the
+game's position and orientation, and all 32,909 fish, rocks and trees, and
+nothing else. On the map a player gets it places all 1,067 cliffs, and far
+out (-2048..-1025) all 776 cliffs and all 48,199 entities. Before, the
+`cliffs` view painted a 4 by 4 block at every cell the placement grid gave,
+with no apply step, and blocked nothing. At other zooms it still does.
+
+**The fixtures** are `oracle-nauvis-real-surface-cliffs.seed123456.json`
+(`FMW_ARM=cliffs scripts/probes/nauvis-real-surface-entities`: the trees
+arm with `nauvis_cliff` and the cliff settings at their defaults, with
+`cliff_elevation` and `cliffiness` at 1,536 positions for tier 1) and
+`oracle-nauvis-real-surface-far.seed123456.json` (`FMW_ARM=far`: the
+default arm over the oil arm's window). The default arm already listed its
+cliffs with their orientation. Every cliff is `cliff`, scale 1, so it has
+Gleba's boxes (`create_cliff_data_specification`).
+
+**What a real surface does, and the port with it**
+(`placement::nauvis_cliffs`, `cliffs::standing`, `placement::nauvis`):
+
+- **The fields.** `cliff_elevation_nauvis` and `cliffiness_nauvis` matched
+  `calculate_tile_properties` at 1,536 of 1,536 positions each on the first
+  run, half of them corners of the cliff lattice. The f32 offset chain
+  (#538) and the per-step f32 rollout (#521) had already made them exact.
+- **Placement tests nothing, then `applyCliffs`' tile half and
+  `updateConnections`**, all at once over the chunks and one ring of cells,
+  as Gleba (`apply_cliff_connections`). On Nauvis neither changes a cliff
+  in any of the three windows: `cliffiness_nauvis` closes below an
+  elevation of about 4, so no cliff reaches water at these settings, and
+  the destroy cascades already trim every end `updateConnections` would.
+  Both are stated gaps below.
+- **Then chunk by chunk, with the entities** (`LiveCliffs`, new). At the
+  start of each chunk's queue its cliffs are created:
+  - **`applyCliffs`' entity half.** A cliff whose QUEUED box meets a rock,
+    tree, spawner or worm an earlier chunk placed is created and destroyed,
+    with the cascade. Twice in the far window a big or medium worm of the
+    chunk to the west takes a run of queued cliffs, and another worm then
+    stands where they would have been.
+  - **Blocking.** A rock, tree, spawner or worm whose map-gen box meets a
+    standing cliff's oriented box, touching included, is not placed. A
+    cliff stands for its own chunk and later ones in columns order.
+  - **Resources remove cliffs** (`ResourceEntity::postSetup`,
+    `cliff_removal_probability` 1): every standing cliff whose LIVE box the
+    resource's collision box, widened to whole tiles, reaches goes. The
+    resources come after the trees in the stream, so a removed cliff has
+    already blocked its chunk's trees. That is why Gleba's way, folding the
+    removal into `applyCliffs` with the queued box, is wrong here: it frees
+    those trees and keeps one cliff the game removes.
+  - **`Cliff::destroyEnd`'s self-destroy.** A neighbour trimmed by any of
+    these destroys searches its smaller box again and destroys itself when
+    an entity meets it. Once in the 1024 window: on the coal patch by
+    (-490, -430), (-494, -445.5) is trimmed to `none-to-north` when the coal
+    removes its neighbour, meets a tree-07, and goes, trimming (-494,
+    -449.5) to `none-to-west`, as in the game.
+
+  A cascade that reaches a later chunk's cliff trims it at once, where the
+  game trims it when that chunk's cliffs are created; the two agree on
+  every graded window. `docs/noise/entity-generation-NOTES.md` has each
+  rule with its evidence.
+- **Paint.** Solid `map_color` {144, 119, 87}, after the trees' blend and
+  before the solid entities, as Gleba's, from the fixed footprint table
+  that moved to `cliffs::standing` (`CLIFF_FOOTPRINT_AABB`, shared with
+  Gleba; `test/cliffFootprint.ts` holds the specs' copy).
+- **The rings.** Entities and cliffs over the window's chunks plus one ring,
+  cliff cells one chunk further for the connection pass, and no extra tile
+  ring: a cell past the corrected tiles is destroyed as if on water, more
+  than 28 tiles from the window. Measured: the whole-window replays are the
+  same with zero and one extra tile ring on all three captures, and the
+  `cliffs` view at 128-pixel and `all` at 256-pixel tiles stitch to the
+  whole render byte for byte.
+- **ABI.** Unchanged. `ACCURACY_VIEWS` gains Nauvis `cliffs`.
+
+**Grades.**
+
+| test | what | frozen |
+| --- | --- | --- |
+| `nauvis_cliff_fields_match_the_game` | 2 fields, 1,536 positions, f32 bits | 1,536 each |
+| `nauvis_cliffs_replay_the_real_surface` | four 128 windows: cliffs exact, then entities | (66, 1,075), (12, 1,597 of 1,608, 3 extra: the roll), (21, 374), (27, 1,990) |
+| `nauvis_cliff_replay_controls` | no blocking; no removal; no self-destroy; the fold; no entity half (twice) | see the test |
+| `nauvis_cliffs_whole_window` (ignored, about 5 s release) | a whole window | the table below |
+| `test/wasmNauvisEntityParity.spec.ts` | `cliffs` against the cliffs, far and default arms | 0 px each (12,581, 8,575 and 12,475 cliff pixels) |
+| same | `all` against the same | 0, 0 and 75 px (the roll) |
+| same | `trees` against the cliffs arm | 0 px |
+| same | cliff control at size 0 | the terrain |
+| same | `cliffs` at 128-pixel and `all` at 256-pixel tiles | stitch byte for byte |
+
+**The whole windows** (release), as (cliffs exact, ours, game; entities
+matched, ours, game):
+
+| rule changed | cliffs arm | default arm | far arm |
+| --- | --- | --- | --- |
+| none (the game's) | 1,077 / 1,077 / 1,077; 32,909 / 32,909 / 32,909 | 1,067 / 1,067 / 1,067; 41,915 / 41,921 / 41,947 | 776 / 776 / 776; 48,199 / 48,199 / 48,199 |
+| cliffs block nothing | 1,077; 32,827 / 33,481 | 999 / 1,018; 41,837 / 42,478 | 700 / 719; 48,090 / 48,749 |
+| no entity half | unchanged | unchanged | 774 / 781; 48,197 / 48,197 |
+| no removal | unchanged | 1,065 / 1,077; unchanged | 775 / 791; 48,194 / 48,195 |
+| no self-destroy | unchanged | 1,066 / 1,068; unchanged | unchanged |
+| the fold (Gleba's way) | unchanged | 1,066 / 1,068; 41,911 / 41,922 | unchanged |
+| no tile half | **unchanged** | **unchanged** | **unchanged** |
+| no `updateConnections` | **unchanged** | **unchanged** | **unchanged** |
+
+The default arm's 32 missing and 6 extra entities are the resources'
+tree-removal roll: each of the 30 missing trees is one the engine placed and
+removed at odds below one half, and the other 8 (5 spawners and worms by
+(-358, 323), 3 trees by the coal patch) are what those moved. With the
+cliffs blocking nothing, the default arm scores 41,837 of 41,947 with 641
+extra: `main`'s numbers.
+
+**Planted breaks, each run** (`cargo test -p fmw-noise --release`; the
+replay as in the table above):
+
+| break | what went red |
+| --- | --- |
+| an entity tested with its collision box against the cliffs, not its map-gen box | the replay; the whole windows (32,851 / 33,017; 41,857 / 42,025; 767 / 772 cliffs) |
+| a cliff blocking every chunk's entities, not only later ones | the replay; the far window (774 / 781 cliffs) |
+| the entity half reading the live orientation, not the queued one | **nothing** |
+| the self-destroy test without its chunk gate | **nothing** |
+| the resource's search box not widened to whole tiles | **nothing** |
+| poison | the fields (474 and 0 of 1,536) and the replay |
+| the cliffs painted before the trees' blend, in the module | `all` on the cliffs, far and default arms (492, 405 and 552 px); Fast `all` |
+| a cliff's footprint from its own rounded AABB, not the fixed table, in the module | `cliffs` on all three arms (374, 541 and 368 px), `all`, the Fast seams (249) |
+| the cliffs blocking nothing, in the module | `cliffs`, `all` and `trees` on every arm (the cliffs arm's `trees` 2,077 px) |
+| no entity half, in the module | the far arm's `cliffs` (63 px) and `all` (60 px), Fast far `all` |
+
+The **nothing** rows are gaps in the GRADE, stated rather than hidden. The
+queued and live orientations of a cliff the entity half kills are the same
+in both far cases. A cliff of a later chunk is never trimmed and then
+self-destroyed before its chunk is created in these windows. And the coal
+patch covers its tiles so densely that an ore's own box reaches every cliff
+the widened box does. So are the tile half and `updateConnections` (the
+table above), which stay on as the game's rules.
+
+**Moved, against the map a player gets** (the default arm): measured by the
+same paint rules, the game's cliffs drawn into the expected picture.
+
+| view | High `main` | High this slice | Fast `main` | Fast this slice |
+| --- | ---: | ---: | ---: | ---: |
+| `trees` | 2,130 px | 104 | 2,431 | 416 |
+| `cliffs` | 7,565 | 0 | 7,565 | 150 |
+| `all` | 9,390 | 75 | 9,713 | 544 |
+| `rocks` | 78 | 0 | | |
+| `enemies` | 40 | 40 | | |
+
+Leaving the cliffs out of the expected picture, as slice 3 measured it,
+`main`'s `all` is 17,425 px off. The Fast seam counts on the default
+window moved too: `trees` 1,273 -> 1,278, `rocks` 155 unmoved, `cliffs`
+246 (new). The trees, enemies, resources and oil arms, with the cliffs
+off, do not move, in pixels or in entities.
+
+**What it costs** (the app's own preview, Nauvis at seed 123456, `?dev=1`,
+this branch's production build with `main`'s engine at 99e1625 swapped in
+for the main arm, served statically, headless Chrome with NO DevTools
+client and the app's worker pool on hammond, machine idle; median of 7
+runs interleaved):
+
+| view | High `main` | High this slice | Fast `main` | Fast this slice |
+| --- | ---: | ---: | ---: | ---: |
+| `all` | 958 ms | 961 ms (none) | 513 ms | 521 ms (+2%) |
+| `cliffs` | 461 ms | 964 ms (+109%) | 468 ms | 523 ms (+12%) |
+| `trees` | 953 ms | 962 ms (+1%) | 499 ms | 518 ms (+4%) |
+| `terrain` | 456 ms | 454 ms | 458 ms | 459 ms |
+
+`all` does not move: the old cliff overlay evaluated the cliff fields over
+every cell of the window, and the real-surface pass costs about the same.
+The `cliffs` view at High costs what every other entity view does, because
+it now places every rock, tree, resource, spawner and worm (they remove
+cliffs); before, it read the cliff fields alone. The ranges overlap for
+`all` (952 to 1,038 against 952 to 977) and do not for `cliffs`.
+
+**The module** is 648,605 bytes against `main`'s 607,818: the live
+cliffs, the cascade with the self-destroy and the paint.
+
+**What is left on the map a player gets** is the resources' tree-removal
+roll, which draws from a random generator the whole surface shares and so
+cannot be reproduced by a preview, and what it moves: 75 px in `all` at
+High.
+
 ### Fulgora: the terrain view, graded against a real surface
 
 Fulgora's terrain now matches `get_tile` on a REAL surface at every one of

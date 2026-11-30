@@ -778,6 +778,60 @@ real surface (#16, slice 3, and #584)" has the grades.
   the same generator the tree removal rolls. So the outcome of a tree's roll
   depends even on effects that change nothing else.
 
+## Nauvis (2026-11-29): the cliffs, and what the entities do to them
+
+Graded against `oracle-nauvis-real-surface-cliffs.seed123456.json` (the
+trees arm with the cliffs on), the default arm, and
+`oracle-nauvis-real-surface-far.seed123456.json` (the default map over
+-2048..-1025); the port doc's "Nauvis cliffs against a real surface (#16,
+slice 4)" has the grades.
+
+- **Each chunk's cliffs are created at the start of its own apply**, before
+  its entities, and the entities then act on them in three ways. Gleba's
+  windows needed only the first; Nauvis's need all three.
+  1. **Blocking.** A rock, tree, spawner or worm whose map-gen box meets a
+     standing cliff's oriented box (touching counts) is not placed. Only
+     cliffs of the entity's own chunk and earlier ones in columns order
+     stand by then. MEASURED: with the cliffs blocking nothing, the cliffs
+     arm's whole window matches 32,827 of 32,909 entities with 654 extra;
+     with them, 32,909 of 32,909.
+  2. **`applyCliffs`' entity half.** A chunk's queued cliff whose QUEUED box
+     meets an entity an earlier chunk placed is created and then destroyed,
+     with the usual cascade (`Surface::wouldCollide`, known from #406 on
+     Vulcanus). MEASURED twice in the far window: a big worm of chunk
+     (-54, -63) at (-1696.19, -1986.31) takes the queued cliffs of chunk
+     (-53, -63) by (-1694, -1987.5), and a second big worm then stands
+     where they would have been; a medium worm by (-1374, -1145) does the
+     same. Without this rule the far window places 781 cliffs for the
+     game's 776 and misses those two worms. Reading the LIVE orientation
+     instead of the queued one changes nothing in any window (a gap).
+  3. **`ResourceEntity::postSetup` removes cliffs**
+     (`cliff_removal_probability` 1 for every resource): every standing
+     cliff whose LIVE oriented box the resource's collision box, widened to
+     whole tiles, reaches is destroyed. The resources come after the trees
+     in each chunk's stream, so a cliff an ore removes has already blocked
+     that chunk's trees. MEASURED on the coal patch by (-490, -430), the only
+     place in the 1024 window where a resource reaches a cliff: 10 cliffs
+     removed and 2 trimmed, all exact.
+- **`Cliff::destroyEnd`'s self-destroy is live on Nauvis.** A neighbour that
+  loses an end to any of these destroys keeps a smaller box, searches it
+  again, and destroys itself when a non-cliff entity meets it (#84's
+  destroy trace). MEASURED once: on the coal patch, the cliff at (-494,
+  -445.5) is trimmed to `none-to-north` when the coal removes its southern
+  neighbour; the trimmed box meets a tree-07 at (-496.25, -445.56) that the
+  full box did not, so it goes, and (-494, -449.5) is trimmed to
+  `none-to-west`, as in the game. Folding the removal into `applyCliffs`
+  with the queued box, as Gleba's stone is, keeps that cliff and misplaces
+  the trees around the removed run.
+- **Neither the tile half nor `updateConnections` changes a cliff in any of
+  the three windows.** `cliffiness_nauvis` closes below an elevation of
+  about 4 (`elevation_cliffiness`), so no Nauvis cliff reaches water at
+  these settings, and the destroy cascades already trim every end
+  `updateConnections` would. Both stay on as the game's rules.
+- **A cascade that reaches a cliff of a later chunk trims it at once**, where
+  the game trims it when that chunk's cliffs are created (that cliff does
+  not exist yet). The two agree in every graded window.
+
 ## What `generate.rs` does not port, and why each is unreachable today
 
 - **`placement_density`.** The attempt count per tile. No entity prototype

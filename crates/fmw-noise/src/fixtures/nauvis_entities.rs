@@ -13,6 +13,9 @@
 
 use super::{count_exact_bits, load_captured_at};
 use crate::at::At;
+use crate::cliffs::catalog::{CliffControls, CliffSettings};
+use crate::cliffs::fields::{CliffFieldParams, NauvisCliffFields};
+use crate::cliffs::standing::StandingCliff;
 use crate::distance_from_nearest_point::Point;
 use crate::enemies::autoplace::NauvisEnemyFields;
 use crate::enemies::catalog::DEFAULT_STARTING_AREA_RADIUS;
@@ -21,10 +24,12 @@ use crate::expressions::nauvis_climate::{Aux, AuxParams};
 use crate::expressions::nauvis_stack::{NauvisCtx, NauvisStack};
 use crate::placement::generate::{Positioning, FIXED_ONE};
 use crate::placement::nauvis::{
-    apply_with_odds, collision_box, columns, nauvis_groups, queue_chunks, rows, Apply,
-    NauvisEntityFields, NauvisGroups, NauvisPlaced, CRUDE_OIL, FIRST_ENEMY, FIRST_RESOURCE,
-    FIRST_TREE, FISH, NAUVIS_AUTOPLACERS, NAUVIS_ENTITY_NAMES, NAUVIS_GROUPS, STONE,
+    apply_with_cliffs, collision_box, columns, nauvis_groups, placed_resources, queue_chunks, rows,
+    Apply, CliffApply, NauvisEntityFields, NauvisGroups, NauvisPlaced, CRUDE_OIL, FIRST_ENEMY,
+    FIRST_RESOURCE, FIRST_TREE, FISH, NAUVIS_AUTOPLACERS, NAUVIS_ENTITY_NAMES, NAUVIS_GROUPS,
+    STONE,
 };
+use crate::placement::nauvis_cliffs::{nauvis_cliffs, NauvisCliffRules, ResourceTiles};
 use crate::resources::nauvis_entities::{NauvisResourceFields, NauvisResourceInputs};
 use crate::resources::resource_math::ResourceControlLevers;
 use crate::rocks::field::{NauvisRockFields, RockFieldParams};
@@ -402,6 +407,7 @@ pub(super) struct Replay {
     rocks: NauvisRockFields,
     enemy: EnemyBaseField,
     resources: NauvisResourceFields,
+    cliffs: NauvisCliffFields,
 }
 
 impl Replay {
@@ -419,7 +425,13 @@ impl Replay {
                 segmentation_multiplier: 1.0,
                 water_level: 0.0,
             }),
+            cliffs: NauvisCliffFields::new(&CliffFieldParams::defaults(SEED)),
         }
+    }
+
+    /// The cliff fields, the default map's.
+    pub(super) fn cliff_fields(&self) -> &NauvisCliffFields {
+        &self.cliffs
     }
 
     /// The enemy-base field, the default map's.
@@ -436,11 +448,29 @@ impl Replay {
         y: (i64, i64),
         case: Case,
     ) -> Vec<(NauvisPlaced, bool, f64)> {
+        self.place_all(x, y, case).0
+    }
+
+    /// [`Replay::place_with_odds`], and the cliffs kept over the same
+    /// chunks when `case.cliffs` places them (every one, not only the
+    /// window's).
+    pub(super) fn place_all(
+        &self,
+        x: (i64, i64),
+        y: (i64, i64),
+        case: Case,
+    ) -> (Vec<(NauvisPlaced, bool, f64)>, Vec<StandingCliff>) {
         let ring = case.ring;
         let cx = (x.0.div_euclid(32) - ring, (x.1 - 1).div_euclid(32) + ring);
         let cy = (y.0.div_euclid(32) - ring, (y.1 - 1).div_euclid(32) + ring);
-        let (ox, oy) = (cx.0 * 32, cy.0 * 32);
-        let (w, h) = ((cx.1 - cx.0 + 1) * 32, (cy.1 - cy.0 + 1) * 32);
+        // The cliff cells are placed one chunk past the kept ones, on
+        // corrected tiles there too.
+        let tr = i64::from(case.cliffs.is_some()) * case.cliff_tile_ring;
+        let (ox, oy) = ((cx.0 - tr) * 32, (cy.0 - tr) * 32);
+        let (w, h) = (
+            (cx.1 - cx.0 + 1 + 2 * tr) * 32,
+            (cy.1 - cy.0 + 1 + 2 * tr) * 32,
+        );
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let tiles: Vec<NauvisTile> = if case.raw {
             (oy..oy + h)
@@ -487,10 +517,36 @@ impl Replay {
             .filter(|g| !(case.no_fish && g[0] == FISH))
             .collect();
         let queues = queue_chunks(&sources, &at, &chunks, &groups);
-        apply_with_odds(&queues, case.rule, &[Point { x: 0.0, y: 0.0 }])
-            .into_iter()
-            .filter(|(p, _, _)| inside(p.x, p.y, x, y))
-            .collect()
+        let cliffs = case.cliffs.map_or_else(Vec::new, |rules| {
+            let resources = if rules.fold_removal {
+                ResourceTiles::new(&placed_resources(&queues))
+            } else {
+                ResourceTiles::default()
+            };
+            nauvis_cliffs(
+                &self.cliffs,
+                &CliffControls::defaults(),
+                &CliffSettings::defaults(),
+                &at,
+                &resources,
+                (cx, cy),
+                rules,
+            )
+        });
+        let (placed, left) = apply_with_cliffs(
+            &queues,
+            &chunks,
+            case.rule,
+            &[Point { x: 0.0, y: 0.0 }],
+            case.cliffs.map(|_| (&cliffs[..], case.cliff_apply)),
+        );
+        (
+            placed
+                .into_iter()
+                .filter(|(p, _, _)| inside(p.x, p.y, x, y))
+                .collect(),
+            left,
+        )
     }
 
     /// Our entities over a window: the window's chunks plus `case.ring`
@@ -526,6 +582,13 @@ pub(super) struct Case {
     /// resource probability is 0, as with every resource at size 0: the
     /// trees and enemies arms.
     pub(super) resources: bool,
+    /// The cliffs, under these rules; `None` for an arm with them off.
+    pub(super) cliffs: Option<NauvisCliffRules>,
+    /// How the entity apply step treats the cliffs.
+    pub(super) cliff_apply: CliffApply,
+    /// How many chunks past the entity chunks the tiles are corrected when
+    /// the cliffs are on.
+    pub(super) cliff_tile_ring: i64,
 }
 
 impl Case {
@@ -545,6 +608,9 @@ impl Case {
             enemies: false,
         },
         resources: false,
+        cliffs: None,
+        cliff_apply: CliffApply::GAME,
+        cliff_tile_ring: 1,
     };
 }
 

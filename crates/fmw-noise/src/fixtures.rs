@@ -12975,3 +12975,6 @@ mod nauvis_entities;
 
 // Nauvis (#16, slice 3, and #584): the resources against a real surface.
 mod nauvis_resources;
+
+// Nauvis (#16, slice 4): the cliffs against a real surface.
+mod nauvis_cliffs;

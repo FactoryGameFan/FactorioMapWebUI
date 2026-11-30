@@ -53,8 +53,10 @@ const INSTALL = {
 };
 
 const ARM = process.env.FMW_ARM ?? "trees";
-if (!["trees", "enemies", "default", "resources", "oil"].includes(ARM)) {
-  throw new Error(`FMW_ARM must be trees, enemies, default, resources or oil, not ${ARM}`);
+if (!["trees", "enemies", "default", "resources", "oil", "cliffs", "far"].includes(ARM)) {
+  throw new Error(
+    `FMW_ARM must be trees, enemies, default, resources, oil, cliffs or far, not ${ARM}`,
+  );
 }
 /**
  * Scratch switches for #584's open question, never used for a fixture:
@@ -80,6 +82,8 @@ const OUT =
       default: "oracle-nauvis-real-surface-entities-default.seed123456.json",
       resources: "oracle-nauvis-real-surface-resources.seed123456.json",
       oil: "oracle-nauvis-real-surface-oil.seed123456.json",
+      cliffs: "oracle-nauvis-real-surface-cliffs.seed123456.json",
+      far: "oracle-nauvis-real-surface-far.seed123456.json",
     }[ARM] as string,
   );
 
@@ -90,7 +94,7 @@ const MAP_SEED = 123456;
  * crude-oil wells (26, #584), past every worm's distance threshold and the
  * resources' tree-removal distance.
  */
-const X0 = ARM === "oil" ? -2048 : -512;
+const X0 = ARM === "oil" || ARM === "far" ? -2048 : -512;
 const SIDE = 1024;
 const MARGIN_CHUNKS = 2;
 /**
@@ -140,6 +144,8 @@ const GRADED: readonly string[] = {
   default: ["fish", ...ROCKS, ...TREES, ...RESOURCES, ...ENEMIES, "cliff"],
   resources: ["fish", ...ROCKS, ...TREES, ...RESOURCES, ...ENEMIES],
   oil: ["fish", ...ROCKS, ...TREES, ...RESOURCES, ...ENEMIES],
+  cliffs: ["fish", ...ROCKS, ...TREES, "cliff"],
+  far: ["fish", ...ROCKS, ...TREES, ...RESOURCES, ...ENEMIES, "cliff"],
 }[ARM] as string[];
 /** Controls an arm turns off: everything that places something it does not grade. */
 const OFF: readonly string[] = {
@@ -148,6 +154,8 @@ const OFF: readonly string[] = {
   default: [],
   resources: ["nauvis_cliff"],
   oil: ["nauvis_cliff"],
+  cliffs: ["enemy-base", ...RESOURCES],
+  far: [],
 }[ARM] as string[];
 /**
  * Entities the census may hold that no arm lists: each crude-oil well's
@@ -157,7 +165,9 @@ const IGNORED: readonly string[] = ["aquilo-tiles-inner-explosion", "aquilo-tile
 /** Whether a resource's entry carries its `amount` as a fourth element. */
 const AMOUNTS = ARM === "resources" || ARM === "oil";
 /** Whether the arm turns the cliffs off with the cliff richness too. */
-const NO_CLIFFS = ARM !== "default";
+const NO_CLIFFS = !["default", "cliffs", "far"].includes(ARM);
+/** Whether the arm lists cliffs, each with its orientation as an index. */
+const CLIFFS = ["default", "cliffs", "far"].includes(ARM);
 
 /**
  * The fields the `trees` arm reads for tier 1, by property name: each
@@ -197,6 +207,34 @@ const ENEMY_FIELDS: readonly string[] = [
  * about 2,584, for the default starting area), and where the field is above 0.
  */
 const ENEMY_DISTANCE_QUOTAS: readonly number[] = [600, 1700, 2700];
+
+/**
+ * The fields the `cliffs` arm reads for tier 1: the two the cliff generator
+ * samples at its corner lattice.
+ */
+const CLIFF_FIELDS: readonly string[] = ["cliff_elevation", "cliffiness"];
+/**
+ * The `cliffs` arm's lattice pool: corners (4 i, 4 j + 0.5) of the cliff
+ * grid inside the window, where the generator samples both fields.
+ */
+const LATTICE_POOL = 16384;
+
+/** Corners of the cliff lattice inside the window, from a fixed LCG. */
+function latticePool(seed: number, count: number): [number, number][] {
+  let s = seed;
+  const next = () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  const out: [number, number][] = [];
+  const cells = SIDE / 4;
+  while (out.length < count) {
+    const i = Math.floor(next() * cells) + X0 / 4;
+    const j = Math.floor(next() * cells) + X0 / 4;
+    out.push([4 * i, 4 * j + 0.5]);
+  }
+  return out;
+}
 
 /**
  * Field positions on the 1/256 grid, a fixed pool within POOL_RADIUS tiles.
@@ -239,7 +277,7 @@ local AMOUNTS = ${String(AMOUNTS)}
 local OIL_TILES = ${String(OIL_TILES)}
 local OFF = helpers.json_to_table([==[${JSON.stringify(OFF)}]==])
 local GRADED = helpers.json_to_table([==[${JSON.stringify(GRADED)}]==])
-local FIELDS = helpers.json_to_table([==[${JSON.stringify(ARM === "enemies" ? ENEMY_FIELDS : FIELDS)}]==])
+local FIELDS = helpers.json_to_table([==[${JSON.stringify(ARM === "enemies" ? ENEMY_FIELDS : ARM === "cliffs" ? CLIFF_FIELDS : FIELDS)}]==])
 local POSITIONS = helpers.json_to_table([==[${JSON.stringify(positions.map(([x, y]) => ({ x, y })))}]==])
 
 local function layers(mask)
@@ -294,7 +332,7 @@ script.on_init(function()
 
   -- Fields first, before any chunk exists: calculate_tile_properties needs none.
   local fields = {}
-  if ARM ~= "default" then
+  if ARM ~= "default" and ARM ~= "far" then
     local got = s.calculate_tile_properties(FIELDS, POSITIONS)
     for _, n in ipairs(FIELDS) do
       local v = got[n]
@@ -506,7 +544,10 @@ function f32Hex(v: number | string): string {
   return new Uint32Array(f.buffer)[0].toString(16).padStart(8, "0");
 }
 
-const scout = [...pool(0x9e3779b9, POOL, POOL_RADIUS), ...pool(0x85ebca6b, DRY_POOL, DRY_RADIUS)];
+const scout =
+  ARM === "cliffs"
+    ? [...pool(0x9e3779b9, QUOTA, POOL_RADIUS), ...latticePool(0x2545f491, LATTICE_POOL)]
+    : [...pool(0x9e3779b9, POOL, POOL_RADIUS), ...pool(0x85ebca6b, DRY_POOL, DRY_RADIUS)];
 const { dump, buildLine } = await capture(scout);
 
 /** The first `quota` indices below `n`, in order, not yet taken, that pass `ok`. */
@@ -534,8 +575,10 @@ if (dump.surfaceSeed !== MAP_SEED) throw new Error(`surface seed ${String(dump.s
 for (const n of OFF) {
   if (dump.controls[n]?.size !== 0) throw new Error(`control ${n} read back non-zero`);
 }
-if (NO_CLIFFS) {
-  if (dump.cliffSettings.richness !== 0) throw new Error("cliff richness read back non-zero");
+if (NO_CLIFFS && dump.cliffSettings.richness !== 0) {
+  throw new Error("cliff richness read back non-zero");
+}
+if (ARM !== "default" && ARM !== "far") {
   const others = Object.keys(dump.census).filter(
     (n) => !GRADED.includes(n) && !IGNORED.includes(n),
   );
@@ -615,6 +658,30 @@ function enemyFieldBlock(): Record<string, unknown> {
   };
 }
 
+/**
+ * The `cliffs` arm's tier-1 positions: 512 anywhere within 600 tiles, then
+ * 512 corners of the cliff lattice anywhere in the window, then 512 more
+ * corners where `cliffiness` is above 0 (the gate is open).
+ */
+function cliffFieldBlock(): Record<string, unknown> {
+  const f = dump.fields as Record<string, (number | string)[]>;
+  for (const n of CLIFF_FIELDS) {
+    if (f[n] === undefined) throw new Error(`field ${n} did not come back`);
+  }
+  const taken = new Set<number>();
+  const kept = takeFirst(QUOTA, taken, () => true, QUOTA);
+  kept.push(...takeFirst(scout.length, taken, (i) => i >= QUOTA, QUOTA));
+  const open = takeFirst(scout.length, taken, (i) => positive(f["cliffiness"], i), QUOTA);
+  if (open.length < QUOTA) throw new Error(`only ${String(open.length)} open corners`);
+  kept.push(...open);
+  return {
+    positions: kept.map((i) => scout[i]),
+    fields: Object.fromEntries(
+      CLIFF_FIELDS.map((n) => [n, kept.map((i) => f32Hex((f[n] as (number | string)[])[i]))]),
+    ),
+  };
+}
+
 function fieldBlock(): Record<string, unknown> {
   const f = dump.fields as Record<string, (number | string)[]>;
   const taken = new Set<number>();
@@ -659,6 +726,9 @@ const fixture = {
       "Every autoplaced entity on a REAL Nauvis surface with every control at its default (the map a player gets), otherwise as the trees arm: fish, rocks, trees, resources, spawners, worms and cliffs. Each cliff carries a fourth element, an index into orientations (LuaEntity.cliff_orientation). Written by FMW_ARM=default scripts/probes/nauvis-real-surface-entities/capture.ts.",
     resources:
       "The fish, rocks, trees, six resources, spawners and worms on a REAL Nauvis surface with nauvis_cliff at size 0 and cliff richness 0, every other control at its default, otherwise as the trees arm. Each resource carries a fourth element, its amount (LuaEntity.amount). The census also counts each crude-oil well's two aquilo-tiles explosions, which are not listed. Written by FMW_ARM=resources scripts/probes/nauvis-real-surface-entities/capture.ts.",
+    cliffs:
+      "The fish, the three rocks, the twenty trees and the cliffs on a REAL Nauvis surface with enemy-base and the six resource controls at size 0, nauvis_cliff and the cliff settings at their defaults, otherwise as the trees arm. Each cliff carries a fourth element, an index into orientations (LuaEntity.cliff_orientation). Fields are calculate_tile_properties at positions (512 anywhere within 600 tiles, then 512 corners (4 i, 4 j + 0.5) of the cliff lattice in the window, then 512 more where cliffiness is above 0), as f32 hex bits. Written by FMW_ARM=cliffs scripts/probes/nauvis-real-surface-entities/capture.ts.",
+    far: "The default arm (every control at its default, every autoplaced entity listed, each cliff with its orientation index) over the window -2048..-1025 on both axes, the oil arm's window, where the crude-oil wells and the far ores can meet the cliffs. Written by FMW_ARM=far scripts/probes/nauvis-real-surface-entities/capture.ts.",
     oil: "The resources arm over the window -2048..-1025 on both axes, the one of six 1024 windows with the most crude-oil wells (#584), past every worm's distance threshold and the resources' tree_removal_max_distance. Written by FMW_ARM=oil scripts/probes/nauvis-real-surface-entities/capture.ts.",
   }[ARM],
   buildLine,
@@ -673,10 +743,16 @@ const fixture = {
   census: dump.census,
   counts,
   names,
-  ...(ARM === "default" ? { orientations } : {}),
+  ...(CLIFFS ? { orientations } : {}),
   autoplacers: dump.autoplacers,
   tiles: dump.tiles,
-  ...(ARM === "trees" ? fieldBlock() : ARM === "enemies" ? enemyFieldBlock() : {}),
+  ...(ARM === "trees"
+    ? fieldBlock()
+    : ARM === "enemies"
+      ? enemyFieldBlock()
+      : ARM === "cliffs"
+        ? cliffFieldBlock()
+        : {}),
   ...(OIL_TILES ? { oilTiles: dump.oilTiles ?? [] } : {}),
   entities,
 };

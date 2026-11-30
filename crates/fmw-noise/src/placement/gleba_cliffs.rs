@@ -21,18 +21,18 @@
 //! Steps 1 to 3 place all 2,484 cliffs of the 1024 window at the game's
 //! position and orientation, and nothing else.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::at::At;
-use crate::cliffs::collision::{
-    box_collide, get_aabb, placed_box, rotation_word, tile_collides, FixedBox, NO_ROTATION,
-};
+use crate::cliffs::collision::{get_aabb, placed_box, rotation_word, tile_collides};
 use crate::cliffs::connections::{apply_cliff_connections, ApplyCollision, CliffConnectionOptions};
 use crate::cliffs::gleba_fields::{
     GlebaCliffFields, GLEBA_CLIFF_ELEVATION_0, GLEBA_CLIFF_ELEVATION_INTERVAL,
     GLEBA_CLIFF_RICHNESS, GLEBA_CLIFF_SMOOTHING,
 };
 use crate::cliffs::placement::{CliffBands, CliffPlacement, TileCollision};
+use crate::cliffs::standing::CliffObstacles;
+pub use crate::cliffs::standing::{StandingCliff as GlebaCliff, CLIFF_FOOTPRINT_AABB};
 use crate::cliffs::vulcanus_ore_rejection::reaches_an_occupied_tile;
 use crate::eval::math::f32r;
 use crate::expressions::gleba_stack::{GlebaStack, KeptInputs};
@@ -70,83 +70,6 @@ impl Default for GlebaCliffControls {
             frequency: 1.0,
             continuity: 1.0,
         }
-    }
-}
-
-/// Each orientation's oriented-box AABB relative to the cell centre, in
-/// 1/256 tile (left, top, right, bottom), as `get_aabb` gives it at the cell
-/// centred on (2, 2.5). `tests::the_footprint_table_is_the_geometry_at_the_reference_cell`
-/// pins it; `test/wasmGlebaEntityParity.spec.ts` carries the same table.
-pub const CLIFF_FOOTPRINT_AABB: [[i32; 4]; 20] = [
-    [-512, -384, 512, 384],
-    [-256, -512, 256, 512],
-    [-512, -128, 512, 128],
-    [-256, -512, 256, 512],
-    [-896, -767, 256, 383],
-    [-255, -767, 895, 383],
-    [-257, -127, 639, 767],
-    [-639, -128, 255, 766],
-    [-895, -383, 255, 767],
-    [-640, -767, 256, 127],
-    [-255, -767, 639, 127],
-    [-257, -383, 895, 767],
-    [-768, -383, 0, 383],
-    [-1, -383, 767, 383],
-    [-1, -127, 639, 511],
-    [-640, -128, 2, 512],
-    [-255, -639, 511, 127],
-    [-256, -127, 510, 639],
-    [-511, -128, 255, 638],
-    [-511, -639, 255, 127],
-];
-
-/// One cliff a real surface keeps.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct GlebaCliff {
-    pub x: f64,
-    pub y: f64,
-    pub orientation: u8,
-}
-
-impl GlebaCliff {
-    /// The chunk the cliff's position is in.
-    #[must_use]
-    pub fn chunk(&self) -> (i64, i64) {
-        #[allow(clippy::cast_possible_truncation)]
-        let (tx, ty) = (self.x.floor() as i64, self.y.floor() as i64);
-        (tx.div_euclid(32), ty.div_euclid(32))
-    }
-
-    /// The oriented box and its rotation word.
-    #[must_use]
-    pub fn oriented(&self) -> (FixedBox, crate::cliffs::collision::RotationWord) {
-        (
-            placed_box(self.orientation, self.x, self.y),
-            rotation_word(self.orientation),
-        )
-    }
-
-    /// The tiles a map paints for it: those under its orientation's box
-    /// AABB, `floor` of the low edge to `ceil(high) - 1`, from
-    /// [`CLIFF_FOOTPRINT_AABB`]. Returns (x0, x1, y0, y1).
-    ///
-    /// A drawing rule, not the collision geometry: the rotated box's AABB is
-    /// rounded in fixed point at the cliff's absolute position, so it moves
-    /// by a 1/256 tile from cell to cell and can cross a tile line. Painting
-    /// from one fixed table keeps the picture the same for every cell, so a
-    /// spec can draw the game's own cliffs by the same rule.
-    #[must_use]
-    pub fn footprint(&self) -> (i64, i64, i64, i64) {
-        let o = CLIFF_FOOTPRINT_AABB[usize::from(self.orientation)];
-        #[allow(clippy::cast_possible_truncation)]
-        let (px, py) = ((self.x * 256.0) as i64, (self.y * 256.0) as i64);
-        let f = |v: i64| v.div_euclid(256);
-        (
-            f(px + i64::from(o[0])),
-            f(px + i64::from(o[2]) - 1),
-            f(py + i64::from(o[1])),
-            f(py + i64::from(o[3]) - 1),
-        )
     }
 }
 
@@ -333,83 +256,17 @@ pub fn gleba_cliffs_with(
 /// cliff of its own chunk or an earlier one in columns order (a later
 /// chunk's cliffs are not on the surface yet), whose oriented box meets the
 /// entity's box, when their layers meet.
-pub struct GlebaCliffObstacles {
-    by_tile: BTreeMap<(i64, i64), Vec<GlebaCliff>>,
-}
+pub struct GlebaCliffObstacles(CliffObstacles);
 
 impl GlebaCliffObstacles {
     #[must_use]
     pub fn new(cliffs: &[GlebaCliff]) -> Self {
-        let mut by_tile: BTreeMap<(i64, i64), Vec<GlebaCliff>> = BTreeMap::new();
-        for c in cliffs {
-            #[allow(clippy::cast_possible_truncation)]
-            by_tile
-                .entry((c.x.floor() as i64, c.y.floor() as i64))
-                .or_default()
-                .push(*c);
-        }
-        Self { by_tile }
+        Self(CliffObstacles::new(cliffs))
     }
 }
 
 impl Obstacles for GlebaCliffObstacles {
     fn blocks(&self, layers: u32, b: [i64; 4], chunk: (i64, i64)) -> bool {
-        if layers & CLIFF_LAYERS == 0 {
-            return false;
-        }
-        #[allow(clippy::cast_possible_truncation)]
-        let eb: FixedBox = [b[0] as i32, b[1] as i32, b[2] as i32, b[3] as i32];
-        // A cliff's box reaches 3.5 tiles from its position
-        // (`CLIFF_FOOTPRINT_AABB`: 896/256 at the most), so a cliff that can
-        // meet the entity's box has its position's tile within four tiles of
-        // that box's edges.
-        let (tx0, tx1) = (b[0].div_euclid(256) - 4, b[2].div_euclid(256) + 4);
-        let (ty0, ty1) = (b[1].div_euclid(256) - 4, b[3].div_euclid(256) + 4);
-        for ty in ty0..=ty1 {
-            for tx in tx0..=tx1 {
-                let Some(list) = self.by_tile.get(&(tx, ty)) else {
-                    continue;
-                };
-                for c in list {
-                    let (k, kc) = (c.chunk(), chunk);
-                    // Tuples compare x first, then y: columns order (#589).
-                    if k > kc {
-                        continue;
-                    }
-                    let (cb, rot) = c.oriented();
-                    if box_collide(&cb, rot, &eb, NO_ROTATION) {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::cliffs::catalog::CLIFF_ORIENTATION_NAMES;
-
-    /// The footprint table is the oriented boxes' AABBs at the reference
-    /// cell (2, 2.5), so it describes the real geometry there.
-    #[test]
-    fn the_footprint_table_is_the_geometry_at_the_reference_cell() {
-        for (o, name) in CLIFF_ORIENTATION_NAMES.iter().enumerate() {
-            #[allow(clippy::cast_possible_truncation)]
-            let c = GlebaCliff {
-                x: 2.0,
-                y: 2.5,
-                orientation: o as u8,
-            };
-            let (b, rot) = c.oriented();
-            let a = get_aabb(&b, rot);
-            assert_eq!(
-                [a[0] - 512, a[1] - 640, a[2] - 512, a[3] - 640],
-                CLIFF_FOOTPRINT_AABB[o],
-                "{name}"
-            );
-        }
+        layers & CLIFF_LAYERS != 0 && self.0.meets(b, chunk)
     }
 }

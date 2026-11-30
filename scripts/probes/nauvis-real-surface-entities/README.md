@@ -1,9 +1,10 @@
 # nauvis-real-surface-entities
 
 Captures every autoplaced entity on a real Nauvis surface over the app's
-default window, tiles -512..511 at map seed 123456 (the `oil` arm: a window
-farther out). The engine's Nauvis `trees`, `rocks`, `enemies`, `resources`
-and `all` views are graded against it (#16, #584).
+default window, tiles -512..511 at map seed 123456 (the `oil` and `far`
+arms: a window farther out). The engine's Nauvis `trees`, `rocks`,
+`enemies`, `resources`, `cliffs` and `all` views are graded against it
+(#16, #584).
 
 ```bash
 node --experimental-strip-types scripts/probes/nauvis-real-surface-entities/capture.ts
@@ -11,6 +12,8 @@ FMW_ARM=enemies node --experimental-strip-types scripts/probes/nauvis-real-surfa
 FMW_ARM=default node --experimental-strip-types scripts/probes/nauvis-real-surface-entities/capture.ts
 FMW_ARM=resources node --experimental-strip-types scripts/probes/nauvis-real-surface-entities/capture.ts
 FMW_ARM=oil node --experimental-strip-types scripts/probes/nauvis-real-surface-entities/capture.ts
+FMW_ARM=cliffs node --experimental-strip-types scripts/probes/nauvis-real-surface-entities/capture.ts
+FMW_ARM=far node --experimental-strip-types scripts/probes/nauvis-real-surface-entities/capture.ts
 ```
 
 Run it from the repository root. Each arm takes about 20 seconds and runs
@@ -62,6 +65,16 @@ Factorio 2.1.23 once through `factorio-oracle`, with `--factorio` and
   -2048..-1025, the one of six 1024 windows with the most crude-oil wells
   (26). It is past every worm's distance threshold and past the 1,024 tiles
   within which a resource removes trees.
+- `cliffs` writes `...-cliffs.seed123456.json` (#16, slice 4): the trees arm
+  with `nauvis_cliff` and the cliff settings back at their defaults, so the
+  fish, rocks, trees and cliffs remain, each cliff with its orientation. It
+  reads `cliff_elevation` and `cliffiness` with `calculate_tile_properties`
+  at 1,536 positions for tier 1: 512 anywhere within 600 tiles, 512 corners
+  `(4 i, 4 j + 0.5)` of the cliff lattice in the window, and 512 more
+  corners where `cliffiness` is above 0.
+- `far` writes `...-far.seed123456.json`: the `default` arm over the `oil`
+  arm's window, -2048..-1025, where the wells, the far ores and the bigger
+  spawners and worms meet the cliffs, and no resource removes a tree.
 
 Two scratch switches answer #584's question about the wells' tile effect and
 never write a fixture (they refuse to run without `FMW_OUT`):
@@ -119,4 +132,13 @@ stage.
   a success at the game's own probability 0.3849 (read with
   `calculate_tile_properties`), and its richness is 0.3849: the game has no
   ore there.
+- **Cliffs arm, in the window:** the trees arm's 549 fish, 809 rocks (7
+  fewer), 29,585 trees (2,531 fewer: the cliffs block them) and 1,077
+  cliffs. The default arm has 10 cliffs fewer and 2 trimmed, all on the coal
+  patch by (-490, -430): the ores remove them. The engine places all of it
+  (`crates/fmw-noise/src/fixtures/nauvis_cliffs.rs`).
+- **Far arm, in the window:** 776 cliffs among 48,199 entities: 550 fewer
+  than the oil arm (rocks, trees, 16 biter spawners, 10 big and 5 medium
+  worms), where the cliffs block them. Twice a worm of an earlier chunk
+  destroys a later chunk's cliffs. The engine places all of it.
 - **Re-running any arm wrote a byte-identical file** (`cmp`).
