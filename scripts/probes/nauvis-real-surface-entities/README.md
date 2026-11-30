@@ -133,7 +133,7 @@ stage.
   `calculate_tile_properties`), and its richness is 0.3849: the game has no
   ore there.
 - **Cliffs arm, in the window:** the trees arm's 549 fish, 809 rocks (7
-  fewer), 29,585 trees (2,531 fewer: the cliffs block them) and 1,077
+  fewer), 31,551 trees (565 fewer: the cliffs block them) and 1,077
   cliffs. The default arm has 10 cliffs fewer and 2 trimmed, all on the coal
   patch by (-490, -430): the ores remove them. The engine places all of it
   (`crates/fmw-noise/src/fixtures/nauvis_cliffs.rs`).

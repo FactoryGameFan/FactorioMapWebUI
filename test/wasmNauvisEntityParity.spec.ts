@@ -532,7 +532,7 @@ describe("Nauvis cliffs against a real surface", () => {
       ours,
       0,
     );
-    // The cliffs take 2,531 of the trees arm's trees.
+    // The cliffs take 565 of the trees arm's trees.
     expect(differing(ours, await render(TREES_WINDOW))).toBe(2077);
   }, 300000);
 
