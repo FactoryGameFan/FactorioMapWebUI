@@ -6,7 +6,8 @@
  *
  * Run from the repository root. Read `README.md` beside this file for what it
  * found. It writes `test/fixtures/oracle-gleba-towers.json` (`FMW_OUT` writes
- * somewhere else; `FMW_ARMS=default,seed2` runs only those arms).
+ * somewhere else; `FMW_ARMS=default,seed2` runs only those arms, and then
+ * `FMW_OUT` is required).
  *
  * ## What it does, per arm
  *
@@ -68,7 +69,7 @@ const INSTALL = {
   version: "2.1.23",
 };
 const BIN = join(INSTALL.root, "bin", "x64", "factorio");
-const OUT = process.env.FMW_OUT ?? join(REPO, "test", "fixtures", "oracle-gleba-towers.json");
+const FIXTURE = join(REPO, "test", "fixtures", "oracle-gleba-towers.json");
 
 /** The window: tiles X0 .. X0 + SIDE - 1 on both axes. */
 const X0 = -512;
@@ -142,7 +143,27 @@ function lcg(seed: number): () => number {
   };
 }
 
-const wanted = process.env.FMW_ARMS?.split(",");
+/**
+ * `FMW_ARMS` picks arms by name; unset runs all four. An unknown name is
+ * refused before anything runs, so a typo cannot write an empty fixture. A
+ * run of some arms must name its own `FMW_OUT`, so it cannot replace the
+ * committed four-arm fixture with fewer arms.
+ */
+const wanted = process.env.FMW_ARMS?.split(",").map((s) => s.trim());
+const unknown = wanted?.filter((n) => !ARMS.some((a) => a.name === n)) ?? [];
+if (unknown.length > 0) {
+  throw new Error(
+    `unknown FMW_ARMS ${unknown.join(", ")}; the arms are ${ARMS.map((a) => a.name).join(", ")}`,
+  );
+}
+const subset = !!wanted && ARMS.some((a) => !wanted.includes(a.name));
+if (subset && !process.env.FMW_OUT) {
+  throw new Error("FMW_ARMS leaves out an arm, so set FMW_OUT to a file other than the fixture");
+}
+const OUT = process.env.FMW_OUT ?? FIXTURE;
+if (subset && OUT === FIXTURE) {
+  throw new Error("FMW_ARMS leaves out an arm, so FMW_OUT must not be the committed fixture");
+}
 
 /** A placed tower: its centre tile, the fruit it farms, why it was picked. */
 interface Pick {
@@ -577,6 +598,8 @@ for (const arm of ARMS) {
   const towers = picks.map((p, i) => {
     const t = stage1.towers[i];
     if (!t) throw new Error(`no stage-1 record for tower ${i}`);
+    // A tower the game did not build would read as one that planted nothing.
+    if (!t.created) throw new Error(`${arm.name}: tower ${i} at (${p.x}, ${p.y}) was not created`);
     const log = t.unit === undefined ? [] : (planted[String(t.unit)] ?? []);
     const cells = new Set<string>();
     let last = 0;

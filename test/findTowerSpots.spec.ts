@@ -3,6 +3,7 @@ import {
   absorbBlock,
   pickSpots,
   planBlocks,
+  pooled,
   reachesOverlap,
   searchArea,
   type TowerScoreMap,
@@ -24,6 +25,38 @@ const put = (m: TowerScoreMap, x: number, y: number, v: number) => {
 };
 
 describe("findTowerSpots", () => {
+  it("stops taking jobs after the first failure and waits for running ones", async () => {
+    const started: number[] = [];
+    const settled: number[] = [];
+    let release!: () => void;
+    const slow = new Promise<void>((r) => (release = r));
+    const jobs = Array.from({ length: 6 }, (_unused, i) => async () => {
+      started.push(i);
+      if (i === 0) {
+        await slow;
+        settled.push(i);
+      } else if (i === 1) {
+        throw new Error("boom");
+      } else {
+        settled.push(i);
+      }
+    });
+    let rejected = false;
+    const run = pooled(jobs, 2, undefined, () => {}).catch((e: Error) => {
+      rejected = true;
+      return e.message;
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    // Job 1 failed while job 0 still runs: nothing new started, and the
+    // call has not rejected yet.
+    expect(started).toEqual([0, 1]);
+    expect(rejected).toBe(false);
+    release();
+    expect(await run).toBe("boom");
+    expect(settled).toEqual([0]);
+    expect(started).toEqual([0, 1]);
+  });
+
   it("covers the searched square exactly once, in chunk-aligned blocks", () => {
     for (const [radius, workers] of [
       [512, 8],

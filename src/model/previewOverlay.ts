@@ -7,7 +7,23 @@ import type { Planet } from "./planets";
  */
 export interface PreviewOverlay {
   readonly planet: Planet;
+  /**
+   * The map the marks were computed for, from `previewMapKey`. The preview
+   * draws them only over a picture of the same map, so a new seed or a moved
+   * slider never shows one map's marks on another.
+   */
+  readonly map: string;
   readonly rects: readonly OverlayRect[];
+}
+
+/**
+ * Names one map: the surface seed and the planet's own controls. Over-wide on
+ * purpose: any control of the planet that moves makes a new key, even one
+ * the marks do not read. Both callers read the controls through
+ * `elevationCtxFromPreset`, so the key order is the same.
+ */
+export function previewMapKey(seed0: number, controls: unknown): string {
+  return `${seed0}:${JSON.stringify(controls)}`;
 }
 
 export interface OverlayRect {

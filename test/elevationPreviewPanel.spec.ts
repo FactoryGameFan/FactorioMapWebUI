@@ -8,6 +8,8 @@ import { writeMapType } from "../src/model/mapType";
 import type { ElevationRenderer } from "../src/components/useElevationPreview";
 import type { Planet } from "../src/model/planets";
 import { surfaceSeedForPlanet } from "../src/model/planetSurfaceSeed";
+import { elevationCtxFromPreset } from "../src/model/elevationPreviewCtx";
+import { previewMapKey, type PreviewOverlay } from "../src/model/previewOverlay";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -61,6 +63,13 @@ function setPlanet(w: ReturnType<typeof setup>, planet: Planet): Promise<void> {
   return (w as unknown as { setProps(p: { planet: Planet }): Promise<void> }).setProps({ planet });
 }
 
+/** As `setPlanet`: the mounted type hides `overlay` too. */
+function setOverlay(w: ReturnType<typeof setup>, overlay: PreviewOverlay): Promise<void> {
+  return (w as unknown as { setProps(p: { overlay: PreviewOverlay }): Promise<void> }).setProps({
+    overlay,
+  });
+}
+
 const TILES = [
   [0, 0],
   [512, 0],
@@ -69,6 +78,29 @@ const TILES = [
 ];
 
 describe("ElevationPreviewPanel", () => {
+  it("draws a tool's overlay only over a picture of the overlay's own map", async () => {
+    stubCanvas();
+    const w = setup("nauvis", okRenderer(), { planet: "gleba" });
+    const store = usePresetsStore();
+    const map = (seed: number) =>
+      previewMapKey(
+        surfaceSeedForPlanet("gleba", seed),
+        elevationCtxFromPreset(store.activePreset!).glebaControls,
+      );
+    const overlay = (m: string): PreviewOverlay => ({
+      planet: "gleba",
+      map: m,
+      rects: [{ x: 0, y: 0, w: 3, h: 3, kind: "tower" }],
+    });
+    await setOverlay(w, overlay(map(123456)));
+    await w.find('[data-test="generate"]').trigger("click");
+    await flushPromises();
+    expect(w.find('[data-test="preview-overlay"]').exists()).toBe(true);
+    // Marks searched on another seed are not drawn over this picture.
+    await setOverlay(w, overlay(map(7)));
+    expect(w.find('[data-test="preview-overlay"]').exists()).toBe(false);
+  });
+
   it("blits each tile at its own offset even when they arrive out of order", async () => {
     const putImageData = stubCanvas();
     // Tiles land bottom-right first: a panel that tracked "the last offset" or

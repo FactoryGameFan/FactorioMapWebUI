@@ -6,7 +6,7 @@ game.
 
 ```bash
 node --import ./scripts/probes/gleba-towers/ts-resolve.mjs scripts/probes/gleba-towers/capture.ts
-FMW_ARMS=default,placed node --import ./scripts/probes/gleba-towers/ts-resolve.mjs scripts/probes/gleba-towers/capture.ts
+FMW_ARMS=default,placed FMW_OUT=/tmp/gleba-towers-subset.json node --import ./scripts/probes/gleba-towers/ts-resolve.mjs scripts/probes/gleba-towers/capture.ts
 ```
 
 Run it from the repository root. It takes about 6 minutes: each arm starts
@@ -14,7 +14,10 @@ Factorio 2.1.23 twice, once through `factorio-oracle` to make the surface and
 once with `--benchmark` to run the towers for 30,000 ticks. Set
 `FMW_FACTORIO_2_1_23` to the install's root folder if it is not at
 `/home/eric/factorio-headless/2.1.23/factorio`. `FMW_OUT` writes somewhere
-other than `test/fixtures/oracle-gleba-towers.json`.
+other than `test/fixtures/oracle-gleba-towers.json`. `FMW_ARMS` runs only the
+arms it names; a run that leaves an arm out must set `FMW_OUT` to another
+file, so it cannot replace the four-arm fixture, and an unknown arm name stops
+the run before Factorio starts.
 
 `ts-resolve.mjs` lets Node load the app's own TypeScript (its imports name no
 extension), so the probe picks its towers with the code the app runs, through

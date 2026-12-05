@@ -301,24 +301,42 @@ export function towerRequest(
   };
 }
 
-/** Run `jobs` with at most `limit` in flight, each runner on a fixed slot (as `findIslands`). */
-async function pooled(
+/**
+ * Run `jobs` with at most `limit` in flight, each runner on a fixed slot (as
+ * `findIslands`). The first failure stops every runner from taking a new job,
+ * and the call rejects only once the jobs already running have settled. A
+ * rejection that returned at once would let the panel start a new search
+ * while the old one's requests were still on the shared worker host, whose
+ * request ids restart at 0 each search.
+ */
+export async function pooled(
   jobs: readonly ((slot: number) => Promise<void>)[],
   limit: number,
   signal: AbortSignal | undefined,
   onDone: () => void,
 ): Promise<void> {
   let next = 0;
+  let failed = false;
+  let firstError: unknown;
   const runners = Array.from({ length: Math.max(1, limit) }, async (_unused, slot) => {
     for (;;) {
-      if (signal?.aborted) return;
+      if (failed || signal?.aborted) return;
       const i = next++;
       if (i >= jobs.length) return;
-      await (jobs[i] as (s: number) => Promise<void>)(slot);
+      try {
+        await (jobs[i] as (s: number) => Promise<void>)(slot);
+      } catch (e) {
+        if (!failed) {
+          failed = true;
+          firstError = e;
+        }
+        return;
+      }
       onDone();
     }
   });
   await Promise.all(runners);
+  if (failed) throw firstError;
 }
 
 /** Score the square through the engine. */

@@ -4,7 +4,8 @@ import { createPinia, setActivePinia } from "pinia";
 import TowerFinderPanel from "../src/components/TowerFinderPanel.vue";
 import { surfaceSeedForPlanet } from "../src/model/planetSurfaceSeed";
 import { usePresetsStore } from "../src/store/presets";
-import type { PreviewOverlay } from "../src/model/previewOverlay";
+import { previewMapKey, type PreviewOverlay } from "../src/model/previewOverlay";
+import { elevationCtxFromPreset } from "../src/model/elevationPreviewCtx";
 import type {
   CellState,
   TowerSearchOptions,
@@ -44,6 +45,10 @@ function setup(find: (opts: TowerSearchOptions) => Promise<TowerSearchResult>) {
   store.createFromBuiltin("Default", "t");
   store.activePreset!.seed = 123456;
   return mount(TowerFinderPanel, { props: { find } });
+}
+
+function glebaControlsNow() {
+  return elevationCtxFromPreset(usePresetsStore().activePreset!).glebaControls;
 }
 
 function stubClipboard(impl: (text: string) => Promise<void>) {
@@ -117,6 +122,52 @@ describe("TowerFinderPanel", () => {
     await w.find('[data-test="tower-search"]').trigger("click");
     await flushPromises();
     expect(w.find('[data-test="tower-error"]').text()).toBe("engine.wasm: 404 Not Found");
+  });
+
+  it("chooses a row from a keyboard-operable button", async () => {
+    const w = setup(async () => result());
+    await w.find('[data-test="tower-search"]').trigger("click");
+    await flushPromises();
+    const pick = w.find('[data-test="tower-pick"]');
+    expect(pick.element.tagName).toBe("BUTTON");
+    await pick.trigger("click");
+    expect(w.emitted("jump")).toEqual([[{ x: 173, y: -144 }]]);
+    expect(pick.attributes("aria-pressed")).toBe("true");
+  });
+
+  it("names the searched map on the overlay", async () => {
+    const w = setup(async () => result());
+    await w.find('[data-test="tower-search"]').trigger("click");
+    await flushPromises();
+    const overlays = w.emitted("overlay") as [PreviewOverlay | null][];
+    const last = overlays[overlays.length - 1]![0]!;
+    expect(last.map).toBe(previewMapKey(surfaceSeedForPlanet("gleba", 123456), glebaControlsNow()));
+  });
+
+  it("clears the list when the seed changes", async () => {
+    const w = setup(async () => result());
+    await w.find('[data-test="tower-search"]').trigger("click");
+    await flushPromises();
+    expect(w.findAll('[data-test="tower-row"]').length).toBe(2);
+    usePresetsStore().activePreset!.seed = 7;
+    await flushPromises();
+    expect(w.findAll('[data-test="tower-row"]').length).toBe(0);
+    expect(w.find('[data-test="tower-stale"]').exists()).toBe(true);
+    const overlays = w.emitted("overlay") as [PreviewOverlay | null][];
+    expect(overlays[overlays.length - 1]![0]).toBeNull();
+  });
+
+  it("drops a result that lands after the seed changed", async () => {
+    let finish!: (r: TowerSearchResult) => void;
+    const w = setup(() => new Promise<TowerSearchResult>((r) => (finish = r)));
+    await w.find('[data-test="tower-search"]').trigger("click");
+    await flushPromises();
+    usePresetsStore().activePreset!.seed = 7;
+    await flushPromises();
+    finish(result());
+    await flushPromises();
+    expect(w.findAll('[data-test="tower-row"]').length).toBe(0);
+    expect(w.find('[data-test="tower-stale"]').exists()).toBe(true);
   });
 
   it("clamps the radius before searching", async () => {

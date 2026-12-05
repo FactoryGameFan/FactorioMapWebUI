@@ -9,7 +9,7 @@ import {
   type PreviewView,
 } from "../model/planetCapabilities";
 import { PLANET_LABELS, PLANETS, type Planet } from "../model/planets";
-import type { PreviewOverlay } from "../model/previewOverlay";
+import { previewMapKey, type PreviewOverlay } from "../model/previewOverlay";
 import { NAUVIS_MAX_STARTING_POINTS, type Accuracy } from "../noise/wasm/request";
 import { surfaceSeedForPlanet } from "../model/planetSurfaceSeed";
 import { usePresetsStore } from "../store/presets";
@@ -42,7 +42,8 @@ const props = defineProps<{
   /**
    * Marks a Map Tools panel draws over the picture, in world tiles (the tower
    * finder's spots, #581). Drawn only over a picture of the overlay's own
-   * planet, and placed against the window that picture was rendered for.
+   * planet and map (`PreviewOverlay.map`), and placed against the window that
+   * picture was rendered for.
    */
   overlay?: PreviewOverlay | null;
 }>();
@@ -67,11 +68,18 @@ const hasRendered = ref(false);
 /** Wall-clock ms of the last completed render, or null before/behind a failure. */
 const elapsedMs = ref<number | null>(null);
 /** The top-left world tile of the picture on screen, set when a render starts painting. */
-const drawnOrigin = ref<{ x: number; y: number; planet: Planet } | null>(null);
+const drawnOrigin = ref<{ x: number; y: number; planet: Planet; map: string } | null>(null);
 const overlayShown = computed(() => {
   const o = props.overlay;
   const d = drawnOrigin.value;
-  return !!o && !!d && o.planet === d.planet && o.planet === planet.value && hasRendered.value;
+  return (
+    !!o &&
+    !!d &&
+    o.planet === d.planet &&
+    o.planet === planet.value &&
+    o.map === d.map &&
+    hasRendered.value
+  );
 });
 const overlayViewBox = computed(() => {
   const d = drawnOrigin.value;
@@ -219,6 +227,8 @@ async function generate(reroll = false) {
     x: Math.round(props.centerX ?? 0) - half,
     y: Math.round(props.centerY ?? 0) - half,
     planet: planet.value,
+    // Only Gleba draws an overlay today, so its controls name the map.
+    map: previewMapKey(seed0, info.glebaControls),
   };
 
   loading.value = true;

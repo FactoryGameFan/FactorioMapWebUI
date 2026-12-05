@@ -5,7 +5,7 @@ import { usePresetsStore } from "../store/presets";
 import { useUiStore } from "../store/ui";
 import { surfaceSeedForPlanet } from "../model/planetSurfaceSeed";
 import { elevationCtxFromPreset } from "../model/elevationPreviewCtx";
-import type { OverlayRect, PreviewOverlay } from "../model/previewOverlay";
+import { previewMapKey, type OverlayRect, type PreviewOverlay } from "../model/previewOverlay";
 import FButton from "../ui/FButton.vue";
 import FDropdown from "../ui/FDropdown.vue";
 import FNumberInput from "../ui/FNumberInput.vue";
@@ -78,6 +78,34 @@ const result = shallowRef<TowerSearchResult | null>(null);
 /** Wall-clock ms of the last finished search, shown in dev mode. */
 const elapsedMs = ref<number | null>(null);
 const selected = ref<string | null>(null);
+/** The map the shown result was searched on (`previewMapKey`). */
+const searchedMap = ref<string | null>(null);
+/** Set when the map changed under a result or a running search. */
+const stale = ref(false);
+
+/**
+ * The map the preview would draw now. Reads the rolled seed rather than
+ * calling `previewSeed()`, which can roll one: a computed must not change
+ * state. Null before any seed exists.
+ */
+const currentMap = computed<string | null>(() => {
+  const preset = store.activePreset;
+  const mapSeed = preset?.seed ?? store.rolledSeed;
+  if (!preset || mapSeed === null) return null;
+  return previewMapKey(
+    surfaceSeedForPlanet("gleba", mapSeed),
+    elevationCtxFromPreset(preset).glebaControls,
+  );
+});
+// A new seed, preset or Gleba slider makes the list describe another map, so
+// drop it rather than show spots that are not on the map the preview draws.
+watch(currentMap, (map) => {
+  if (result.value && map !== searchedMap.value) {
+    result.value = null;
+    selected.value = null;
+    stale.value = true;
+  }
+});
 
 const spots = computed<readonly TowerSpot[]>(() => result.value?.[fruit.value] ?? []);
 const totalFruit = computed(() => spots.value.reduce((n, s) => n + s.fruitPer5Min, 0));
@@ -171,7 +199,7 @@ const overlay = computed<PreviewOverlay | null>(() => {
       kind: "selected",
     });
   }
-  return { planet: "gleba", rects };
+  return { planet: "gleba", map: searchedMap.value ?? "", rects };
 });
 watch(overlay, (o) => emit("overlay", o));
 
@@ -193,6 +221,7 @@ async function search() {
   total.value = 0;
   result.value = null;
   selected.value = null;
+  stale.value = false;
   elapsedMs.value = null;
   aborter = new AbortController();
   const startedAt = performance.now();
@@ -200,8 +229,10 @@ async function search() {
     // The same map the preview shows: the preset's seed and Gleba levers.
     const seed0 = surfaceSeedForPlanet("gleba", store.previewSeed());
     const glebaControls = elevationCtxFromPreset(preset).glebaControls;
+    const map = previewMapKey(seed0, glebaControls);
+    searchedMap.value = map;
     const run = props.find ?? findTowerSpots;
-    result.value = await run({
+    const found = await run({
       seed0,
       glebaControls,
       radius: radius.value,
@@ -221,6 +252,12 @@ async function search() {
         total.value = t;
       },
     });
+    // The map moved while the search ran: these spots are for the old one.
+    if (currentMap.value !== map) {
+      stale.value = true;
+      return;
+    }
+    result.value = found;
     elapsedMs.value = Math.round(performance.now() - startedAt);
   } catch (e) {
     error.value = e instanceof Error ? e.message : "Tower search failed.";
@@ -285,6 +322,9 @@ onBeforeUnmount(() => {
     </p>
 
     <p v-if="error" class="error" role="alert" data-test="tower-error">{{ error }}</p>
+    <p v-if="stale && !running" class="caveat" role="status" data-test="tower-stale">
+      The map changed, so the list was cleared. Search again for this map.
+    </p>
 
     <template v-if="result">
       <p class="summary" data-test="tower-summary">
@@ -311,7 +351,18 @@ onBeforeUnmount(() => {
           >
             <td>{{ i + 1 }}</td>
             <td>
-              {{ s.x }}, {{ s.y }}
+              <!-- A button, so a keyboard can choose a row too. `.stop`, as the
+                   row's own click already chooses it. -->
+              <button
+                type="button"
+                class="tower-pick"
+                data-test="tower-pick"
+                :aria-pressed="spotKey(s) === selected"
+                :aria-label="`Show the tower at ${s.x}, ${s.y} on the preview`"
+                @click.stop="choose(s)"
+              >
+                {{ s.x }}, {{ s.y }}
+              </button>
               <!-- `.stop`: the row's own click jumps the preview. -->
               <button
                 type="button"
@@ -408,6 +459,20 @@ onBeforeUnmount(() => {
 .tower-table tbody tr:hover,
 .tower-table tbody tr.selected {
   background: var(--f-panel-raised);
+}
+
+.tower-pick {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.tower-pick:focus-visible {
+  outline: 1px solid var(--f-text);
+  outline-offset: 2px;
 }
 
 .gps-copy {
