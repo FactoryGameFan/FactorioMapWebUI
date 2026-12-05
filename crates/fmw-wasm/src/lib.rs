@@ -1681,7 +1681,7 @@ mod aquilo_render_tests {
         VIEW_RESOURCES, VIEW_ROCKS, VIEW_TERRAIN, VIEW_TREES,
     };
     use fmw_noise::expressions::aquilo_resources::AquiloBearings;
-    use fmw_noise::tiles::aquilo_catalog::TILE_ORDER;
+    use fmw_noise::tiles::aquilo_catalog::{AquiloTile, TILE_ORDER};
 
     /// The derived Aquilo surface seed for map seed 123456.
     const SEED0: u32 = 3_111_923_328;
@@ -1800,9 +1800,17 @@ mod aquilo_render_tests {
 
     /// The audit (2026-11-26) changed this: it only checked the pixels where
     /// both overlays equal terrain, so an `all` view that dropped one overlay
-    /// still passed. It now requires every `all` pixel to be terrain, the wells
-    /// pixel or the icebergs pixel, and to take the overlay wherever exactly
-    /// one overlay differs from terrain.
+    /// still passed. It now requires every `all` pixel to be the base, the
+    /// wells pixel or the icebergs pixel, and to take the overlay wherever
+    /// exactly one overlay differs from the base.
+    ///
+    /// Since #586 the base is not the terrain view: `all`, `resources` and
+    /// `rocks` all draw the wells' tile rewrite (`snow-lumpy` and `ice-rough`
+    /// on water near a well), and `terrain` does not. So where `resources` and
+    /// `rocks` agree with each other but not with terrain, that is the shared
+    /// rewrite, and `all` must show it too. Where they disagree, exactly one
+    /// of them shows the base (terrain, or a rewrite colour), and `all` must
+    /// show the other, the overlay.
     #[test]
     fn the_all_view_is_terrain_plus_both_overlays() {
         // The vent window holds no icebergs, so the pixel check runs on a
@@ -1813,37 +1821,40 @@ mod aquilo_render_tests {
         let wells = run(VIEW_RESOURCES, dims, origin, 1.0);
         let rocks = run(VIEW_ROCKS, dims, origin, 1.0);
         let terrain = run(VIEW_TERRAIN, dims, origin, 1.0);
-        let (mut only_wells, mut only_rocks, mut both) = (0usize, 0usize, 0usize);
+        let rewrite = [AquiloTile::SnowLumpy.color(), AquiloTile::IceRough.color()];
+        let (mut only_wells, mut only_rocks, mut rewritten) = (0usize, 0usize, 0usize);
         for i in (0..all.len()).step_by(4) {
             let px = i..i + 4;
-            let (w, r) = (
-                wells[px.clone()] != terrain[px.clone()],
-                rocks[px.clone()] != terrain[px.clone()],
-            );
-            match (w, r) {
-                (false, false) => assert_eq!(all[px.clone()], terrain[px], "pixel {}", i / 4),
-                (true, false) => {
+            let base_like =
+                |p: &[u8]| p == &terrain[px.clone()] || rewrite.iter().any(|c| p[..3] == c[..]);
+            if wells[px.clone()] == rocks[px.clone()] {
+                assert_eq!(all[px.clone()], wells[px.clone()], "pixel {}", i / 4);
+                if wells[px.clone()] != terrain[px.clone()] {
+                    assert!(
+                        base_like(&wells[px.clone()]),
+                        "pixel {} is no rewrite tile",
+                        i / 4
+                    );
+                    rewritten += 1;
+                }
+                continue;
+            }
+            match (base_like(&wells[px.clone()]), base_like(&rocks[px.clone()])) {
+                (false, true) => {
                     assert_eq!(all[px.clone()], wells[px], "wells pixel {}", i / 4);
                     only_wells += 1;
                 }
-                (false, true) => {
+                (true, false) => {
                     assert_eq!(all[px.clone()], rocks[px], "iceberg pixel {}", i / 4);
                     only_rocks += 1;
                 }
-                (true, true) => {
-                    assert!(
-                        all[px.clone()] == wells[px.clone()] || all[px.clone()] == rocks[px],
-                        "pixel {} is neither overlay",
-                        i / 4
-                    );
-                    both += 1;
-                }
+                (w, r) => panic!("pixel {}: wells base-like {w}, rocks base-like {r}", i / 4),
             }
         }
         assert!(
-            only_wells > 0 && only_rocks > 0,
-            "this window must show each overlay alone: wells {only_wells}, \
-             icebergs {only_rocks}, both {both}"
+            only_wells > 0 && only_rocks > 0 && rewritten > 0,
+            "this window must show each overlay alone and the rewrite: wells {only_wells}, \
+             icebergs {only_rocks}, rewritten {rewritten}"
         );
         assert_ne!(all, terrain);
         // And the guaranteed vent still shows in `all` at the spawn cone.
