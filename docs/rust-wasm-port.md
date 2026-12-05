@@ -1477,6 +1477,173 @@ because a tile's draw depends on every later tile's source.
 (+6,110): the nest fields, the chunk penalty and the ABI. `EnemyBaseField`
 was already linked for Nauvis.
 
+### Gleba agricultural towers (#581): where to build for the most fruit
+
+The Map Tools tab has a tower finder for Gleba. It scores every tile of a
+square around spawn as a spot for an agricultural tower, once for yumako and
+once for jellynut, and lists the best spots. The scoring runs in the module
+(`crates/fmw-noise/src/placement/gleba_towers.rs`); the search, the list and
+the overlay are TypeScript (`src/noise/towers/findTowerSpots.ts`,
+`src/components/TowerFinderPanel.vue`).
+
+**The rules**, measured in the game for the issue (2.1.23, about 170 test
+arenas, then 144 of 144 cells on the real default surface) and graded again
+below:
+
+- A tower works a 7 x 7 grid of 3 x 3-tile cells centred on its own cell, and
+  never plants its own cell, so it has 48 cells. The grid anchors on the
+  tower's centre tile `(tx, ty)`: cell `(i, j)` covers tiles
+  `tx + 3i - 1 ..= tx + 3i + 1` and the same on y, for i and j in -3..=3.
+  Every tile is a candidate spot.
+- A cell plants a fruit only if all 9 of its tiles are that fruit's soil.
+- A cell is blocked when something that collides with plants overlaps the
+  square of half-width 0.95 tile (`growth_area_radius`, held as 243/256)
+  around the cell's centre. Straight cliffs block by their box, and the 16
+  corner orientations by the rotated rectangle (`cliffs::collision`). Of
+  what a real surface places, only cliffs can: stromatolites and both nests
+  collide with `ground_tile`, which every land tile carries, so they stand
+  only on wetland or lake and cannot meet a cell of 9 soil tiles. Stone does
+  not block, and wild plants do not either: the tower harvests them.
+- A tower stands where its box (+-1.2, held as 307/256) covers 9 land tiles
+  (its mask holds `water_tile`) and meets no cliff. Plants under it do not
+  count; a player clears them.
+- A tower keeps up with all 48 cells, so its fruit is its score times 50 per
+  5 minutes.
+
+**The view.** `VIEW_TOWER_SCORES` (13) is Gleba only. It is a data view, not
+a picture: R is the yumako score (0 to 48), G the jellynut score, and B holds
+bit 0 "a tower can stand here", bits 1 and 2 "a cell centred here plants
+yumako / jellynut", and bits 3 and 4 "all 9 tiles of a cell centred here are
+yumako / jellynut soil". A is 255. The score is 0 where a tower cannot stand.
+The module refuses it off one tile per pixel or off a whole-tile origin
+(status 4). It always reads the High reach (the window's chunks and one
+ring, plus the correction margin), whatever the accuracy word says, because a
+cliff from a neighbouring chunk can block a cell. It places the corrected
+tiles, stone (which removes cliffs) and cliffs, and nothing else.
+
+**The ABI change is that one view code.** No layout moved and
+`ABI_VERSION` stays 3. `VIEW.towerScores` and `TOWER_BITS` in
+`src/noise/wasm/request.ts` mirror the Rust, and
+`test/fixtures/verify-wasm-request.py` knows the code.
+
+**Which spots are listed.** Greedy, best score first, and no two listed
+towers' 21 x 21 reaches overlap (their centres differ by 21 tiles or more on
+some axis). Without a rule the list is one good patch many times over: every
+tile beside the best spot scores almost as well. Overlapping towers also
+compete for the same ground whether or not their cells line up, since a
+plant in one tower's cell blocks the overlapping cell of the other. With no
+overlap, the listed fruit adds up, and the panel can say "if you build them
+all". Ties go to the spot nearer spawn, then lower y, then lower x. Only
+towers whose whole reach was searched are listed, so the panel can draw each
+listed tower's cells from the bits. The panel lists 20 per fruit.
+
+**The search window.** A square around spawn, chunk aligned, radius 512 by
+default (64 to 2,048 allowed). The default covers the preview's own
+1024 x 1024 window, so every listed spot can be drawn on a preview centred on
+spawn. The square is cut into chunk-aligned requests of at most 512 tiles a
+side, at least one per worker. 
+
+What a search costs (the app's own panel, Gleba, `?dev=1`, production
+build in headless Chrome 158 with no DevTools client, 16 workers on hammond,
+5 runs each after one warm-up search):
+
+| radius | tiles searched | median | range |
+| ---: | ---: | ---: | ---: |
+| 256 | 512 x 512 | 519 ms | 515 to 537 ms |
+| 512 (default) | 1,024 x 1,024 | 1,287 ms | 1,277 to 1,338 ms |
+| 1,024 | 2,048 x 2,048 | 3,604 ms | 3,533 to 3,720 ms |
+| 2,048 | 4,096 x 4,096 | 10,496 ms | 10,302 to 10,591 ms |
+
+Each doubling of the radius is 4x the tiles and 2.5 to 2.9x the time. A
+likely reason, not timed on its own: a small search splits into small
+requests, and each request also reads a ring of chunks around itself, so a
+small search pays more ring per tile. The default stays at 512: it covers
+the preview, and 1.3 s is close to the 1.1 s a Gleba `all` preview took in
+slice 6 above. 2,048 is the ceiling, because 10 s is already a long wait for
+a list. Node alone, one thread, took about 5.2 s at 512.
+
+**The module** is 662,473 bytes against 648,605 at the branch point
+(+13,868): the tower rules and the view.
+
+#### Graded against real towers
+
+`scripts/probes/gleba-towers` builds real towers on real surfaces
+(`test/fixtures/oracle-gleba-towers.json`, 2.1.23), runs them for 30,000
+ticks fed with their own fruit's seed, and records which cells each planted.
+The tool picked the towers before the game ran: its five best listed spots
+per fruit, two low ones, three standing spots that score 0 although whole
+soil squares sit in reach off the cell grid, and three spots it says cannot
+stand. The four arms:
+
+| arm | map seed | controls | towers | cells planted |
+| --- | ---: | --- | ---: | ---: |
+| `default` | 123456 | defaults | 26 | 322 |
+| `seed2` | 2026 | defaults | 26 | 269 |
+| `cliffs` | 123456 | `gleba_cliff` frequency 2, size 2 | 26 | 322 |
+| `placed` | 123456 | defaults, plus 78 cliffs placed by the probe | 13 | 180 |
+
+**No natural cliff blocks a soil cell on these maps**, not even with the cliff
+control doubled (the whole-window measurement below), so the natural arms
+cannot grade blocking at all. The `placed` arm puts six cliffs at random
+orientations up to 3.5 tiles from random planting cells of 13 strong spots;
+78 of their cells are left unplanted.
+
+Results, every count exact:
+
+- **The rules on the game's own ground** (`fixtures::gleba_towers`, the
+  gate): soil and cliffs read from the game, every cell of every tower. 1,248
+  of 1,248 cells agree in each natural arm and 624 of 624 in `placed`,
+  including all 78 blocked ones.
+- **The module's surface** (`test/wasmGlebaTowerParity.spec.ts`, the gate,
+  through `engine.wasm`): 1,248 of 1,248 cells per natural arm; every
+  standing tower's score equals the cells it planted (20 per arm); all 26
+  towers stand or not as `can_place_entity` says; the all-soil flag matches
+  the game's soil at all 2,088,968 cell centres of each window (both
+  fruits); and 2,048 of 2,048 sampled tiles stand as the game says in
+  `default` and `seed2`, 2,047 in `cliffs`.
+- **The whole window** (`gleba_towers_whole_window`, by hand, about 20 s in
+  release): the module's cell flags equal the rules on the game's ground at
+  every cell centre in all three natural arms (yumako 2,661, 2,176 and 2,661
+  all-soil cells; jellynut 1,733, 1,282 and 1,733), and no cliff blocks any
+  of them.
+
+**The one miss is the cliff port, not the towers.** At tile (-35, 64) in the
+`cliffs` arm the game has a south-to-north cliff at (-34, 62.5) whose box
+reaches a tower there, and the module places a none-to-north. At frequency 2
+and size 2 the module places 5,126 of the game's 5,140 window cliffs (14 the
+game has that we do not, 11 the other way, mostly the same position with
+another orientation); at defaults all 2,484 match. That is a shipped-code
+defect in the Gleba cliffs at moved sliders, tracked in #606.
+
+**Planted breaks.** Each break went into `gleba_towers.rs`, the module was
+rebuilt, and every gate run:
+
+| break | rust unit | rust fixture | wasm tests | TS spec |
+| --- | --- | --- | --- | --- |
+| soil checked at the centre tile only | red | red | red | red |
+| circle of radius 0.95 instead of the square | red | red | green | green |
+| corner cliff tested by its axis-aligned box | red | red | green | red |
+| own cell counted | red | green | red | red |
+| cell grid anchored one tile off | red | green | red | red |
+| stone blocks cells | green | green | green | green |
+| wild plants block cells | green | green | red | red |
+
+"rust unit" is `placement::gleba_towers`, "rust fixture" is
+`fixtures::gleba_towers`, "wasm tests" are the two tower tests in
+`fmw-wasm`, and "TS spec" is `test/wasmGlebaTowerParity.spec.ts`. The circle
+and box breaks only show where a cliff meets a cell, so only the `placed`
+arm and the unit tests see them; the natural arms have no such cliff. The
+fixture grades each cell against the game, not the score, so it cannot see
+the own-cell or anchor breaks, and the score gates do.
+
+**One gap: stone blocking stays green everywhere.** `tower_grid` takes no
+stone at all, so the rule holds by construction, and the research arenas
+showed stone does not block. But no gate can see the break: with stone
+added as an obstacle, the whole-window measurement still matches the game
+at every cell centre in all three natural arms. Stone never sits within
+reach of a 3 x 3 soil cell on these maps. A capture with a stone placed by
+script inside a planting cell would close it (#607).
+
 ### Nauvis: the terrain graded against a real surface (2026-11-26)
 
 Nauvis follows Gleba: at one tile per pixel on a whole-tile origin the render
@@ -3165,6 +3332,12 @@ overlays), Fulgora's once (#363, 48 -> 64, for `control:scrap:frequency` and
 enemy field's `20 / radius` term).
 `BadParamsLength` refuses a writer whose declared length disagrees. **A version
 bump is for a change to the COMMON prefix**, which every planet reads.
+
+**A new view code is not a layout change either.** #581 added
+`VIEW_TOWER_SCORES = 13` (Gleba only, a data view: see "Gleba agricultural
+towers") with `ABI_VERSION` still 3. A module that does not know a code
+refuses it with `UnsupportedPlanetOrView`, so an old module and a new writer
+fail loudly rather than drawing the wrong thing.
 
 **Blocks are append-only.** Fulgora's two scrap sliders sit AFTER the trig
 rather than beside the two island sliders, because grouping them with the other

@@ -61,6 +61,7 @@ VIEW = {
     "elevationNauvis": 10,
     "elevationIsland": 11,
     "entityFootprint": 12,
+    "towerScores": 13,
 }
 
 BEARING_NAMES = [

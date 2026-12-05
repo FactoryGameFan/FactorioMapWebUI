@@ -58,6 +58,7 @@ use fmw_noise::placement::gleba::{
 use fmw_noise::placement::gleba_cliffs::{
     gleba_cliffs, stone_tiles, GlebaCliffControls, GlebaCliffObstacles, GLEBA_CLIFF_COLOR,
 };
+use fmw_noise::placement::gleba_towers::surface_tower_grid;
 use fmw_noise::placement::nauvis::{
     columns as nauvis_columns, nauvis_groups, place_chunks_with_cliffs, queue_chunks, CliffApply,
     NauvisEntityFields, NauvisGroups, NauvisPlaced, FIRST_RESOURCE, NAUVIS_ENTITY_RING_CHUNKS,
@@ -201,6 +202,33 @@ pub const VIEW_ELEVATION_ISLAND: u32 = 11;
 /// superset.
 pub const VIEW_ENTITY_FOOTPRINT: u32 = 12;
 
+/// Gleba only: the agricultural-tower scores of the Map Tools tower finder
+/// (#581), one tile per pixel on a whole-tile origin, not a picture.
+///
+/// - **R**: how many of its 48 cells a tower centred on the tile plants
+///   yumako, 0 where it cannot stand.
+/// - **G**: the same for jellynut.
+/// - **B**: bit 0, a tower can stand there; bits 1 and 2, a cell centred on
+///   the tile plants yumako or jellynut; bits 3 and 4, all 9 of that cell's
+///   tiles are yumako or jellynut soil, whatever blocks it.
+/// - **A**: 255.
+///
+/// It ignores the accuracy word and always reads the High reach: a tower near
+/// the window's edge reads tiles and cliffs 10 tiles past it, which is what
+/// the ring is for. At any other zoom, or a fractional origin, the module
+/// refuses it with `unsupported planet or view`, because the scores are
+/// defined on the corrected tiles.
+pub const VIEW_TOWER_SCORES: u32 = 13;
+
+/// [`VIEW_TOWER_SCORES`]'s B channel: a tower can stand on the tile.
+pub const TOWER_BIT_STAND: u8 = 1;
+/// [`VIEW_TOWER_SCORES`]'s B channel: a cell centred on the tile plants
+/// yumako (`<< 1`) or jellynut (`<< 2`).
+pub const TOWER_BIT_CELL_PLANTS: u8 = 2;
+/// [`VIEW_TOWER_SCORES`]'s B channel: a cell centred on the tile is all
+/// yumako (`<< 3`) or jellynut (`<< 4`) soil.
+pub const TOWER_BIT_CELL_SOIL: u8 = 8;
+
 /// The land colour, `FULGORA_LANDMASK_LAND_RGB` in
 /// `src/noise/preview/renderFulgoraTerrain.ts`.
 ///
@@ -319,10 +347,16 @@ pub fn render(request: &[u8], out: &mut [u8]) -> Status {
             VIEW_TERRAIN | VIEW_RESOURCES | VIEW_ROCKS | VIEW_ALL | VIEW_ENTITY_FOOTPRINT
         ) | (
             PLANET_GLEBA,
-            VIEW_TERRAIN | VIEW_RESOURCES | VIEW_ALL | VIEW_TREES | VIEW_CLIFFS | VIEW_ENEMIES
+            VIEW_TERRAIN
+                | VIEW_RESOURCES
+                | VIEW_ALL
+                | VIEW_TREES
+                | VIEW_CLIFFS
+                | VIEW_ENEMIES
+                | VIEW_TOWER_SCORES
         )
     );
-    if !supported {
+    if !supported || (req.view == VIEW_TOWER_SCORES && !on_whole_tiles(&req)) {
         return Status::UnsupportedPlanetOrView;
     }
     let Some(needed) = (req.width as usize)
@@ -944,8 +978,12 @@ fn render_gleba(req: &Request, p: &GlebaParams, out: &mut [u8]) {
         return;
     }
     let stack = gleba_stack(req.seed0, p);
-    let whole = |v: f64| v.fract() == 0.0 && v.abs() < f64::from(i32::MAX / 2);
-    let on_tiles = req.tiles_per_pixel == 1.0 && whole(req.origin_x) && whole(req.origin_y);
+    let on_tiles = on_whole_tiles(req);
+    if req.view == VIEW_TOWER_SCORES {
+        // `render` refuses this view off whole tiles.
+        render_gleba_towers(req, p, &stack, out);
+        return;
+    }
     if on_tiles
         && matches!(
             req.view,
@@ -980,6 +1018,51 @@ fn render_gleba(req: &Request, p: &GlebaParams, out: &mut [u8]) {
             out[offset + 3] = 255;
             offset += 4;
         }
+    }
+}
+
+/// One tile per pixel on a whole-tile origin: the geometry Gleba's
+/// real-surface views need, since tile correction is defined on tiles.
+fn on_whole_tiles(req: &Request) -> bool {
+    let whole = |v: f64| v.fract() == 0.0 && v.abs() < f64::from(i32::MAX / 2);
+    req.tiles_per_pixel == 1.0 && whole(req.origin_x) && whole(req.origin_y)
+}
+
+/// [`VIEW_TOWER_SCORES`]: `surface_tower_grid` over the window, on the
+/// corrected tiles and the cliffs a real surface keeps over the window's
+/// chunks and one ring, as `render_gleba_entities` makes them at High.
+fn render_gleba_towers(req: &Request, p: &GlebaParams, stack: &GlebaStack, out: &mut [u8]) {
+    let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
+    let (w, h) = (i64::from(req.width), i64::from(req.height));
+    let ring = GLEBA_ENTITY_RING_CHUNKS;
+    let chunks = ((x0 + w - 1).div_euclid(32) - x0.div_euclid(32) + 1 + 2 * ring)
+        * ((y0 + h - 1).div_euclid(32) - y0.div_euclid(32) + 1 + 2 * ring);
+    let grid = surface_tower_grid(
+        stack,
+        req.seed0,
+        &GlebaCliffControls {
+            frequency: p.cliff_frequency,
+            continuity: p.cliff_continuity,
+        },
+        (x0, y0),
+        (w, h),
+        ring,
+        chunks <= GLEBA_KEPT_CHUNKS_MAX,
+    );
+    for (i, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let mut bits = 0u8;
+        if grid.stand[i] {
+            bits |= TOWER_BIT_STAND;
+        }
+        for f in 0..2 {
+            if grid.cell_plants[f][i] {
+                bits |= TOWER_BIT_CELL_PLANTS << f;
+            }
+            if grid.cell_soil[f][i] {
+                bits |= TOWER_BIT_CELL_SOIL << f;
+            }
+        }
+        *px = [grid.score[0][i], grid.score[1][i], bits, 255];
     }
 }
 

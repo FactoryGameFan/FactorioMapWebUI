@@ -144,6 +144,30 @@ export const VIEW = {
    * A superset check for the render parity work, never offered by the panel.
    */
   entityFootprint: 12,
+  /**
+   * Gleba only: the agricultural-tower scores the Map Tools tower finder reads
+   * (#581), not a picture. R and G are each tile's yumako and jellynut score,
+   * B the bits in {@link TOWER_BITS}. One tile per pixel on a whole-tile origin
+   * only; the module refuses anything else. See `crates/fmw-wasm/src/render.rs`.
+   */
+  towerScores: 13,
+} as const;
+
+/**
+ * The B channel of a `towerScores` pixel. Mirrors `TOWER_BIT_*` in
+ * `crates/fmw-wasm/src/render.rs`.
+ */
+export const TOWER_BITS = {
+  /** A tower can stand with its centre on the tile. */
+  stand: 1,
+  /** A cell centred on the tile plants yumako. */
+  yumakoCell: 2,
+  /** A cell centred on the tile plants jellynut. */
+  jellynutCell: 4,
+  /** All 9 tiles of a cell centred on the tile are yumako soil. */
+  yumakoSoil: 8,
+  /** All 9 tiles of a cell centred on the tile are jellynut soil. */
+  jellynutSoil: 16,
 } as const;
 
 /**
