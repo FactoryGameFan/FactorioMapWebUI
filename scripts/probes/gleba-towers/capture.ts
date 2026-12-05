@@ -38,7 +38,7 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -160,7 +160,8 @@ const subset = !!wanted && ARMS.some((a) => !wanted.includes(a.name));
 if (subset && !process.env.FMW_OUT) {
   throw new Error("FMW_ARMS leaves out an arm, so set FMW_OUT to a file other than the fixture");
 }
-const OUT = process.env.FMW_OUT ?? FIXTURE;
+// Resolved, so a relative path to the fixture cannot slip past the check below.
+const OUT = resolve(process.env.FMW_OUT ?? FIXTURE);
 if (subset && OUT === FIXTURE) {
   throw new Error("FMW_ARMS leaves out an arm, so FMW_OUT must not be the committed fixture");
 }
