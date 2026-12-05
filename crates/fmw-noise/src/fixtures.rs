@@ -12978,3 +12978,6 @@ mod nauvis_resources;
 
 // Nauvis (#16, slice 4): the cliffs against a real surface.
 mod nauvis_cliffs;
+
+// Gleba (#581): the agricultural-tower rules against real towers.
+mod gleba_towers;

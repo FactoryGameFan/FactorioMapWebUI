@@ -1892,8 +1892,8 @@ mod aquilo_render_tests {
 mod gleba_render_tests {
     use crate::abi::{self, Status, COMMON_BYTES, GLEBA_PARAMS_BYTES};
     use crate::render::{
-        render, PLANET_GLEBA, VIEW_ALL, VIEW_CLIFFS, VIEW_ENEMIES, VIEW_RESOURCES, VIEW_TERRAIN,
-        VIEW_TREES,
+        render, PLANET_GLEBA, TOWER_BIT_CELL_PLANTS, TOWER_BIT_STAND, VIEW_ALL, VIEW_CLIFFS,
+        VIEW_ENEMIES, VIEW_RESOURCES, VIEW_TERRAIN, VIEW_TOWER_SCORES, VIEW_TREES,
     };
     use fmw_noise::at::At;
     use fmw_noise::expressions::gleba_stack::{GlebaCtx, GlebaStack, CORRECTION_MARGIN_CHUNKS};
@@ -2012,8 +2012,8 @@ mod gleba_render_tests {
         }
     }
 
-    /// Every view but terrain, trees, cliffs, resources, enemies and all is
-    /// refused.
+    /// Every view but terrain, trees, cliffs, resources, enemies, all and
+    /// the tower scores is refused.
     #[test]
     fn views_gleba_does_not_serve_are_refused() {
         let served = [
@@ -2023,8 +2023,9 @@ mod gleba_render_tests {
             VIEW_RESOURCES,
             VIEW_ENEMIES,
             VIEW_ALL,
+            VIEW_TOWER_SCORES,
         ];
-        for view in (0..14).filter(|v| !served.contains(v)) {
+        for view in (0..15).filter(|v| !served.contains(v)) {
             let b = request(view, (2, 2), (0.0, 0.0), [1.0; 3]);
             let mut out = vec![0u8; 16];
             assert_eq!(
@@ -2036,6 +2037,61 @@ mod gleba_render_tests {
         for view in served {
             let b = request(view, (2, 2), (0.0, 0.0), [1.0; 3]);
             assert_eq!(render(&b, &mut [0u8; 16]), Status::Ok, "view {view}");
+        }
+    }
+
+    /// The tower scores at the three spots the #581 research placed real
+    /// towers on, on the unedited default surface: a 37-cell yumako spot, a
+    /// 37-cell jellynut spot and a 12-cell jellynut spot, every one of the
+    /// 144 cells as the game planted it. The tower centres were (173.5,
+    /// -146.5), (-181.5, 122.5) and (-187.5, 82.5).
+    ///
+    /// The third stands on wetland, which a player cannot build on: the
+    /// research made it with `create_entity`, which does not test tiles. So
+    /// it scores 0 as a spot, and its 12 is read from the cell bits.
+    #[test]
+    fn the_tower_scores_match_the_research_towers() {
+        for ((tx, ty), fruit, want, stands) in [
+            ((173, -147), 0, 37, true),
+            ((-182, 122), 1, 37, true),
+            ((-188, 82), 1, 12, false),
+        ] {
+            let mut b = request(
+                VIEW_TOWER_SCORES,
+                (19, 19),
+                (f64::from(tx - 9), f64::from(ty - 9)),
+                [1.0; 3],
+            );
+            // The accuracy word says Fast; the view reads High regardless.
+            b[56..60].copy_from_slice(&1u32.to_le_bytes());
+            let mut out = vec![0u8; 19 * 19 * 4];
+            assert_eq!(render(&b, &mut out), Status::Ok);
+            let px = |i: i64, j: i64| &out[((j + 9) * 19 + i + 9) as usize * 4..][..4];
+            let centre = px(0, 0);
+            assert_eq!(centre[2] & TOWER_BIT_STAND != 0, stands, "({tx}, {ty})");
+            assert_eq!(centre[fruit], if stands { want } else { 0 }, "({tx}, {ty})");
+            let cells = (-3..=3)
+                .flat_map(|j| (-3..=3).map(move |i| (i, j)))
+                .filter(|&(i, j)| (i, j) != (0, 0))
+                .filter(|&(i, j)| px(3 * i, 3 * j)[2] & (TOWER_BIT_CELL_PLANTS << fruit) != 0)
+                .count();
+            assert_eq!(cells, usize::from(want), "({tx}, {ty}) cells");
+            assert!(out.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+        }
+    }
+
+    /// The tower scores are defined on tiles: a zoomed or fractional request
+    /// is refused rather than answered.
+    #[test]
+    fn the_tower_scores_are_refused_off_whole_tiles() {
+        for (tpp, origin) in [(2.0, 0.0), (1.0, 0.5)] {
+            let mut b = request(VIEW_TOWER_SCORES, (2, 2), (origin, 0.0), [1.0; 3]);
+            b[48..56].copy_from_slice(&f64::to_le_bytes(tpp));
+            assert_eq!(
+                render(&b, &mut [0u8; 16]),
+                Status::UnsupportedPlanetOrView,
+                "{tpp} tiles per pixel at {origin}"
+            );
         }
     }
 

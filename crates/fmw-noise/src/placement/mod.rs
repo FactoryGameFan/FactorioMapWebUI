@@ -13,6 +13,7 @@ pub mod aquilo;
 pub mod generate;
 pub mod gleba;
 pub mod gleba_cliffs;
+pub mod gleba_towers;
 pub mod nauvis;
 pub mod nauvis_cliffs;
 pub mod roll;
