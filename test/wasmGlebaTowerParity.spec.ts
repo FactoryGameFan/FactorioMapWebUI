@@ -240,7 +240,7 @@ const FROZEN: Record<string, Grade> = {
     // none-to-north there. At this cliff setting the module places 5,126 of
     // the game's 5,140 window cliffs (14 game-only, 11 ours-only, mostly the
     // same position with another orientation); at defaults all 2,484 match.
-    // That is the cliff port, not the tower rules.
+    // That is the cliff port, not the tower rules (#606).
     standSample: [2047, 2048],
     cells: [1248, 1248],
     planted: 322,

@@ -1611,7 +1611,7 @@ reaches a tower there, and the module places a none-to-north. At frequency 2
 and size 2 the module places 5,126 of the game's 5,140 window cliffs (14 the
 game has that we do not, 11 the other way, mostly the same position with
 another orientation); at defaults all 2,484 match. That is a shipped-code
-defect in the Gleba cliffs at moved sliders, left for its own issue.
+defect in the Gleba cliffs at moved sliders, tracked in #606.
 
 **Planted breaks.** Each break went into `gleba_towers.rs`, the module was
 rebuilt, and every gate run:
@@ -1640,7 +1640,7 @@ showed stone does not block. But no gate can see the break: with stone
 added as an obstacle, the whole-window measurement still matches the game
 at every cell centre in all three natural arms. Stone never sits within
 reach of a 3 x 3 soil cell on these maps. A capture with a stone placed by
-script inside a planting cell would close it.
+script inside a planting cell would close it (#607).
 
 ### Nauvis: the terrain graded against a real surface (2026-11-26)
 
