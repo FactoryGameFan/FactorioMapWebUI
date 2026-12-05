@@ -1554,11 +1554,13 @@ build in headless Chrome 158 with no DevTools client, 16 workers on hammond,
 | 1,024 | 2,048 x 2,048 | 3,604 ms | 3,533 to 3,720 ms |
 | 2,048 | 4,096 x 4,096 | 10,496 ms | 10,302 to 10,591 ms |
 
-Each doubling of the radius is 4x the tiles and 2.5 to 2.9x the time, since
-the fixed ring each request reads shrinks in share as requests fill up. The
-default stays at 512: it covers the preview, and 1.3 s is about what a
-preview render costs. 2,048 is the ceiling, because 10 s is already a long
-wait for a list. Node alone, one thread, took about 5.2 s at 512.
+Each doubling of the radius is 4x the tiles and 2.5 to 2.9x the time. A
+likely reason, not timed on its own: a small search splits into small
+requests, and each request also reads a ring of chunks around itself, so a
+small search pays more ring per tile. The default stays at 512: it covers
+the preview, and 1.3 s is close to the 1.1 s a Gleba `all` preview took in
+slice 6 above. 2,048 is the ceiling, because 10 s is already a long wait for
+a list. Node alone, one thread, took about 5.2 s at 512.
 
 **The module** is 662,473 bytes against 648,605 at the branch point
 (+13,868): the tower rules and the view.
