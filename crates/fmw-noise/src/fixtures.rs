@@ -12952,6 +12952,9 @@ fn gleba_corrected_tiles_against_a_columns_request() {
 // Aquilo (#454): the terrain against a real surface, in its own file.
 mod aquilo_real_surface;
 
+// Aquilo (#586): the wells' tile rewrite against four real surfaces.
+mod aquilo_well_tiles;
+
 // Gleba (#454, slice 3): stone and the stromatolites against a real surface.
 mod gleba_entities;
 
