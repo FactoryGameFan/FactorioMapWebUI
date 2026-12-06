@@ -846,9 +846,14 @@ mod reach_tests {
 const KEPT_CHUNKS_MAX: i64 = 324;
 
 /// Aquilo's `all`, `resources` and `rocks` views at one tile per pixel: the
-/// corrected terrain, then the entities a real surface places, each over its
-/// footprint (`AquiloPlaced::footprint`), in the paint order that puts the
-/// earlier autoplace group on top (`AquiloPlaced::paint_rank`).
+/// corrected terrain with the wells' tile rewrite drawn as its expected
+/// outcome (#586, `placement::aquilo_well_tiles`), then the entities a real
+/// surface places, each over its footprint (`AquiloPlaced::footprint`), in
+/// the paint order that puts the earlier autoplace group on top
+/// (`AquiloPlaced::paint_rank`). The rewrite is drawn in all three views,
+/// because a real surface has it wherever it has the wells, whichever
+/// entities a view shows; the `terrain` view runs no entity generator, so it
+/// does not know where the wells are and draws none of it.
 fn render_aquilo_entities(
     req: &Request,
     stack: &RefCell<AquiloStack>,
@@ -874,7 +879,7 @@ fn render_aquilo_entities(
     for ty in y0..y0 + h {
         for tx in x0..x0 + w {
             let color = surface
-                .tile(tx, ty)
+                .shown_tile(tx, ty)
                 .expect("the entity area holds the window")
                 .color();
             out[offset] = color[0];

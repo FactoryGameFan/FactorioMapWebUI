@@ -64,6 +64,7 @@ when this file does not. Get it with `shasum -a 256 src/noise/wasm/engine.wasm`.
 | 17 (#16) | Nauvis slice 1 - fish, rocks and trees through the per-chunk generator and apply, at one tile per pixel, 33,481 of 33,481 with the later groups off; at that point the resources, enemies and cliffs still drew by their old rules | rocks and trees done |
 | 18 (#16, #584) | Nauvis slices 2 and 3 - the spawners and worms, then the six resources with crude oil's chunk penalty and the ores' tree removal, placed as a REAL surface places them; only the cliffs still drew by their old rule | resources and enemies done |
 | 19 (#16) | Nauvis slice 4 - the cliffs, placed as a REAL surface places them, with the cascade and the entities' blocking; #16 closed. The ores' tree-removal roll is the one thing a preview cannot reproduce (75 px in `all` at High) | done |
+| 20 (#586) | Aquilo's well tile rewrite in `all`, `resources` and `rocks`, drawn as its expected outcome (each well's 3 x 3 to `snow-lumpy`, a ring to `ice-rough`), calibrated on four seeds; tile errors against the map a player gets fall from 2,756 to 1,493 at seed 123456 | done |
 
 **Every planet, every view the panel offers, renders through the engine.** Gleba
 offers terrain, trees, cliffs, resources, enemies and all, and since 2026-11-28 it is open to every visitor. The
@@ -2679,7 +2680,7 @@ and the extra windows were added beside it rather than accepting the constants.
 are now a reference (2026-11-26, see "Aquilo against a real surface" below).**
 Before that the terrain gap to the preview was 0 of 1,048,576, and since #492
 the composite's was too, inside a 4-pixel border. The spec is
-`test/wasmAquiloRenderParity.spec.ts` (37 tests since #589, 32 since #553, 27 since the real-surface change, 24 since #492, 26 before: the
+`test/wasmAquiloRenderParity.spec.ts` (46 tests since #586, 42 since #589 (this line said 37, a stale count), 32 since #553, 27 since the real-surface change, 24 since #492, 26 before: the
 per-colour fingerprint and the halo-radius check went. About 17 to 20 seconds on
 tealc, about 1.5 times Fulgora's). All of it uses the derived surface seed 3111923328
 for map seed 123456, and the window is -512 to 511 at one tile per pixel.
@@ -2692,8 +2693,9 @@ for map seed 123456, and the window is -512 to 511 at one tile per pixel.
 | same, levers left at neutral (control)                         | 13,707 (13,194 before) |
 | raw map seed instead of the derived one, 256 by 256 at spawn   | 7,376 of 8,843 land pixels differ (83%; measured, asserted > 50%) |
 | `all`, `resources`, `rocks` against the REAL surface's entities (#553) | 0 of 1,048,576 each |
+| same views, tile pixels against the map a player gets, wells' rewrite included (#586) | 1,427, 1,427, 1,493 (2,120, 2,120, 2,756 with no rewrite drawn) |
 | full PNG, a reference since #553: entity pixels, ours against the preview's | 4,716 against 5,692 |
-| same, pixels where both show a tile and differ                 | 1,036 (1,064 before #553) |
+| same, pixels where both show a tile and differ                 | 2,756 (1,036 before #586, 1,064 before #553) |
 | footprint pixels outside, grown by 1 pixel                     | 7                     |
 | footprint pixels outside, grown by 2 pixels                    | 0                     |
 | footprint share of the window                                  | 3.59% (asserted 1% to 10%) |
@@ -2785,9 +2787,11 @@ generator, and the 209/209 real-surface replay confirms them.
   huge's box everywhere because huge never wins an argmax, is gone: huge and big
   are separate `order` groups and are never arbitrated against each other.
   That is how the game gets about 12% huge (22 of 190 on the real surface).
-- No well tile rewrite. The wells' `created_effect` rewrites nearby ocean during
-  map generation, but the game's preview PNG shows none of it (0 pixels), so
-  the port does not model it. The preview also runs no tile correction.
+- No well tile rewrite in the preview. The wells' `created_effect` rewrites
+  nearby ocean during map generation, but the game's preview PNG shows none of
+  it (0 pixels). The preview also runs no tile correction. Since #586 the
+  real-surface views draw the rewrite's expected outcome (see "Aquilo's well
+  tile rewrite" below).
 - Not ported, each unreachable on Aquilo today: `placement_density`, grid
   snapping, the richness tie-break inside a multi-prototype group
   (`generate_chunk` refuses one; Vulcanus's solid ores share `order` `"b"` and
@@ -2943,8 +2947,8 @@ Gleba's recipe):
 | `aquilo_entities_whole_window_real_surface` (ignored, about 4 s release) | the whole window | 635 of 635; 632 with no ring |
 | `test/wasmAquiloRenderParity.spec.ts` | `all`, `resources`, `rocks` against the fixture's entities painted on our terrain | 0 of 1,048,576 each |
 | same | the app's 128-pixel tiles stitched against the whole `all` render | byte for byte |
-| same | the full preview PNG, a reference: entity pixels, and tiles where both show one | 5,692 against our 4,716; 1,036 |
-| same | the paced capture (#589), a reference: pixels differing in `all`, `resources`, `rocks`; and the forced grade still 0 | 140, 45, 95; 0 |
+| same | the full preview PNG, a reference: entity pixels, and tiles where both show one | 5,692 against our 4,716; 1,036 (2,756 since #586) |
+| same | the paced capture (#589), a reference: pixels differing in `all`, `resources`, `rocks`; and the forced grade still 0 (entity pixels only since #586) | 140, 45, 95; 0 |
 | `aquilo_entities_against_the_unforced_reference` | the paced capture, a reference: spawn, lithium and a 160 x 160 window west of spawn (matched, ours, game); the same window against the forced capture | (69, 69, 69), (43, 43, 43), (28, 41, 40); (41, 41, 41) |
 | `aquilo_entities_whole_window_unforced_reference` (ignored, about 8 s release) | the whole window against the paced capture, a reference | 616 of 634, 635 drawn |
 
@@ -2972,14 +2976,14 @@ control (`aquilo_entity_replay_rows_order_control`, and a rows line in the
 ignored whole-window test), green on every capture, so the grade could not
 catch the order being wrong.
 
-**What is still not drawn: the wells' tile rewrite.** Each well's
-`created_effect` spawns two explosions whose `set-tile` effects turn nearby
-water into snow and ice. On the default window that rewrites 2,756 tiles,
-2,120 of them outside every well's 3 x 3 footprint, up to 5 tiles from a
-well. The outer explosion is a `cluster` of seven at a random distance, from
-the surface's own random generator (read from the Lua, not traced), so a
-tile of the preview cannot reproduce it. It moves no entity in the forced
-capture.
+**The wells' tile rewrite was not drawn here; since #586 its expected
+outcome is.** Each well's `created_effect` spawns two explosions whose
+`set-tile` effects turn nearby water into snow and ice. On the default window
+that rewrites 2,756 tiles, 2,120 of them outside every well's 3 x 3
+footprint, up to 5 tiles from a well. The outer explosion is a `cluster` of
+seven at a random distance, from the surface's own random generator, so a
+tile of the preview cannot reproduce it exactly. It moves no entity in the
+forced capture. The next section has the rule and its grades.
 
 **A paced game differs near the wells (#589, 2026-11-28).** The fixture above
 is one big forced request. A real game queues the request and the engine
@@ -3023,6 +3027,191 @@ planted break above).
 In absolute terms it is 90 ms on the app's default view.
 
 The module grew from 548,809 to 554,359 bytes.
+
+### Aquilo's well tile rewrite, drawn as its expected outcome (#586, 2026-12-04)
+
+When a well is created, its `created_effect` turns the water near it into
+snow and ice. All three wells (crude oil, lithium brine, fluorine vent) share
+one effect (`space-age/prototypes/entity/resources.lua`, `create_tiles`, at
+2.1.23): an inner explosion that sets `snow-lumpy` within radius 1.5, with no
+randomness, and an outer `cluster` of seven points at distance 2 plus up to
+4 at random, each setting `snow-patchy` within radius 1 and `ice-rough`
+within radius 2. Every `set-tile` skips tiles with `ground_tile` or
+`resource` in their mask, so only `ammoniacal-ocean`, `ammoniacal-ocean-2`
+and `brash-ice` change. The cluster's points come from the surface's own
+random generator, the one tree removal draws from, so a preview tile cannot
+know them. Since #586 the `all`, `resources` and `rocks` views draw the
+expected outcome, as tree removal does (`placement/aquilo_well_tiles.rs`,
+applied by `real_surface_window` into `AquiloSurfaceWindow::shown`).
+
+**Measured first, at four seeds.** `scripts/probes/aquilo-well-tile-rewrite`
+captures the forced request of the #553 fixture twice per seed, once as
+shipped and once with `created_effect` removed from the three wells, and
+keeps each well's 13 x 13 neighbourhood in both runs plus every window tile
+that differs (`oracle-aquilo-well-tile-rewrite.seed{123456,2024,31337,987654}.json`).
+Both runs placed the same wells at every seed. A second run of seed 123456
+wrote a byte-identical file.
+
+| map seed | wells within 8 tiles | tiles rewritten in -512..511 |
+| ---: | ---: | ---: |
+| 123456 | 130 | 2,756 |
+| 2024 | 132 | 3,030 |
+| 31337 | 115 | 2,588 |
+| 987654 | 84 | 1,741 |
+
+**The distance.** A tile counts toward one well only when no other well's
+tile is within 6 on both axes, so each share belongs to one well. The odds
+of a change, laid out by offset (`calibrate.ts` prints the table), are
+highest on the well's own tile and fall off in every direction. The fixed
+`snow-lumpy` block is exactly the well's 3 x 3, which a radius of 1.5 around
+the well's tile CENTRE gives; around the explosion's nominal offset of (0.5,
+0.5), a tile corner, it would cover a 2 x 2 by tile centres. The rest is not
+perfectly symmetric (77.9% at (0, -3) against 59.3% at (0, 3), and 80.1% at
+(-3, 0) against 72.6% at (3, 0)); why was not looked into. The cluster's
+tiles are circles around points scattered in every direction, so the odds
+fall off with straight-line distance. The ring is therefore the squared distance
+between tile centres, `dx^2 + dy^2`. A square (Chebyshev) ring lumps (2, 2)
+and (3, 2) in with (2, 0) and (3, 0), and scores worse on every seed (below).
+
+Per squared distance, water tiles one well reaches, pooled over the four
+seeds (unchanged / `ice-rough` / `snow-patchy` / `snow-lumpy`):
+
+| `dx^2 + dy^2` | water tiles | unchanged | ice-rough | snow-patchy | snow-lumpy | changed |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 to 2 (the 3 x 3) | 1,297 | 0 | 0 | 0 | 1,297 | 100% |
+| 4 | 586 | 57 | 389 | 140 | 0 | 90.3% |
+| 5 | 1,179 | 153 | 768 | 258 | 0 | 87.0% |
+| 8 | 600 | 149 | 333 | 118 | 0 | 75.2% |
+| 9 | 591 | 162 | 296 | 133 | 0 | 72.6% |
+| 10 | 1,198 | 404 | 549 | 245 | 0 | 66.3% |
+| 13 | 1,197 | 615 | 411 | 171 | 0 | 48.6% |
+| 16 | 600 | 393 | 162 | 45 | 0 | 34.5% |
+| 17 | 1,212 | 843 | 287 | 82 | 0 | 30.4% |
+| 18 | 603 | 435 | 131 | 37 | 0 | 27.9% |
+| 20 | 1,237 | 961 | 231 | 45 | 0 | 22.3% |
+| 25 | 1,838 | 1,671 | 167 | 0 | 0 | 9.1% |
+
+The change share by seed, for the rings near the line:
+
+| `dx^2 + dy^2` | 123456 | 2024 | 31337 | 987654 |
+| ---: | ---: | ---: | ---: | ---: |
+| 4 | 92.8% | 89.9% | 89.3% | 89.1% |
+| 5 | 88.6% | 86.4% | 87.4% | 85.5% |
+| 8 | 79.7% | 73.6% | 73.7% | 73.7% |
+| 9 | 72.2% | 75.1% | 72.6% | 68.9% |
+| 10 | 64.0% | 68.9% | 66.7% | 64.4% |
+| 13 | 47.1% | 50.7% | 49.0% | 46.8% |
+
+By Chebyshev ring, pooled: 100% at 0 and 1, then 84.8% at 2 (2,365 water
+tiles: 359 unchanged, 1,490 `ice-rough`, 516 `snow-patchy`), 55.0% at 3
+(3,589: 1,616, 1,387, 586), 19.7% at 4, 2.6% at 5 and 3 of 7,782 tiles at 6.
+`calibrate.ts` prints every table per seed.
+
+**The rule** (`WELL_TILE_REWRITE`): every water tile in the well's 3 x 3
+becomes `snow-lumpy`; outside it, every water tile at `dx^2 + dy^2 <= 10`
+becomes `ice-rough`. Those are the rings whose pooled odds of a change are
+above one half, and `ice-rough` is the most common result in each, at every
+seed. The rule reads the tiles before any rewrite, so a tile one well's ring
+painted is still water to the next well's block, and the block wins.
+Leaving any one seed out of the pooling picks the same rings and tile, so
+each seed is also scored by a rule it did not shape.
+
+**Three arms against the map a player gets**, by tile name over the 1024
+window (`the_rule_against_four_real_surfaces`, run on the game's own
+unrewritten tiles and wells):
+
+| seed | (a) no rewrite | (b) the 3 x 3 only | (c) 3 x 3 and ring, shipped | (c) with a Chebyshev ring of 2 and 3 |
+| ---: | ---: | ---: | ---: | ---: |
+| 123456 | 2,756 | 2,186 | **1,493** | 1,669 |
+| 2024 | 3,030 | 2,395 | **1,708** | 1,882 |
+| 31337 | 2,588 | 2,054 | **1,450** | 1,624 |
+| 987654 | 1,741 | 1,380 | **1,004** | 1,122 |
+
+(c) beats (b) on every seed, with 27% to 32% fewer wrong tiles, which is the
+condition it shipped on. In (b) the 3 x 3 painted 636 tiles at seed 123456
+and 570 were right; the 66 others are where a neighbouring well's outer
+cluster got there first. What (c) still gets wrong is the random part: the
+`snow-patchy` share of every ring, the ring tiles the cluster missed, and
+the tiles past the ring it reached.
+
+**Which views draw it.** `all`, `resources` and `rocks`, at one tile per
+pixel, the views that place the wells; a real surface has the rewrite
+wherever it has the wells, whichever entities a view shows. In `all` and
+`resources` each well paints its own 3 x 3, so only the ring shows there;
+`rocks` shows both. The `terrain` view is unchanged: it runs no entity
+generator, so it does not know where the wells are, and it is graded at
+levers that place no wells. Other zooms draw no entity and so no rewrite.
+At Fast, a tile places no well outside its own chunks, so it also misses
+the rewrite of a well just past its edge.
+
+**Grades.**
+
+| test | what | frozen |
+| --- | --- | --- |
+| `the_rule_against_four_real_surfaces` | the three arms above, by tile name | the table above |
+| `every_part_of_the_rule_is_load_bearing` | six changed rules, each worse by name on every seed | e.g. seed 123456: no block 2,037, block `snow-patchy` 2,046, ring `snow-patchy` 2,162, ring `ice-smooth` 2,554, ring to 9 1,542, ring to 13 1,556 |
+| `test/wasmAquiloRenderParity.spec.ts` | `all`, `resources`, `rocks` at seed 123456 against the game's entities and the GAME's rewritten tiles: entity pixels, then tile pixels | 0 each; 1,427, 1,427, 1,493 (2,120, 2,120, 2,756 with no rewrite drawn) |
+| same | the terrain view is the run with no rewrite: every tile around every well, and the window's colour counts, at seeds 123456 and 987654 | 0 wrong |
+| same | seed 987654, `rocks`, tile pixels against the shipped run | 1,004 (1,741 with none) |
+| same | the app's 128-pixel tiles stitched against the whole `all` render | byte for byte |
+| `the_all_view_is_terrain_plus_both_overlays` (`fmw-wasm`) | `all` is the shared base plus both overlays; the base is now the rewritten tiles, so where `resources` and `rocks` agree but differ from `terrain`, `all` must show that rewrite tile | every pixel; a planted `all` without wells, and one without icebergs, each go red |
+
+Against the full stripped windows (measured once, not committed), our
+terrain matched at all 1,048,576 tiles at each of the four seeds, and the
+`rocks` view's tile pixels differed from the shipped run at exactly the
+Rust counts: 1,493, 1,708, 1,450 and 1,004. No iceberg covers a rewritten
+tile at any seed: icebergs stand on land and the rewrite changes only water.
+
+Other frozen numbers that moved: the Fast counts against the real surface
+are now 1,437, 1,430 and 1,500 (High's residual plus the same 10, 3 and 7);
+the Fast seam count went from 432 to 520; the full preview PNG's
+tile-against-tile count went from 1,036 to 2,756 (our `all` view moved 1,821
+pixels; 1,745 of them matched the PNG before and 25 match it now; equalling
+the rewrite count is a coincidence); 11 of the 14 `aquilo:render` digests
+(the two terrain rows and "slider fluorine vent frequency | all" did not
+move, the same three as in #553; not looked into). The paced reference now
+counts entity pixels only, still 140, 45 and 95.
+
+**Planted breaks, each through the rebuilt module, the Rust rule tests and
+the spec:**
+
+| break | Rust (`aquilo_well_tiles`) | spec |
+| --- | --- | --- |
+| no 3 x 3 block | red (4 tests) | red in `rocks` only: 2,037 tiles against 1,493; seed 987654 1,345; Fast `rocks`; one digest. `all` and `resources` stay green, because the well covers its own 3 x 3 |
+| no ring | red (3) | 18 red: 2,120, 2,120, 2,186; seed 987654 1,380; Fast; seams 432; full PNG 1,036; digests |
+| block `snow-patchy` | red (4) | red in `rocks` only, as the first row (2,046) |
+| ring `snow-patchy` | red (3) | 17 red: 2,096, 2,096, 2,162; seed 987654 1,406 |
+| ring `ice-smooth` | red (3) | **nothing**: every spec test stays green |
+| ring to `dx^2 + dy^2 <= 9` | red (3) | 18 red: 1,476, 1,476, 1,542; seed 987654 1,040 |
+| ring to `<= 13` | red (3) | 18 red: 1,490, 1,490, 1,556; seed 987654 1,050 |
+| entities placed on the rewritten tiles | green (they place nothing) | 22 red: entity pixels 2,488, 928, 1,854 |
+
+Two gaps, stated rather than hidden. The `ice-smooth` row: `ice-rough` and
+`ice-smooth` share a map colour, so no picture can tell them apart, and only
+the Rust test, which grades by name, sees it. And the block is graded by
+`rocks` alone in the spec, because `all` and `resources` paint the well over
+it.
+
+**What it costs: nothing measurable.** WASM under Node, the 1024 window as 64
+tiles of 128 summed on one thread, High, median of 7 interleaved runs, `main`'s
+engine at 63d9410 against this one, on hammond:
+
+| view | `main` | this change |
+| --- | ---: | ---: |
+| `terrain` (code unchanged) | 2,676 ms | 2,882 ms |
+| `all` | 5,409 ms | 5,478 ms |
+| `resources` | 5,474 ms | 5,475 ms |
+| `rocks` | 5,482 ms | 5,411 ms |
+
+The ranges overlap in every row (`all` 4,732 to 5,523 against 4,751 to
+5,532), and the `terrain` row, whose code did not change, moved more than
+any other, so the differences are noise. The rewrite reads at most 98 tiles per
+well (a 7 x 7 for the ring, then again for the block). The module grew from 648,605 to 650,689 bytes.
+
+**What a player's map can still show differently.** A paced game (#589)
+rewrites its own random tiles, 2,797 at seed 123456 against the forced 2,756,
+and the rule is calibrated on forced requests only. Tiles two wells reach
+were left out of the calibration and get the same rule.
 
 ### Vulcanus: the terrain graded against a real surface (2026-11-26)
 
@@ -3456,14 +3645,17 @@ parity specs check terrain is byte-identical.
   own area, so dropping them roughly halves a render.
 
 What Fast gives up, frozen in the parity specs against the same real-surface
-fixtures (1024 window, seed 123456), with High beside it:
+fixtures (1024 window, seed 123456), with High beside it. Since #586
+Aquilo's are graded against the map a player gets, wells' tile rewrite
+included, so High carries the rewrite's residual and Fast's own cost is
+still 10, 3 and 7 pixels:
 
 | planet, view                   | Fast px | High px |
 | ------------------------------ | ------: | ------: |
 | Gleba `all`, map a player gets |   1,730 |       5 |
-| Aquilo `all`                   |      10 |       0 |
-| Aquilo `resources`             |       3 |       0 |
-| Aquilo `rocks`                 |       7 |       0 |
+| Aquilo `all`                   |   1,437 |   1,427 |
+| Aquilo `resources`             |   1,430 |   1,427 |
+| Aquilo `rocks`                 |   1,500 |   1,493 |
 | Nauvis `trees`, trees arm      |     307 |       0 |
 | Nauvis `rocks`, trees arm      |      35 |       0 |
 | Nauvis `all`, trees arm        |     329 |       0 |
@@ -3479,7 +3671,7 @@ fixtures (1024 window, seed 123456), with High beside it:
 
 And the seams: cut into the app's tiles, a Fast render no longer stitches to
 the whole Fast render. Gleba's sixteen 256-pixel tiles differ from it at
-2,177 pixels (0.21%), Aquilo's sixty-four 128-pixel tiles at 432 (0.04%),
+2,177 pixels (0.21%), Aquilo's sixty-four 128-pixel tiles at 520 (0.05%; 432 before #586),
 and Nauvis's sixteen 256-pixel tiles at 1,278 (`trees`), 155 (`rocks`) and 246 (`cliffs`).
 High stitches to 0 on all three. The frozen Fast counts in the table above
 are for one whole 1024 window against the reference. The app also renders in

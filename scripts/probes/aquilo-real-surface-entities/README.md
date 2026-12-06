@@ -47,7 +47,8 @@ stops unless each report's `buildLine` names 2.1.23. It writes
   entity and chunk. It rewrites 2,756 tiles of the window, 2,120 of them
   outside every well's 3 x 3 footprint, at most 5 tiles from a well. The
   outer explosion is a random `cluster` of seven, so the engine cannot
-  reproduce it and does not draw it.
+  reproduce it and does not draw it. (Since #586 it draws the rewrite's
+  expected outcome, calibrated with `scripts/probes/aquilo-well-tile-rewrite`.)
 - **Re-running it wrote a byte-identical file** (`cmp`).
 
 ## The unforced arm, `FMW_UNFORCED=1` (#589)
