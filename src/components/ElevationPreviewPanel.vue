@@ -9,6 +9,7 @@ import {
   type PreviewView,
 } from "../model/planetCapabilities";
 import { PLANET_LABELS, PLANETS, type Planet } from "../model/planets";
+import { previewMapKey, type PreviewOverlay } from "../model/previewOverlay";
 import { NAUVIS_MAX_STARTING_POINTS, type Accuracy } from "../noise/wasm/request";
 import { surfaceSeedForPlanet } from "../model/planetSurfaceSeed";
 import { usePresetsStore } from "../store/presets";
@@ -38,6 +39,13 @@ const props = defineProps<{
    */
   centerX?: number;
   centerY?: number;
+  /**
+   * Marks a Map Tools panel draws over the picture, in world tiles (the tower
+   * finder's spots, #581). Drawn only over a picture of the overlay's own
+   * planet and map (`PreviewOverlay.map`), and placed against the window that
+   * picture was rendered for.
+   */
+  overlay?: PreviewOverlay | null;
 }>();
 // In the app no renderer is passed -> build the real worker-backed one (which
 // registers its own onBeforeUnmount). Tests inject a fake, so no Worker is made.
@@ -59,6 +67,24 @@ const seed = ref<number | null>(null);
 const hasRendered = ref(false);
 /** Wall-clock ms of the last completed render, or null before/behind a failure. */
 const elapsedMs = ref<number | null>(null);
+/** The top-left world tile of the picture on screen, set when a render starts painting. */
+const drawnOrigin = ref<{ x: number; y: number; planet: Planet; map: string } | null>(null);
+const overlayShown = computed(() => {
+  const o = props.overlay;
+  const d = drawnOrigin.value;
+  return (
+    !!o &&
+    !!d &&
+    o.planet === d.planet &&
+    o.planet === planet.value &&
+    o.map === d.map &&
+    hasRendered.value
+  );
+});
+const overlayViewBox = computed(() => {
+  const d = drawnOrigin.value;
+  return d ? `${d.x} ${d.y} ${PREVIEW_PX * TILES_PER_PIXEL} ${PREVIEW_PX * TILES_PER_PIXEL}` : "";
+});
 
 const preview = computed(() =>
   store.activePreset ? elevationCtxFromPreset(store.activePreset) : null,
@@ -197,6 +223,13 @@ async function generate(reroll = false) {
   const seed0 = surfaceSeedForPlanet(planet.value, mapSeed);
 
   const half = (PREVIEW_PX * TILES_PER_PIXEL) / 2; // 512
+  const origin = {
+    x: Math.round(props.centerX ?? 0) - half,
+    y: Math.round(props.centerY ?? 0) - half,
+    planet: planet.value,
+    // Only Gleba draws an overlay today, so its controls name the map.
+    map: previewMapKey(seed0, info.glebaControls),
+  };
 
   loading.value = true;
   error.value = null;
@@ -225,8 +258,8 @@ async function generate(reroll = false) {
         // path only on whole-tile coordinates (`terrain_at` in
         // crates/fmw-wasm/src/render.rs); a fractional center sends every
         // pixel down the point path instead.
-        originX: Math.round(props.centerX ?? 0) - half,
-        originY: Math.round(props.centerY ?? 0) - half,
+        originX: origin.x,
+        originY: origin.y,
         tilesPerPixel: TILES_PER_PIXEL,
         accuracy: ui.accuracy,
         waterLevel: info.ctx.waterLevel,
@@ -263,6 +296,7 @@ async function generate(reroll = false) {
         // Reveal the canvas as soon as there is anything on it, so the fill-in
         // is visible rather than hidden until the last tile.
         hasRendered.value = true;
+        drawnOrigin.value = origin;
       },
     );
     if (completed && mine === generation) {
@@ -502,12 +536,32 @@ function setAccuracy(value: string) {
       {{ elevationOnlyNote }}
     </p>
     <div class="preview-stage f-bevel-in">
-      <canvas
-        v-show="supported && hasRendered && !error"
-        ref="canvas"
-        data-test="preview-canvas"
-        class="preview-canvas f-preview-media"
-      />
+      <div v-show="supported && hasRendered && !error" class="preview-frame f-preview-media">
+        <canvas
+          v-show="supported && hasRendered && !error"
+          ref="canvas"
+          data-test="preview-canvas"
+          class="preview-canvas"
+        />
+        <svg
+          v-if="overlayShown && overlay"
+          class="preview-overlay"
+          data-test="preview-overlay"
+          :viewBox="overlayViewBox"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <rect
+            v-for="(r, i) in overlay.rects"
+            :key="i"
+            :class="`mark-${r.kind}`"
+            :x="r.x"
+            :y="r.y"
+            :width="r.w"
+            :height="r.h"
+          />
+        </svg>
+      </div>
       <p v-if="!supported" class="dim" data-test="unsupported">
         {{ unsupportedMessage }}
       </p>
@@ -573,6 +627,47 @@ function setAccuracy(value: string) {
   justify-content: center;
   background: var(--f-inset);
   padding: 8px;
+}
+.preview-frame {
+  position: relative;
+}
+.preview-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+.preview-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.preview-overlay rect {
+  vector-effect: non-scaling-stroke;
+  fill: none;
+}
+.preview-overlay .mark-reach {
+  stroke: #ffe08a;
+  stroke-width: 1.5;
+}
+.preview-overlay .mark-selected {
+  stroke: #ffffff;
+  stroke-width: 2.5;
+}
+.preview-overlay .mark-tower {
+  fill: #ffffff;
+}
+.preview-overlay .mark-plants {
+  fill: rgba(94, 182, 99, 0.65);
+  stroke: #1d3d1f;
+  stroke-width: 0.5;
+}
+.preview-overlay .mark-blocked {
+  fill: rgba(220, 60, 50, 0.55);
+  stroke: #3d1d1d;
+  stroke-width: 0.5;
 }
 .error {
   color: var(--f-red);

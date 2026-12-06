@@ -12,7 +12,9 @@ import IslandFinderPanel from "./components/IslandFinderPanel.vue";
 import PresetBar from "./components/PresetBar.vue";
 import ResourcesTab from "./components/ResourcesTab.vue";
 import TerrainTab from "./components/TerrainTab.vue";
+import TowerFinderPanel from "./components/TowerFinderPanel.vue";
 import type { Planet } from "./model/planets";
+import type { PreviewOverlay } from "./model/previewOverlay";
 import FTabs from "./ui/FTabs.vue";
 
 const TABS = ["Resources", "Terrain", "Enemy", "Advanced", "Map Tools"];
@@ -36,6 +38,15 @@ function onIslandJump(target: { x: number; y: number }) {
   // watcher below keeps it through that very switch.
   jumpTarget.value = { ...target, planet: "fulgora" };
   selectedPlanet.value = "fulgora";
+}
+
+/** The tower finder's spots, drawn over a Gleba preview (#581). */
+const overlay = ref<PreviewOverlay | null>(null);
+
+function onTowerJump(target: { x: number; y: number }) {
+  // As the island finder, for Gleba.
+  jumpTarget.value = { ...target, planet: "gleba" };
+  selectedPlanet.value = "gleba";
 }
 
 // A jump target named for one planet's geography is meaningless on another -
@@ -103,6 +114,7 @@ watch(selectedPlanet, (planet) => {
           <EnemyTab v-else-if="activeTab === 'Enemy'" />
           <div v-else-if="activeTab === 'Map Tools'" class="map-tools-tab">
             <IslandFinderPanel @jump="onIslandJump" />
+            <TowerFinderPanel @jump="onTowerJump" @overlay="overlay = $event" />
             <p v-if="jumpTarget" class="jump-note" data-test="jump-target">
               Centered on {{ jumpTarget.x }}, {{ jumpTarget.y }}.
             </p>
@@ -115,6 +127,7 @@ watch(selectedPlanet, (planet) => {
           v-model:planet="selectedPlanet"
           :center-x="jumpTarget?.x"
           :center-y="jumpTarget?.y"
+          :overlay="overlay"
         />
       </aside>
     </div>

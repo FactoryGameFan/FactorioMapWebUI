@@ -120,7 +120,8 @@ export interface ElevationRenderRequest {
     | "trees"
     | "rocks"
     | "all"
-    | "landmask";
+    | "landmask"
+    | "towerScores";
   /**
    * Per-resource control levers (control:<res>:frequency|size|richness), keyed by
    * controlName - consumed only when `view: "resources"`. Missing entries default
@@ -464,7 +465,7 @@ function renderFulgoraThroughWasm(
 function renderGlebaThroughWasm(
   req: ElevationRenderRequest,
   engine: EngineExports,
-  view: "terrain" | "trees" | "cliffs" | "resources" | "enemies" | "all",
+  view: "terrain" | "trees" | "cliffs" | "resources" | "enemies" | "all" | "towerScores",
 ): ElevationRenderResult {
   const pixels = renderThroughWasm(engine, {
     planet: "gleba",
@@ -744,6 +745,12 @@ export function runRenderRequest(
   // Before any dispatch: a planet with no renderer must not fall through to Nauvis.
   if (!PLANET_CAPABILITIES[planet].rendered) throw new Error(unsupportedPair(planet, req.view));
   const view = servedView(planet, req.view);
+  // The tower finder's scores (#581) are Gleba's alone, and not a picture, so
+  // no other planet falls back to its terrain for them.
+  if (view === "towerScores") {
+    if (planet !== "gleba") throw new Error(unsupportedPair(planet, view));
+    return renderGlebaThroughWasm(req, requireEngine(engine), view);
+  }
   if (
     view === "terrain" ||
     view === "resources" ||
