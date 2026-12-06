@@ -8,6 +8,8 @@ import { decodePng, type DecodedImage } from "./oracle/decodePng";
 import realSurface from "./fixtures/oracle-aquilo-real-surface.seed123456.json";
 import realEntities from "./fixtures/oracle-aquilo-real-surface-entities.seed123456.json";
 import unforcedEntities from "./fixtures/oracle-aquilo-real-surface-entities-unforced.seed123456.json";
+import wellTiles from "./fixtures/oracle-aquilo-well-tile-rewrite.seed123456.json";
+import wellTilesOther from "./fixtures/oracle-aquilo-well-tile-rewrite.seed987654.json";
 import {
   consultedCount,
   expectFrozen,
@@ -47,8 +49,11 @@ import type { AquiloRenderRequest, AquiloResourceControls } from "../src/noise/w
  *    by the correction's footprint, 718 pixels. Before the correction it was 0.
  * 3. The wells and icebergs of the `all`, `resources` and `rocks` views against
  *    `oracle-aquilo-real-surface-entities.seed123456.json`, every entity a
- *    REAL surface holds over the whole 1024 window (#553): 0 pixels differ
- *    from our terrain with the game's entities painted on it. The game's map
+ *    REAL surface holds over the whole 1024 window (#553): 0 entity pixels
+ *    differ from our terrain with the game's entities painted on it. Since
+ *    #586 the views also draw the wells' tile rewrite as its expected
+ *    outcome, graded against the game's rewritten tiles at a frozen count
+ *    (`oracle-aquilo-well-tile-rewrite.seed*.json`). The game's map
  *    preview skips the apply step and runs on the raw tiles, so it shows about
  *    2.4 times as many (1,501 against 635); its full PNG is now a reference,
  *    with a superset check on the entity footprint view beside it.
@@ -503,6 +508,91 @@ function terrainWithGameEntities(
   return { width: SIZE, height: SIZE, rgb };
 }
 
+/** `map_color` by tile name, for the well rewrite fixtures. */
+const COLOR_BY_NAME: Record<string, Rgb> = {
+  "snow-flat": [190, 194, 197],
+  "snow-crests": [179, 185, 192],
+  "snow-lumpy": [166, 174, 185],
+  "snow-patchy": [156, 166, 181],
+  "ice-rough": [100, 135, 177],
+  "ice-smooth": [100, 135, 177],
+  "brash-ice": [21, 42, 56],
+  "ammoniacal-ocean": [15, 13, 25],
+  "ammoniacal-ocean-2": [17, 15, 30],
+};
+const nameColor = (name: string): Rgb => {
+  const c = COLOR_BY_NAME[name];
+  if (!c) throw new Error(`unknown tile ${name}`);
+  return c;
+};
+
+type WellTileFixture = typeof wellTilesOther;
+
+/**
+ * An RGBA terrain render of the 1024 window with the GAME's well rewrite
+ * painted on it (#586): every tile the shipped run rewrote, in the name it
+ * shows. Our terrain is the stripped run at every tile (asserted below), so
+ * this is the map a player gets.
+ */
+function withGameRewrite(
+  terrain: Uint8ClampedArray,
+  fixture: WellTileFixture = wellTiles,
+): Uint8ClampedArray {
+  const out = terrain.slice();
+  for (const [x, y, , after] of fixture.rewrite) {
+    const i = ((y as number) - fixture.window.y0) * SIZE + ((x as number) - fixture.window.x0);
+    out.set(nameColor(after as string), i * 4);
+  }
+  return out;
+}
+
+/**
+ * Pixels where `want` and `ours` differ, split in two: `entity`, where they
+ * disagree on which entity colour (or none) a pixel shows, and `tile`, where
+ * both show a tile and the tiles differ. No tile shares a colour with an
+ * entity, so the split is exact.
+ */
+function splitDiffering(
+  want: DecodedImage,
+  ours: ArrayLike<number>,
+): { entity: number; tile: number } {
+  let entity = 0;
+  let tile = 0;
+  for (let i = 0; i < want.width * want.height; i++) {
+    const g = gameKey(want, i);
+    const o = oursKey(ours, i);
+    if (g === o) continue;
+    if (ENTITY_BY_KEY.get(g) !== ENTITY_BY_KEY.get(o)) entity++;
+    else tile++;
+  }
+  return { entity, tile };
+}
+
+/** A `DecodedImage` as an RGBA render, so it can stand where a render does. */
+const asRgba = (img: DecodedImage): Uint8ClampedArray => {
+  const px = new Uint8ClampedArray(img.width * img.height * 4);
+  for (let i = 0; i < img.width * img.height; i++) {
+    px.set(img.rgb.subarray(i * 3, i * 3 + 3), i * 4);
+    px[i * 4 + 3] = 255;
+  }
+  return px;
+};
+
+/**
+ * Pixels where each view's TILES differ from the map a player gets, over the
+ * 1024 window at seed 123456 (#586). `drawn` is the engine as it ships, with
+ * the wells' rewrite drawn as its expected outcome; `undrawn` is what the
+ * engine scored before #586, with no rewrite. The `rocks` view shows every
+ * tile, so its numbers are the tile counts of the Rust test
+ * `the_rule_against_four_real_surfaces` (1,493 and 2,756); `all` and
+ * `resources` hide each well's 3 x 3 under the well's own colour.
+ */
+const REWRITE_TILE_PX = {
+  all: { drawn: 1427, undrawn: 2120 },
+  resources: { drawn: 1427, undrawn: 2120 },
+  rocks: { drawn: 1493, undrawn: 2756 },
+} as const;
+
 describe("the WASM engine draws the wells and icebergs a real surface holds (#553)", () => {
   it("the fixture is the derived seed's surface at 2.1.23, the map a player gets", () => {
     expect(realEntities.surfaceSeed).toBe(SEED0);
@@ -520,23 +610,30 @@ describe("the WASM engine draws the wells and icebergs a real surface holds (#55
   });
 
   /**
-   * **0 of 1,048,576 pixels in each view.** Every one of the 635 wells and
-   * icebergs a real surface places in the window is drawn at the game's
-   * position, and nothing else is. The Rust tests grade the same entities by
-   * position (`crates/fmw-noise/src/fixtures/aquilo_real_surface.rs`: 635 of
-   * 635 over the window, and two smaller windows in a debug build).
+   * **Entities: 0 of 1,048,576 pixels in each view.** Every one of the 635
+   * wells and icebergs a real surface places in the window is drawn at the
+   * game's position, and nothing else is. The Rust tests grade the same
+   * entities by position (`crates/fmw-noise/src/fixtures/aquilo_real_surface.rs`:
+   * 635 of 635 over the window, and two smaller windows in a debug build).
+   *
+   * **Tiles: the wells' rewrite, at its frozen count (#586).** The want
+   * image is our terrain with the GAME's rewritten tiles on it
+   * (`oracle-aquilo-well-tile-rewrite.seed123456.json`), so it is the map a
+   * player gets. The engine draws the rewrite's expected outcome, not the
+   * game's random cluster, so the tiles differ at `REWRITE_TILE_PX`; with no
+   * rewrite drawn they would differ at its `undrawn` count.
    *
    * The paint order where a well and an iceberg share a tile is the module's
    * own rule, used on both sides here, so this does not grade it; see the
    * overlap test below for where it comes from.
    */
   it.each(["all", "resources", "rocks"] as const)(
-    "the %s view matches the real surface at every pixel",
+    "the %s view matches the real surface's entities at every pixel, and its tiles at the frozen count",
     async (view) => {
       const terrain = await pngWindowRender("terrain, levers neutral", { view: "terrain" });
       const ours = await pngWindowRender(`${view}, levers neutral`, { view });
-      const want = terrainWithGameEntities(terrain, view);
-      const n = countDiffering(want, ours);
+      const want = terrainWithGameEntities(withGameRewrite(terrain), view);
+      const n = splitDiffering(want, ours);
       withDiffArtifacts(
         {
           spec: "wasmAquiloRenderParity",
@@ -545,9 +642,13 @@ describe("the WASM engine draws the wells and icebergs a real surface holds (#55
           ours: { width: SIZE, height: SIZE, rgba: ours },
         },
         () => {
-          expect(n).toBe(0);
+          expect(n).toEqual({ entity: 0, tile: REWRITE_TILE_PX[view].drawn });
         },
       );
+      // The control: the same want image against the picture with no
+      // rewrite, the engine before #586. Only tiles move.
+      const undrawn = splitDiffering(want, asRgba(terrainWithGameEntities(terrain, view)));
+      expect(undrawn).toEqual({ entity: 0, tile: REWRITE_TILE_PX[view].undrawn });
       // The view really draws entities, so the 0 above is not a terrain match.
       const counts = entityCounts(ours);
       if (view !== "rocks") expect(counts.crudeOil).toBeGreaterThan(0);
@@ -590,13 +691,155 @@ describe("the WASM engine draws the wells and icebergs a real surface holds (#55
 });
 
 /**
- * Pixels where each Fast view differs from the real surface over the 1024
- * window (High: 0 each).
+ * **The wells' tile rewrite (#586).** Each well's `created_effect` turns the
+ * water near it into snow and ice when the well is created. The inner
+ * explosion is fixed (its 3 x 3 becomes `snow-lumpy`); the outer one is a
+ * random cluster drawn from the surface's own generator. The engine draws the
+ * expected outcome (`crates/fmw-noise/src/placement/aquilo_well_tiles.rs`),
+ * calibrated on four seeds with `scripts/probes/aquilo-well-tile-rewrite`.
+ * The Rust test `the_rule_against_four_real_surfaces` grades the rule on the
+ * game's own tiles; these grade the render, at the calibration's first seed
+ * (above) and at a second one, 987654, with its own terrain.
  */
-const FAST_DIFFERING_PX = { all: 10, resources: 3, rocks: 7 } as const;
+describe("the wells' tile rewrite against real surfaces (#586)", () => {
+  /** The window's terrain render at a map seed, levers neutral. */
+  const terrainAt = async (mapSeed: number): Promise<Uint8ClampedArray> =>
+    mapSeed === 123456
+      ? pngWindowRender("terrain, levers neutral", { view: "terrain" })
+      : pngWindowRender(`terrain, levers neutral, seed ${String(mapSeed)}`, {
+          view: "terrain",
+          seed0: surfaceSeedForPlanet("aquilo", mapSeed),
+        });
 
-/** Pixels where sixty-four Fast 128-pixel tiles differ from one Fast render. */
-const FAST_SEAM_PX_128 = 432;
+  it("the fixtures are the forced request at 2.1.23, the same wells as the entity capture", () => {
+    for (const [fx, mapSeed, rewritten] of [
+      [wellTiles, 123456, 2756],
+      [wellTilesOther, 987654, 1741],
+    ] as const) {
+      expect(fx.mapSeed).toBe(mapSeed);
+      expect(fx.surfaceSeed).toBe(surfaceSeedForPlanet("aquilo", mapSeed));
+      expect(fx.buildLine).toContain("Version: 2.1.23 ");
+      expect(fx.window).toEqual({ x0: -512, y0: -512, width: SIZE, height: SIZE });
+      expect(fx.rewrite).toHaveLength(rewritten);
+    }
+    // The 123456 capture's wells within 3 tiles of the window are exactly
+    // the entity capture's, and it lists only wells.
+    const key = (e: readonly (string | number)[]): string => JSON.stringify(e.slice(0, 3));
+    const near = (e: readonly (string | number)[]): boolean =>
+      [e[1], e[2]].every((v) => Math.floor(v as number) >= -515 && Math.floor(v as number) < 515);
+    const wells = new Set(["crude-oil", "lithium-brine", "fluorine-vent"]);
+    expect(wellTiles.wells.filter(near).map(key).sort()).toEqual(
+      realEntities.entities
+        .filter((e) => wells.has(e[0] as string))
+        .map(key)
+        .sort(),
+    );
+    // And realEntities' rewrite count agrees with this capture's list.
+    expect(realEntities.wellTileRewrite.tiles).toBe(wellTiles.rewrite.length);
+  });
+
+  /**
+   * Our terrain is the run with no rewrite: the colour of every tile around
+   * every well matches the stripped run, and the whole window's colour counts
+   * match its name counts. (Against the full stripped windows, measured once
+   * on 2026-12-04 and not committed, the terrain matched at all 1,048,576
+   * tiles at each of the four seeds.) That is what lets `withGameRewrite`
+   * build the shipped surface from our terrain.
+   */
+  it.each([
+    [123456, wellTiles],
+    [987654, wellTilesOther],
+  ] as const)(
+    "at seed %i the terrain view is the surface before the rewrite",
+    async (mapSeed, fx) => {
+      const terrain = await terrainAt(mapSeed);
+      let checked = 0;
+      let wrong = 0;
+      const nb = fx.neighbourhood;
+      const side = 2 * nb + 1;
+      for (const [, x, y, stripped] of fx.wells) {
+        const tx = Math.floor(x as number);
+        const ty = Math.floor(y as number);
+        for (let k = 0; k < side * side; k++) {
+          const px = tx + (k % side) - nb - fx.window.x0;
+          const py = ty + Math.floor(k / side) - nb - fx.window.y0;
+          if (px < 0 || py < 0 || px >= SIZE || py >= SIZE) continue;
+          const name = fx.legend[(stripped as string).charCodeAt(k) - 97] as string;
+          const [r, g, b] = nameColor(name);
+          checked++;
+          const i = (py * SIZE + px) * 4;
+          if (terrain[i] !== r || terrain[i + 1] !== g || terrain[i + 2] !== b) wrong++;
+        }
+      }
+      expect(checked).toBeGreaterThan(10000);
+      expect(wrong).toBe(0);
+      const byColour = (counts: Record<string, number>): Map<number, number> => {
+        const m = new Map<number, number>();
+        for (const [name, n] of Object.entries(counts)) {
+          const k = colorKey(...nameColor(name));
+          m.set(k, (m.get(k) ?? 0) + n);
+        }
+        return m;
+      };
+      const ours = new Map<number, number>();
+      for (let i = 0; i < SIZE * SIZE; i++) {
+        const k = oursKey(terrain, i);
+        ours.set(k, (ours.get(k) ?? 0) + 1);
+      }
+      expect(ours).toEqual(byColour(fx.strippedTileCounts));
+    },
+    300000,
+  );
+
+  /**
+   * **Seed 987654, a map the calibration's first seed did not draw.** The
+   * `rocks` view shows every tile, so where it shows a tile it is graded
+   * against the shipped run: 1,004 tiles differ with the rewrite drawn,
+   * against 1,741 with none (all of them the rewrite). Those are the Rust
+   * test's counts for this seed. The ring was calibrated on four seeds,
+   * this one among them; leaving it out picks the same rule.
+   */
+  it("at seed 987654 the rocks view's tiles differ from the real surface at the frozen count", async () => {
+    const terrain = await terrainAt(987654);
+    const rocks = renderThroughWasm(await engine(), {
+      ...PNG_WINDOW,
+      seed0: surfaceSeedForPlanet("aquilo", 987654),
+      view: "rocks",
+    }).slice();
+    const want = withGameRewrite(terrain, wellTilesOther);
+    const iceberg = colorKey(...ENTITY_COLORS.iceberg);
+    let drawn = 0;
+    let undrawn = 0;
+    let icebergPx = 0;
+    for (let i = 0; i < SIZE * SIZE; i++) {
+      if (oursKey(rocks, i) === iceberg) {
+        icebergPx++;
+        continue;
+      }
+      if (oursKey(rocks, i) !== oursKey(want, i)) drawn++;
+      if (oursKey(terrain, i) !== oursKey(want, i)) undrawn++;
+    }
+    expect(icebergPx, "the view draws icebergs, so they are skipped, not missed").toBeGreaterThan(
+      0,
+    );
+    expect({ drawn, undrawn }).toEqual({ drawn: 1004, undrawn: 1741 });
+  }, 300000);
+});
+
+/**
+ * Pixels where each Fast view differs from the real surface over the 1024
+ * window, the wells' rewrite included. High differs at the rewrite's residual
+ * alone (`REWRITE_TILE_PX`: 1,427, 1,427, 1,493), so Fast's own cost is the
+ * same 10, 3 and 7 pixels it was before #586.
+ */
+const FAST_DIFFERING_PX = { all: 1437, resources: 1430, rocks: 1500 } as const;
+
+/**
+ * Pixels where sixty-four Fast 128-pixel tiles differ from one Fast render:
+ * 432 before #586. A Fast tile places no well outside its own chunks, so it
+ * also draws no rewrite from a well just past its edge.
+ */
+const FAST_SEAM_PX_128 = 520;
 
 /**
  * **The app's Fast setting (#589).** Fast places only the window's own
@@ -606,7 +849,8 @@ const FAST_SEAM_PX_128 = 432;
 describe("the Fast accuracy setting", () => {
   /**
    * Frozen per view: pixels where Fast differs from the real surface over
-   * the whole 1024 window, where High differs at none (above).
+   * the whole 1024 window, where High differs only by the wells' rewrite
+   * (above).
    */
   it.each([
     ["all", FAST_DIFFERING_PX.all],
@@ -620,7 +864,9 @@ describe("the Fast accuracy setting", () => {
         view,
         accuracy: "fast",
       });
-      expect(countDiffering(terrainWithGameEntities(terrain, view), fast)).toBe(frozen);
+      expect(countDiffering(terrainWithGameEntities(withGameRewrite(terrain), view), fast)).toBe(
+        frozen,
+      );
     },
     300000,
   );
@@ -699,10 +945,13 @@ describe("the wells and icebergs a PACED game holds, for reference only (#589)",
    *
    * - 616 of the game's 634 window entities are ours, 635 are drawn (the Rust
    *   test `aquilo_entities_whole_window_unforced_reference` holds those);
-   * - pixels that differ from our terrain with the paced game's entities
-   *   painted on it: `all` 140, `resources` 45, `rocks` 95, of 1,048,576;
+   * - pixels where our view and our terrain with the paced game's entities
+   *   painted on it disagree on the entity shown: `all` 140, `resources` 45,
+   *   `rocks` 95, of 1,048,576 (since #586 the tiles are left out, because
+   *   the views draw the wells' rewrite and this capture keeps no tiles);
    * - the wells' rewrite touched 2,797 tiles of the window paced, 2,756
-   *   forced, and no render draws either.
+   *   forced. Since #586 the engine draws its expected outcome, graded
+   *   against the forced capture above.
    */
   const PACED_DIFFERING_PX = { all: 140, resources: 45, rocks: 95 } as const;
 
@@ -750,11 +999,13 @@ describe("the wells and icebergs a PACED game holds, for reference only (#589)",
       const ours = await pngWindowRender(`${view}, levers neutral`, { view });
       // The target stays exact. Without this the block could pass while the
       // engine had drifted, because the paced count is only a distance.
-      expect(countDiffering(terrainWithGameEntities(terrain, view), ours)).toBe(0);
-      const paced = countDiffering(
+      // Entities only: since #586 the views also draw the wells' tile
+      // rewrite, whose tiles neither capture's entity list grades.
+      expect(splitDiffering(terrainWithGameEntities(terrain, view), ours).entity).toBe(0);
+      const paced = splitDiffering(
         terrainWithGameEntities(terrain, view, unforcedEntities.entities),
         ours,
-      );
+      ).entity;
       expect(paced).toBe(PACED_DIFFERING_PX[view]);
     },
     300000,
@@ -772,18 +1023,21 @@ describe("the game's full preview PNG, for reference only", () => {
    * real surface's, 4,716: the pixel gap is smaller than the count gap
    * because the preview's extra icebergs mostly overlap each other.
    *
-   * **Where both images show a tile, they differ at 1,036 pixels.** That is
-   * the tile correction's footprint at neutral levers where neither image
-   * draws an entity (1,064 before #553, when our entities were the preview's
-   * and covered the same pixels as the PNG's). Against an uncommitted 1024 x 1024 real surface at neutral
-   * levers with every entity autoplace removed (2026-11-26), the corrected
-   * terrain matches `get_tile` at all 1,048,576 tiles. The map a player gets
-   * also has the wells' tile rewrite, which neither image draws: 2,756 tiles
-   * of this window (`oracle-aquilo-real-surface-entities`, `wellTileRewrite`).
+   * **Where both images show a tile, they differ at 2,756 pixels.** Before
+   * #586 it was 1,036, the tile correction's footprint at neutral levers
+   * where neither image draws an entity (1,064 before #553, when our
+   * entities were the preview's and covered the same pixels as the PNG's).
+   * Against an uncommitted 1024 x 1024 real surface at neutral levers with
+   * every entity autoplace removed (2026-11-26), the corrected terrain
+   * matches `get_tile` at all 1,048,576 tiles. Since #586 our view also
+   * draws the wells' tile rewrite, which the preview does not: it moved
+   * 1,821 pixels of this view, 1,745 of which matched the PNG before and 25
+   * of which match it now (1,036 + 1,745 - 25 = 2,756; that this equals the
+   * rewrite's own tile count is a coincidence).
    */
   const PREVIEW_ENTITY_PX = 5692;
   const OUR_ENTITY_PX = 4716;
-  const TERRAIN_PX = 1036;
+  const TERRAIN_PX = 2756;
 
   it("draws far more entities than a real surface, and the terrain differs by the correction", async () => {
     const game = fullPng();

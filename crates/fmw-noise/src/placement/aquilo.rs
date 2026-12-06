@@ -71,18 +71,21 @@
 //! as positive. **An imported string with an Aquilo richness of 0 would draw
 //! wells the game does not place.**
 //!
-//! ## What the wells do to the tiles, and why it is not drawn
+//! ## What the wells do to the tiles
 //!
 //! Each well's `created_effect` spawns two explosions whose `set-tile`
 //! effects turn the water near it into snow and ice. The outer one is a
 //! `cluster` of seven at a random distance, drawn from the surface's own
-//! random generator, which a tile of the preview cannot know (the same reason
-//! Gleba's stone takes the expected outcome of its tree-removal roll; read
-//! from the Lua, not traced). The terrain is drawn without it: over the
+//! random generator, which a tile of the preview cannot know. Over the
 //! default window it rewrites 2,756 tiles, 2,120 outside every well's 3 x 3
-//! footprint, up to 5 tiles from a well. It moves no entity: the entity list is the same with the effect removed
-//! (`oracle-aquilo-entities`, `scripts/probes/aquilo-real-surface-entities`).
+//! footprint, up to 5 tiles from a well. It moves no entity in one forced
+//! request: the entity list is the same with the effect removed
+//! (`scripts/probes/aquilo-real-surface-entities`). Since #586
+//! [`real_surface_window`] draws its expected outcome after placing the
+//! entities ([`super::aquilo_well_tiles`]), as Gleba's stone takes the
+//! expected outcome of its tree-removal roll.
 
+use super::aquilo_well_tiles::{rewrite, well_tile, WELL_TILE_REWRITE};
 use super::generate::FIXED_ONE;
 use super::generate::{generate_chunk, Autoplacer, ChunkInputs, MapGenBox, Positioning, Queued};
 use super::roll::{CHUNK, TILES_PER_CHUNK};
@@ -596,28 +599,48 @@ pub struct AquiloSurfaceWindow {
     pub area_origin: (i64, i64),
     /// The entity area's size in tiles.
     pub area_size: (i64, i64),
-    /// The corrected tiles of the entity area, row-major, y outer.
+    /// The corrected tiles of the entity area, row-major, y outer: what the
+    /// entity generator reads, before any well rewrites a tile.
     pub tiles: Vec<AquiloTile>,
     /// Every entity placed in the entity area, in apply order.
     pub placed: Vec<AquiloPlaced>,
+    /// The tiles a map shows: [`Self::tiles`] after the wells' tile rewrite
+    /// ([`super::aquilo_well_tiles`], #586), same layout.
+    pub shown: Vec<AquiloTile>,
 }
 
 impl AquiloSurfaceWindow {
-    /// The corrected tile at `(tx, ty)`, if it is in the entity area.
-    #[must_use]
-    pub fn tile(&self, tx: i64, ty: i64) -> Option<AquiloTile> {
+    fn index(&self, tx: i64, ty: i64) -> Option<usize> {
         let (ox, oy) = self.area_origin;
         let (w, h) = self.area_size;
         #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
         ((ox..ox + w).contains(&tx) && (oy..oy + h).contains(&ty))
-            .then(|| self.tiles[((ty - oy) * w + (tx - ox)) as usize])
+            .then(|| ((ty - oy) * w + (tx - ox)) as usize)
+    }
+
+    /// The corrected tile at `(tx, ty)`, if it is in the entity area: the
+    /// tile before the wells' rewrite, which the entity generator reads.
+    #[must_use]
+    pub fn tile(&self, tx: i64, ty: i64) -> Option<AquiloTile> {
+        self.index(tx, ty).map(|i| self.tiles[i])
+    }
+
+    /// The tile a map shows at `(tx, ty)`, if it is in the entity area: the
+    /// corrected tile after the wells' rewrite.
+    #[must_use]
+    pub fn shown_tile(&self, tx: i64, ty: i64) -> Option<AquiloTile> {
+        self.index(tx, ty).map(|i| self.shown[i])
     }
 }
 
 /// The window `origin` .. `origin + size` as a real surface holds it: tile
 /// correction over the window's chunks plus `ring` chunks on each side (and
 /// `margin_chunks` read past that), then every entity of those chunks
-/// generated on the corrected tiles and applied in columns order.
+/// generated on the corrected tiles and applied in columns order, then the
+/// wells' tile rewrite ([`WELL_TILE_REWRITE`]) over the area, into
+/// [`AquiloSurfaceWindow::shown`]. A well in the ring paints the window's
+/// edge; a ring of at least one chunk holds every well that can (the
+/// rewrite reaches 3 tiles).
 ///
 /// The graded render passes a ring of `AQUILO_ENTITY_RING_CHUNKS` and a
 /// margin of `AQUILO_CORRECTION_MARGIN_CHUNKS`; the app's Fast setting
@@ -662,10 +685,28 @@ pub fn real_surface_window(
         area_size,
         tiles,
         placed: Vec::new(),
+        shown: Vec::new(),
     };
     let lookup = |tx: i64, ty: i64| window.tile(tx, ty);
     let placed = place_chunks(stack, &lookup, kept.as_ref(), &columns(cx, cy));
     window.placed = placed;
+    // Then the wells rewrite the water near them. The entities were placed
+    // from the tiles before it, as in the game's forced request.
+    let wells: Vec<(i64, i64)> = window
+        .placed
+        .iter()
+        .filter(|p| p.entity.well().is_some())
+        .map(well_tile)
+        .collect();
+    let lookup = |tx: i64, ty: i64| window.tile(tx, ty);
+    let changes = rewrite(&WELL_TILE_REWRITE, &wells, &lookup);
+    let mut shown = window.tiles.clone();
+    for ((x, y), t) in changes {
+        if let Some(i) = window.index(x, y) {
+            shown[i] = t;
+        }
+    }
+    window.shown = shown;
     window
 }
 
