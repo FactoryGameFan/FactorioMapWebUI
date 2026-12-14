@@ -12,6 +12,7 @@ import fixture222 from "./fixtures/map-exchange-2.1.22.strings.json";
 import fixture223 from "./fixtures/map-exchange-2.1.23.strings.json";
 import fixture224 from "./fixtures/map-exchange-2.1.24.strings.json";
 import fixture225 from "./fixtures/map-exchange-2.1.25.strings.json";
+import fixture226 from "./fixtures/map-exchange-2.1.26.strings.json";
 import parsed214 from "./fixtures/map-exchange-parsed.2.1.14-default.dump.json";
 import parsed215 from "./fixtures/map-exchange-parsed.2.1.15-default.dump.json";
 import parsed216 from "./fixtures/map-exchange-parsed.2.1.16-default.dump.json";
@@ -23,6 +24,7 @@ import parsed222 from "./fixtures/map-exchange-parsed.2.1.22-default.dump.json";
 import parsed223 from "./fixtures/map-exchange-parsed.2.1.23-default.dump.json";
 import parsed224 from "./fixtures/map-exchange-parsed.2.1.24-default.dump.json";
 import parsed225 from "./fixtures/map-exchange-parsed.2.1.25-default.dump.json";
+import parsed226 from "./fixtures/map-exchange-parsed.2.1.26-default.dump.json";
 import builtins from "./fixtures/builtin-presets.json";
 import {
   SUPPORTED_VERSIONS,
@@ -101,6 +103,7 @@ describe("exchange format versions", () => {
     expect(SUPPORTED_VERSIONS_LABEL).toContain("2.1.23.2");
     expect(SUPPORTED_VERSIONS_LABEL).toContain("2.1.24.1");
     expect(SUPPORTED_VERSIONS_LABEL).toContain("2.1.25.10");
+    expect(SUPPORTED_VERSIONS_LABEL).toContain("2.1.26.9");
   });
 });
 
@@ -140,6 +143,7 @@ describe("every fixture records the tag it was captured at", () => {
     { version: "2.1.23", fixture: fixture223 },
     { version: "2.1.24", fixture: fixture224 },
     { version: "2.1.25", fixture: fixture225 },
+    { version: "2.1.26", fixture: fixture226 },
   ] as const;
 
   it.each(FIXTURES)("$version", ({ version, fixture: f }) => {
@@ -598,7 +602,7 @@ describe("exchange format 2.1.19", () => {
  * `LAYOUT_HEIRS`, whose contract is the 2.1.14 layout WITH that field.
  *
  * 2.1.20 had a describe block of its own. 2.1.21, 2.1.22 and 2.1.23 arrived
- * together on 2026-10-22 (2.1.24 followed on 2026-11-24), so this is a table now, for the same reason
+ * together on 2026-10-22 (2.1.24 followed on 2026-11-24, 2.1.26 on 2026-12-14), so this is a table now, for the same reason
  * `LAYOUT_HEIRS` is one. Like that table it is written out by hand, not derived
  * from `SUPPORTED_VERSIONS`, so a wrong tag fails here rather than agreeing
  * with the codec by construction.
@@ -612,9 +616,9 @@ describe("exchange format 2.1.19", () => {
  * 3. The game's own parse of each new default string equals the previous one on
  *    every leaf field. Asserted below, not described.
  *
- * The fourth part of the tag went `.4`, `.11`, `.1`, `.2`, `.1`, `.10` across
- * 2.1.20 to 2.1.25, so reading it off `factorio --version` (`Map output version:
- * 2.1.25-10`) stays the only way.
+ * The fourth part of the tag went `.4`, `.11`, `.1`, `.2`, `.1`, `.10`, `.9`
+ * across 2.1.20 to 2.1.26, so reading it off `factorio --version` (`Map output
+ * version: 2.1.26-9`) stays the only way.
  */
 const REMOVAL_HEIRS = [
   {
@@ -670,6 +674,15 @@ const REMOVAL_HEIRS = [
     priorVersion: "2.1.24",
     prior: fixture224.strings as Record<string, string>,
     priorParsed: parsed224,
+  },
+  {
+    version: "2.1.26",
+    tag: "2.1.26.9",
+    strings: fixture226.strings as Record<string, string>,
+    parsed: parsed226,
+    priorVersion: "2.1.25",
+    prior: fixture225.strings as Record<string, string>,
+    priorParsed: parsed225,
   },
 ] as const;
 
