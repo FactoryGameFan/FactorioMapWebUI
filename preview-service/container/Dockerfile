@@ -6,25 +6,25 @@
 # was Factorio 2.1.14 against a pin that meant 2.1.12, and only the assertion
 # below stood between it and production.
 #
-# With the tag present, Renovate tracks `2.1.25` and can only ever re-pin THAT
+# With the tag present, Renovate tracks `2.1.26` and can only ever re-pin THAT
 # tag's digest, so a silent version jump is impossible by construction rather
 # than merely detectable. Moving to a new Factorio is then a deliberate edit of
 # the tag, the digest and the assertion together - which
 # test/dockerfile.test.mjs checks stay in agreement.
 #
 # Refresh the digest for a tag with:
-#   docker pull --platform linux/amd64 factoriotools/factorio:2.1.25
-#   docker inspect --format='{{index .RepoDigests 0}}' factoriotools/factorio:2.1.25
-FROM factoriotools/factorio:2.1.25@sha256:edf9f40a4b5fbd549a577448ad4fc9f44a0b0c01087bfd090a327ab9e8b08384
+#   docker pull --platform linux/amd64 factoriotools/factorio:2.1.26
+#   docker inspect --format='{{index .RepoDigests 0}}' factoriotools/factorio:2.1.26
+FROM factoriotools/factorio:2.1.26@sha256:ddf3b123a191210be3a4c5a998c9462ec901de7c180ed5689af2e64f4e1cc77f
 
 # Node for the HTTP wrapper (base image is Debian-based).
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends nodejs && rm -rf /var/lib/apt/lists/*
 
-# Fail fast if the pinned Factorio is not 2.1.25. This runs only at image BUILD
+# Fail fast if the pinned Factorio is not 2.1.26. This runs only at image BUILD
 # time, which no PR does (#183) - so it is the last line of defence, not the
 # first. Keep it in step with the FROM tag above.
-RUN /opt/factorio/bin/x64/factorio --version | grep -q "Version: 2.1.25"
+RUN /opt/factorio/bin/x64/factorio --version | grep -q "Version: 2.1.26"
 
 WORKDIR /app
 COPY render.mjs server.mjs ./
