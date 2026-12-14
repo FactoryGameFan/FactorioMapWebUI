@@ -65,6 +65,23 @@ minimumReleaseAge: 1440
 # minimatch was read before the pin went in.
 overrides:
   minimatch: "^11.0.9"
+  # ws is pinned up for Dependabot alert #13 (GHSA-37g9-w4hg-h9qr, memory DoS
+  # from automatic pong replies, fixed in 8.23.0). Two parents held it below
+  # that on 2026-12-14: miniflare 5.20261123.1-beta pins ws EXACTLY at 8.21.0,
+  # and happy-dom 21.0.4 asks for ^8.21.0 (locked at 8.22.0). @vitest/browser
+  # already had 8.23.0. Same major, and miniflare's own next releases pin
+  # 8.23.1, so the API is the one miniflare is built against. All dev and test
+  # tooling; nothing here ships in `dist`. Remove this once the cloudflare
+  # worker toolchain moves to a miniflare that declares ws >= 8.23.0
+  # (5.20261208.1 does) - happy-dom's range already allows the fix.
+  "ws@<8.23.0": "^8.23.0"
+  # glob is pinned up for Dependabot alerts #12 and #14 (GHSA-qxr8-q827-836c,
+  # GHSA-c6wh-w8c3-cv3g, both in its `ignore` handling, fixed in 14.0.6). No
+  # 13.x release has the fix, and js-beautify 2.0.3 (via @vue/test-utils) asks
+  # for ^13.0.6, so no parent upgrade reaches it yet. js-beautify only calls
+  # glob from its CLI (`globSync` and `hasMagic`), which nothing here runs, and
+  # glob 14 kept both. Remove this when js-beautify declares glob >= 14.0.6.
+  "glob@<14.0.6": "^14.0.6"
   vite@*: "catalog:"
   vitest@*: "catalog:"
 # The catalog, the vite and vitest overrides above and the vitest peer rule
