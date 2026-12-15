@@ -311,12 +311,22 @@ function writeStartingPoints(writer: BinaryWriter, points: MapPosition[]): void 
  *   default string is byte-identical to the 2.1.24 one. The fourth part jumped
  *   to `.10`.
  *
+ * - `2.1.26.9` - what Factorio 2.1.26 (build 88119, experimental) emits. Added
+ *   2026-12-14, captured from the free headless build. Tag-only again:
+ *   `base/prototypes/map-settings.lua` is absent from the 2.1.25 -> 2.1.26 data
+ *   diff, all five cases inflate to 702/702/741/702/702, and the game's parse of
+ *   the default string is byte-identical to the 2.1.25 one. Each payload differs
+ *   from its 2.1.25 twin only in the version bytes and the trailing CRC. The
+ *   changelog's "autoplace control limits from 255 to 65535" moved no byte of
+ *   the `controls-off` case, which carries explicit autoplace controls. The fourth
+ *   part went DOWN, from `.10` to `.9`.
+ *
  * Note the two directions are not symmetric, and only one has ever been broken:
  * 2.1.12 accepts a `2.1.9.3` string fine, 2.1.14 accepts one too, 2.1.15
  * parses all five `2.1.14.1` captures, and 2.1.19 parses all five `2.1.17.0`
  * ones (all verified through the game's own `helpers.parse_map_exchange_string`),
  * so EXPORT was never affected - the app's output stayed loadable throughout.
- * Import was the broken half every time: twelve versions across nine incidents,
+ * Import was the broken half every time: thirteen versions across ten incidents,
  * since 2.1.15 and 2.1.16 landed the same day and 2.1.21 to 2.1.23 were added
  * together.
  */
@@ -334,6 +344,7 @@ export const SUPPORTED_VERSIONS: readonly FormatVersion[] = [
   [2, 1, 23, 2],
   [2, 1, 24, 1],
   [2, 1, 25, 10],
+  [2, 1, 26, 9],
 ];
 
 /** Human-readable list for UI and error messages, e.g. "2.1.9.3, 2.1.12.2". */
@@ -548,6 +559,7 @@ const TAIL_DISPATCH_COOLDOWN_VERSIONS: readonly FormatVersion[] = [
   [2, 1, 23, 2],
   [2, 1, 24, 1],
   [2, 1, 25, 10],
+  [2, 1, 26, 9],
 ];
 
 /**
@@ -580,6 +592,7 @@ const TAIL_MAX_POLLUTION_TO_RESTORE_TREES_REMOVED_VERSIONS: readonly FormatVersi
   [2, 1, 23, 2],
   [2, 1, 24, 1],
   [2, 1, 25, 10],
+  [2, 1, 26, 9],
 ];
 
 function tailSchemaFor(version: FormatVersion): Schema {
