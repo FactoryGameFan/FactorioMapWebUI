@@ -321,12 +321,20 @@ function writeStartingPoints(writer: BinaryWriter, points: MapPosition[]): void 
  *   the `controls-off` case, which carries explicit autoplace controls. The fourth
  *   part went DOWN, from `.10` to `.9`.
  *
+ * - `2.1.27.0` - what Factorio 2.1.27 (build 88162, experimental) emits. Added
+ *   2026-12-14, captured from the free headless build. Tag-only again: the
+ *   2.1.26 -> 2.1.27 data diff touches only `info.json` versions, the README and
+ *   the changelog (bug fixes only), all five cases inflate to 702/702/741/702/702,
+ *   and the game's parse of the default string is byte-identical to the 2.1.26
+ *   one. Each payload differs from its 2.1.26 twin only in the version bytes and
+ *   the trailing CRC. The fourth part fell to `.0`, from `.9`.
+ *
  * Note the two directions are not symmetric, and only one has ever been broken:
  * 2.1.12 accepts a `2.1.9.3` string fine, 2.1.14 accepts one too, 2.1.15
  * parses all five `2.1.14.1` captures, and 2.1.19 parses all five `2.1.17.0`
  * ones (all verified through the game's own `helpers.parse_map_exchange_string`),
  * so EXPORT was never affected - the app's output stayed loadable throughout.
- * Import was the broken half every time: thirteen versions across ten incidents,
+ * Import was the broken half every time: fourteen versions across eleven incidents,
  * since 2.1.15 and 2.1.16 landed the same day and 2.1.21 to 2.1.23 were added
  * together.
  */
@@ -345,6 +353,7 @@ export const SUPPORTED_VERSIONS: readonly FormatVersion[] = [
   [2, 1, 24, 1],
   [2, 1, 25, 10],
   [2, 1, 26, 9],
+  [2, 1, 27, 0],
 ];
 
 /** Human-readable list for UI and error messages, e.g. "2.1.9.3, 2.1.12.2". */
@@ -560,6 +569,7 @@ const TAIL_DISPATCH_COOLDOWN_VERSIONS: readonly FormatVersion[] = [
   [2, 1, 24, 1],
   [2, 1, 25, 10],
   [2, 1, 26, 9],
+  [2, 1, 27, 0],
 ];
 
 /**
@@ -593,6 +603,7 @@ const TAIL_MAX_POLLUTION_TO_RESTORE_TREES_REMOVED_VERSIONS: readonly FormatVersi
   [2, 1, 24, 1],
   [2, 1, 25, 10],
   [2, 1, 26, 9],
+  [2, 1, 27, 0],
 ];
 
 function tailSchemaFor(version: FormatVersion): Schema {
