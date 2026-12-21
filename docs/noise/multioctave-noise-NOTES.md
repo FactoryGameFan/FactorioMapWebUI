@@ -399,7 +399,8 @@ sets `output_scale = (1-p)/2^N/(1-p^N)*amplitude` - port once desired, no new RE
 
 ## Still open (the rest of the family)
 
-- **`amplitude_corrected_multioctave_noise`** is a Lua wrapper
+- **`amplitude_corrected_multioctave_noise`** (ported since: see
+  `AmplitudeCorrectedGame`) is a Lua wrapper
   (`core/prototypes/noise-functions.lua`) over `variable_persistence_multioctave_noise`
   (now done) - port the thin wrapper (with a `p == 1` guard) when the elevation tree
   needs it.

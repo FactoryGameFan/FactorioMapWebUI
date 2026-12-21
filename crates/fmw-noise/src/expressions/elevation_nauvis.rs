@@ -36,10 +36,10 @@
 //!
 //! ## `nauvis_persistance` uses the game's amplitude-corrected form (#521)
 //!
-//! The persistence field is `amplitude_corrected_multioctave_noise`, and its
-//! shipped f64 transform is 81 of 152 against the game (#254). Nauvis reads
-//! [`AmplitudeCorrectedGame`], the f32 form that is 152 of 152. At the one point
-//! `elevation_nauvis_no_cliff` used to miss, the shipped form's noise was two
+//! The persistence field is `amplitude_corrected_multioctave_noise`, and the
+//! f64 transform the port first copied is 81 of 152 against the game (#254).
+//! Nauvis reads [`AmplitudeCorrectedGame`], the f32 form that is 152 of 152. At
+//! the one point `elevation_nauvis_no_cliff` used to miss, the f64 form's noise was two
 //! f32 steps off (0.090559684 against the game's 0.0905597). That reached the
 //! detail stack and moved the result by about a third of an f32 step, enough to
 //! flip a rounding where the answer is small (4.35) and invisible where it is
@@ -170,8 +170,8 @@ impl ElevationNauvis {
             shared,
             detail: var_pers_terms(&detail),
             detail_tables: tables_from_seed(seed0, 600),
-            // The game's form of `amplitude_corrected_multioctave_noise`, not
-            // the shipped f64 one (see the module note).
+            // The game's f32 form of
+            // `amplitude_corrected_multioctave_noise` (see the module note).
             persistance: AmplitudeCorrectedGame::new(&AmplitudeCorrectedParams {
                 seed0,
                 seed1: 500,

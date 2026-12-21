@@ -213,6 +213,10 @@
       "factorioVersion": "2.1.11",
       "evidence": "stated in the fixture's own _comment"
     },
+    "oracle-elevation-lakes-persistence.seed123456.json": {
+      "factorioVersion": "2.1.25",
+      "evidence": "stated in the fixture's own _comment"
+    },
     "oracle-elevation-lakes.seed123456.json": {
       "factorioVersion": "2.1.11",
       "evidence": "stated in the fixture's own _comment"
