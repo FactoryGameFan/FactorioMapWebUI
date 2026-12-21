@@ -765,19 +765,23 @@ cannot grade the width - all 38 of its persistence values are already f32 - but
 the program constant `0.7` straight in: **f64 scores 81/152, f32 scores
 89/152**.
 
-**The worse-scoring f64 form is what ships.** 89 is an improvement rather than a
-full exact count, so the greedy-accept rule rejects it, and adopting it would
-put a divergence into every Nauvis elevation value with nothing to grade it.
-Neither form is the game's. Posted to #254 as one term worth 8 points, with 63
-still unexplained.
+**The port shipped the worse-scoring f64 form at first.** 89 is an improvement
+rather than a full exact count, so the greedy-accept rule rejected it. Neither
+form is the game's.
 
 **The rest was found on 2026-10-23, porting Aquilo.** The f32 persistence and
 the `output_scale` transform folded in f32, in the Lua's order, together score
 **152/152** (the f64 transform with the f32 persistence scores 122). That form
 is `AmplitudeCorrectedGame`, graded by
 `the_games_amplitude_corrected_form_reproduces_the_wrapper_fixture_exactly`,
-and Aquilo's `random_island_peaks` uses it. Nauvis still reads the shipped
-form, so its counts did not move; moving it is its own graded change (#254).
+and every caller now uses it: Aquilo's `random_island_peaks`, Nauvis's
+persistence field (#526), and the `elevation_lakes` and `elevation_island`
+persistence field (#254). The f64 form is deleted.
+
+The 26-point lakes and island fixtures could not choose between the two forms
+(26 of 26 with either). A 511-point capture at positions where they differ did:
+the f64 form scored 250 and 255, the game's form 511 and 511
+(`scripts/probes/elevation-lakes-persistence/`).
 
 Two harness compensations went with that work, and both are worth copying.
 `checksum_variable_persistence` crossed the ABI as an f32, so the spec narrowed
@@ -2641,12 +2645,12 @@ not the authority.
   fields would rise from 1033, 1026, 999, 1020, 1020 to 1058, 1048, 1056, 1052,
   1043 of 1085. Nauvis's spot code probably has the same cone. #491 holds the
   follow-up.
-- `AmplitudeCorrectedGame` (#254). The shipped amplitude-corrected form is wrong
+- `AmplitudeCorrectedGame` (#254). The f64 amplitude-corrected form was wrong
   in two ways: the persistence is f32, and the `output_scale` transform is folded
   in f32 in the Lua's order. On the wrapper fixture the game's form scores
-  152/152 and the shipped form 81. Aquilo's `random_island_peaks` scored 608, 434
-  and 602 of 632, 452 and 626 with the shipped form. Nauvis keeps the shipped form;
-  the finding is posted on #254.
+  152/152 and the f64 form 81. Aquilo's `random_island_peaks` scored 608, 434
+  and 602 of 632, 452 and 626 with the f64 form. Nauvis and the lakes and island
+  trees moved over later, and the f64 form is deleted.
 
 **Tier 2: four windows, two lever settings, 224 rows.** `checksum_aquilo` folds
 all 28 fields (11 resource, 8 terrain, 9 tile scores) over a 26 by 26 window.

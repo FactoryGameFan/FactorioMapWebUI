@@ -30,10 +30,10 @@
 //!
 //! ## `random_island_peaks` is the game's form of the amplitude-corrected op
 //!
-//! The shipped `amplitude_corrected_multioctave_noise` is 81 of 152 against the
-//! game (#254), and here it scores 608, 434 and 602 of the elevation (default,
-//! size 0, moved) and 911 of 1,024. This layer uses
-//! [`AmplitudeCorrectedGame`], which closes both. See its docs.
+//! The f64 form of `amplitude_corrected_multioctave_noise` that the port first
+//! copied is 81 of 152 against the game (#254), and here it scored 608, 434 and
+//! 602 of the elevation (default, size 0, moved) and 911 of 1,024. This layer
+//! uses [`AmplitudeCorrectedGame`], which closes both. See its docs.
 //!
 //! ## Which kernel each field reaches
 //!
