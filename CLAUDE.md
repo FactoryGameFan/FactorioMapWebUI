@@ -1114,7 +1114,7 @@ Consequences that constrain any change here:
 
 - **The exchange format is versioned and it moves.** `SUPPORTED_VERSIONS` is a
   known-good list (`2.1.9.3`, `2.1.12.2`, `2.1.14.1`, `2.1.15.2`, `2.1.16.0`,
-  `2.1.17.0`, `2.1.19.0`, `2.1.20.4`, `2.1.21.11`, `2.1.22.1`, `2.1.23.2`, `2.1.24.1`, `2.1.25.10`, `2.1.26.9`, `2.1.27.0`) and
+  `2.1.17.0`, `2.1.19.0`, `2.1.20.4`, `2.1.21.11`, `2.1.22.1`, `2.1.23.2`, `2.1.24.1`, `2.1.25.10`, `2.1.26.9`, `2.1.27.0`, `2.1.28.4`) and
   never a range, because the schemas here are empirical: accepting an unseen
   format would decode a changed layout into plausible wrong values. A version
   joins the list only with a fixture proving a real string of it round-trips
@@ -1133,7 +1133,7 @@ Consequences that constrain any change here:
   (2.1.14 prints `2.1.14-1`, and `[2,1,14,1]` is what the list carries), which is
   a control rather than a pattern match. The fourth part is **not monotonic and
   does not track the patch**: `.3`, `.2`, `.1`, `.2`, `.0`, `.0`, `.0`, `.4`,
-  `.11`, `.1`, `.2`, `.1`, `.10`, `.9`, `.0` across 2.1.9 to 2.1.27. It fell to zero at 2.1.16, sat
+  `.11`, `.1`, `.2`, `.1`, `.10`, `.9`, `.0`, `.4` across 2.1.9 to 2.1.28. It fell to zero at 2.1.16, sat
   there for three versions, jumped to 4, then to 11. It cannot be guessed, and
   one `--version` answers "has import broken?" in a second.
 
@@ -1242,6 +1242,23 @@ Consequences that constrain any change here:
   broken** in any of these incidents - each newer game still accepts the
   `2.1.9.3` strings this app emits, and 2.1.15 parsed all five `2.1.14.1`
   captures during its own capture run, so only import was ever affected.
+
+- **2.1.28 moved the layout OUTSIDE the tail.** It added `property_expressions`
+  (property name to an inline noise expression such as `"elevation_lakes - 10"`),
+  a second string dictionary right after `property_expression_names`. An empty
+  one is a single zero byte, so every default capture is one byte longer than its
+  2.1.27 twin (703/703/742/703/703). `PROPERTY_EXPRESSIONS_VERSIONS` lists the
+  tags that have it. Both dictionaries use a packed count (0xff + u32 from 255
+  entries). Two things to know:
+  - **The data Lua did not change at all.** Only the changelog named the field,
+    so read the changelog's Modding section too, not just the Lua diff.
+  - **The game drops the field when it imports a string.** It reads it and never
+    copies it, in both `helpers.parse_map_exchange_string` and
+    `--create --exchange-string`. So the parser cannot be the oracle for it: use
+    the live surface, as `scripts/probes/exchange-property-expressions/` does.
+    The app carries the field through re-export and the JSON export, and the
+    preview ignores it, like the game's import. In `map-gen-settings.json` the
+    game does use it.
 
 - `src/codec/fieldSchema.ts` (`readFields`/`writeFields`) drives the typed
   binary layout; `binaryReader`/`binaryWriter`/`crc32`/`base64` are the

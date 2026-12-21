@@ -17,6 +17,7 @@ import type { Preset } from "../model/types";
 
 export function toMapGenSettingsJson(preset: Preset): object {
   const c = preset.cliffSettings;
+  const expressions = preset.propertyExpressions ?? {};
   return {
     width: preset.width,
     height: preset.height,
@@ -39,6 +40,8 @@ export function toMapGenSettingsJson(preset: Preset): object {
       richness: c.richness,
     },
     property_expression_names: { ...preset.propertyExpressionNames },
+    // Left out when empty, so exports without it read as they did before 2.1.28.
+    ...(Object.keys(expressions).length > 0 && { property_expressions: { ...expressions } }),
     starting_points: preset.startingPoints.map((p) => ({ x: p.x, y: p.y })),
     seed: preset.seed,
   };

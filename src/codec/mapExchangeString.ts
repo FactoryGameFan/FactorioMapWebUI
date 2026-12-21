@@ -88,7 +88,13 @@ export interface DecodedExchange {
   mid: MidBlock;
   propertyExpressionNames: Record<string, string>;
   /**
-   * Payload bytes after property_expression_names, excluding the trailing
+   * property_expressions: property name to an inline noise expression, such as
+   * `"elevation_lakes - 10"`. New in 2.1.28 and `undefined` for every older
+   * format, where the string has no slot for it. See PROPERTY_EXPRESSIONS_VERSIONS.
+   */
+  propertyExpressions?: Record<string, string>;
+  /**
+   * Payload bytes after the property dictionaries, excluding the trailing
    * CRC. The full cliff block plus every MapSettings section (pollution,
    * enemy_evolution, enemy_expansion, unit_group, path_finder, difficulty,
    * asteroids, max_failed_behavior_count) is typed via TAIL_SCHEMA;
@@ -329,12 +335,19 @@ function writeStartingPoints(writer: BinaryWriter, points: MapPosition[]): void 
  *   one. Each payload differs from its 2.1.26 twin only in the version bytes and
  *   the trailing CRC. The fourth part fell to `.0`, from `.9`.
  *
+ * - `2.1.28.4` - what Factorio 2.1.28 (build 88205, STABLE) emits. Added
+ *   2026-12-21, captured from the headless build. NOT tag-only: 2.1.28 added
+ *   `property_expressions` to MapGenSettings, a second string dictionary right
+ *   after `property_expression_names`. An empty one is a single zero count byte,
+ *   so the five cases inflate to 703/703/742/703/703, one byte more than their
+ *   2.1.27 twins. See PROPERTY_EXPRESSIONS_VERSIONS. The tail did not move.
+ *
  * Note the two directions are not symmetric, and only one has ever been broken:
  * 2.1.12 accepts a `2.1.9.3` string fine, 2.1.14 accepts one too, 2.1.15
  * parses all five `2.1.14.1` captures, and 2.1.19 parses all five `2.1.17.0`
  * ones (all verified through the game's own `helpers.parse_map_exchange_string`),
  * so EXPORT was never affected - the app's output stayed loadable throughout.
- * Import was the broken half every time: fourteen versions across eleven incidents,
+ * Import was the broken half every time: fifteen versions across twelve incidents,
  * since 2.1.15 and 2.1.16 landed the same day and 2.1.21 to 2.1.23 were added
  * together.
  */
@@ -354,6 +367,7 @@ export const SUPPORTED_VERSIONS: readonly FormatVersion[] = [
   [2, 1, 25, 10],
   [2, 1, 26, 9],
   [2, 1, 27, 0],
+  [2, 1, 28, 4],
 ];
 
 /** Human-readable list for UI and error messages, e.g. "2.1.9.3, 2.1.12.2". */
@@ -570,6 +584,7 @@ const TAIL_DISPATCH_COOLDOWN_VERSIONS: readonly FormatVersion[] = [
   [2, 1, 25, 10],
   [2, 1, 26, 9],
   [2, 1, 27, 0],
+  [2, 1, 28, 4],
 ];
 
 /**
@@ -604,18 +619,71 @@ const TAIL_MAX_POLLUTION_TO_RESTORE_TREES_REMOVED_VERSIONS: readonly FormatVersi
   [2, 1, 25, 10],
   [2, 1, 26, 9],
   [2, 1, 27, 0],
+  [2, 1, 28, 4],
 ];
 
+/**
+ * `property_expressions`, added to MapGenSettings in 2.1.28. It is the first
+ * layout change OUTSIDE the tail: a packed count, then key and value strings,
+ * written straight after `property_expression_names` and before the cliff block.
+ *
+ * Read off the game three ways: strings captured with the field set (see
+ * `test/fixtures/map-exchange-property-expressions.2.1.28.json`), the one-byte
+ * growth of every default capture, and the 2.1.28 binary, whose
+ * `MapGenSettings(MapDeserialiser&)` reads the second dictionary only for
+ * versions above 2.1.28-2. This list still holds exact tags, like the others.
+ *
+ * **Missing it is loud, but only by luck.** With this list emptied, the extra
+ * zero byte reads as an empty `cliff.name` and every later field moves by one
+ * byte. The five default captures are then refused because a byte of
+ * `cliff.richness` lands in the territory unit count. A string whose shifted
+ * byte is 0 would get past that check.
+ *
+ * **The game itself drops the field on import.** 2.1.28's
+ * `ExchangeString::loadMapExchangeString` reads the dictionary but never copies
+ * it to the result, so `helpers.parse_map_exchange_string` returns `{}` for it
+ * and `--create --exchange-string` makes a map without it. This codec keeps it,
+ * so that a string still re-encodes byte for byte.
+ */
+const PROPERTY_EXPRESSIONS_VERSIONS: readonly FormatVersion[] = [[2, 1, 28, 4]];
+
+/** Whether `version` is one of `versions`, matched on all four parts. */
+function isListed(versions: readonly FormatVersion[], version: FormatVersion): boolean {
+  return versions.some((v) => v.every((part, i) => part === version[i]));
+}
+
+/**
+ * Read a string-to-string dictionary. The count is a packed uint, not a u8: the
+ * game writes 0xff and a u32 from 255 entries on.
+ */
+function readStringDict(reader: BinaryReader): Record<string, string> {
+  const out: Record<string, string> = {};
+  const count = reader.readPackedUint();
+  for (let i = 0; i < count; i++) {
+    const key = reader.readString();
+    out[key] = reader.readString();
+  }
+  return out;
+}
+
+/** The inverse of readStringDict. Keys go out in ordinal order, as the game writes them. */
+function writeStringDict(writer: BinaryWriter, dict: Record<string, string>): void {
+  const keys = Object.keys(dict).sort();
+  writer.writePackedUint(keys.length);
+  for (const key of keys) {
+    writer.writeString(key);
+    writer.writeString(dict[key] as string);
+  }
+}
+
 function tailSchemaFor(version: FormatVersion): Schema {
-  const lists = (versions: readonly FormatVersion[]): boolean =>
-    versions.some((v) => v.every((part, i) => part === version[i]));
   // Two independent toggles, not one constant per version: 2.1.19 takes BOTH
   // the 2.1.14 addition and the 2.1.18 removal, and a later version may take
   // either one alone.
-  const schema = lists(TAIL_DISPATCH_COOLDOWN_VERSIONS)
+  const schema = isListed(TAIL_DISPATCH_COOLDOWN_VERSIONS, version)
     ? TAIL_FIXED_SCHEMA_WITH_DISPATCH_COOLDOWN
     : TAIL_FIXED_SCHEMA;
-  return lists(TAIL_MAX_POLLUTION_TO_RESTORE_TREES_REMOVED_VERSIONS)
+  return isListed(TAIL_MAX_POLLUTION_TO_RESTORE_TREES_REMOVED_VERSIONS, version)
     ? schema.filter((f) => f.name !== TAIL_MAX_POLLUTION_TO_RESTORE_TREES_FIELD)
     : schema;
 }
@@ -723,12 +791,10 @@ export function decodeExchangeString(input: string): DecodedExchange {
       startingPoints: readStartingPoints(reader),
     } as unknown as MidBlock;
 
-    const propertyExpressionNames: Record<string, string> = {};
-    const propertyCount = reader.readUint8();
-    for (let i = 0; i < propertyCount; i++) {
-      const key = reader.readString();
-      propertyExpressionNames[key] = reader.readString();
-    }
+    const propertyExpressionNames = readStringDict(reader);
+    const propertyExpressions = isListed(PROPERTY_EXPRESSIONS_VERSIONS, version)
+      ? readStringDict(reader)
+      : undefined;
 
     const tail = readTail(reader, version);
     // Byte 84 of the tail is the territory_settings.units count. A non-zero
@@ -747,6 +813,7 @@ export function decodeExchangeString(input: string): DecodedExchange {
       autoplaceControls,
       mid,
       propertyExpressionNames,
+      propertyExpressions,
       tail,
       crc: storedCrc,
       payload,
@@ -765,13 +832,15 @@ export interface EncodableExchange {
   autoplaceControls: Record<string, AutoplaceSetting>;
   mid: MidBlock;
   propertyExpressionNames: Record<string, string>;
+  /** See DecodedExchange. Absent means empty where the format has the field. */
+  propertyExpressions?: Record<string, string>;
   tail: TailBlock;
 }
 
 /**
  * Assemble the uncompressed payload (through the trailing CRC) as the exact
- * inverse of decodeExchangeString. Autoplace keys AND property_expression_names
- * keys are both emitted in code-point (ordinal) sort order (spec Sections 4 and
+ * inverse of decodeExchangeString. Autoplace keys and the keys of both property
+ * dictionaries are emitted in code-point (ordinal) sort order (spec Sections 4 and
  * 5) so edited presets stay canonical; the mid-block and tail are re-emitted
  * verbatim. `.sort()` compares UTF-16 code units, which equals code-point order
  * for the ASCII prototype names Factorio uses.
@@ -798,11 +867,15 @@ export function encodePayload(input: EncodableExchange): Uint8Array {
   writeFields(w, MID_BLOCK_REST_SCHEMA, input.mid as unknown as Record<string, FieldValue>);
   writeStartingPoints(w, input.mid.startingPoints);
 
-  const propertyKeys = Object.keys(input.propertyExpressionNames).sort();
-  w.writeUint8(propertyKeys.length);
-  for (const key of propertyKeys) {
-    w.writeString(key);
-    w.writeString(input.propertyExpressionNames[key] as string);
+  writeStringDict(w, input.propertyExpressionNames);
+  const propertyExpressions = input.propertyExpressions ?? {};
+  if (isListed(PROPERTY_EXPRESSIONS_VERSIONS, input.version)) {
+    writeStringDict(w, propertyExpressions);
+  } else if (Object.keys(propertyExpressions).length > 0) {
+    // An older format has no slot for these, so dropping them would be silent.
+    throw new ExchangeStringError(
+      `exchange format ${input.version.join(".")} cannot carry property_expressions`,
+    );
   }
 
   writeTail(w, input.tail, input.version);

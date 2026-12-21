@@ -3,6 +3,8 @@ import { decodeExchangeString, encodeExchangeString } from "../src/codec/mapExch
 import { presetFromDecoded, presetToEncodable } from "../src/model/convert";
 import fixtures from "./fixtures/builtin-presets.json";
 import fixture214 from "./fixtures/map-exchange-2.1.14.strings.json";
+import fixture228 from "./fixtures/map-exchange-2.1.28.strings.json";
+import expressions228 from "./fixtures/map-exchange-property-expressions.2.1.28.json";
 
 const presets = fixtures.presets as Record<string, string>;
 
@@ -43,6 +45,25 @@ describe("2.1.14 presets survive the Preset bridge", () => {
     const preset = presetFromDecoded("x", decodeExchangeString(original));
     expect(preset.formatVersion.join(".")).toBe("2.1.9.3");
     expect(roundTrip(preset)).toBe(original);
+  });
+});
+
+describe("2.1.28 property_expressions survive the Preset bridge", () => {
+  it("round-trips every 2.1.28 capture byte-exact through Preset and back", () => {
+    const originals = [
+      ...Object.values(fixture228.strings),
+      ...Object.values(expressions228.cases).map((c) => c.string),
+    ];
+    expect(originals).toHaveLength(14);
+    for (const original of originals) {
+      const preset = presetFromDecoded("x", decodeExchangeString(original));
+      expect(roundTrip(preset)).toBe(original);
+    }
+  });
+
+  it("adds no key to a preset from an older format", () => {
+    const preset = presetFromDecoded("x", decodeExchangeString(presets["Default"] as string));
+    expect("propertyExpressions" in preset).toBe(false);
   });
 });
 
