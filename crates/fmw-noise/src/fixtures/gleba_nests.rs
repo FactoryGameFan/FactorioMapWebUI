@@ -211,8 +211,8 @@ pub(super) struct NestScore {
 }
 
 /// Replay one window of `fixture` as the render does: its chunks plus one
-/// ring of entities and cliffs, the corrected tiles three rings out, stone
-/// over both, then `applyCliffs` and the entity apply step.
+/// ring of entities and cliffs, the corrected tiles three rings out, then each
+/// chunk's `applyCliffs` and entity apply step.
 pub(super) fn score_nests(
     stack: &GlebaStack,
     fixture: &Json,
@@ -223,35 +223,17 @@ pub(super) fn score_nests(
 ) -> NestScore {
     use super::gleba_cliffs::Tiles;
     use crate::cliffs::catalog::CLIFF_ORIENTATION_NAMES;
-    use crate::placement::gleba::{
-        apply_with, columns, queue_chunks, queue_chunks_grouped, Obstacles,
-    };
-    use crate::placement::gleba_cliffs::{
-        gleba_cliffs, stone_tiles, GlebaCliffControls, GlebaCliffObstacles,
-    };
+    use crate::cliffs::standing::CliffApply;
+    use crate::placement::gleba::{apply_with_cliffs, columns, queue_chunks, queue_chunks_grouped};
+    use crate::placement::gleba_cliffs::{queued_gleba_cliffs, GlebaCliffControls};
     use std::collections::BTreeSet;
 
     let ecx = (x.0.div_euclid(32) - 1, (x.1 - 1).div_euclid(32) + 1);
     let ecy = (y.0.div_euclid(32) - 1, (y.1 - 1).div_euclid(32) + 1);
     let tiles = Tiles::new(stack, x, y, 3);
     let at = |tx: i64, ty: i64| tiles.at(tx, ty);
-    let stones = stone_tiles(
-        stack,
-        &at,
-        None,
-        (ecx.0 - 2, ecx.1 + 2),
-        (ecy.0 - 2, ecy.1 + 2),
-    );
-    let cliffs = if cliffs_on {
-        gleba_cliffs(
-            stack,
-            SEED,
-            &GlebaCliffControls::default(),
-            &at,
-            &stones,
-            ecx,
-            ecy,
-        )
+    let queued = if cliffs_on {
+        queued_gleba_cliffs(stack, SEED, &GlebaCliffControls::default(), &at, ecx, ecy)
     } else {
         Vec::new()
     };
@@ -260,11 +242,11 @@ pub(super) fn score_nests(
         Some(g) => queue_chunks_grouped(stack, &at, None, &chunks, g),
         None => queue_chunks(stack, &at, None, &chunks),
     };
-    let obstacles = GlebaCliffObstacles::new(&cliffs);
     let inside = |ex: i64, ey: i64| {
         (x.0..x.1).contains(&ex.div_euclid(256)) && (y.0..y.1).contains(&ey.div_euclid(256))
     };
-    let placed = apply_with(&queues, &chunks, rule, Some(&obstacles as &dyn Obstacles));
+    let (placed, cliffs) =
+        apply_with_cliffs(&queues, &chunks, rule, Some((&queued, CliffApply::GAME)));
     let mut ours_nests = BTreeSet::new();
     let mut ours_others = BTreeSet::new();
     for p in &placed {

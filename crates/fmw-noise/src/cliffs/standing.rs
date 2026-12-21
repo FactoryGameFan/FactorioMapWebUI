@@ -1,4 +1,5 @@
-//! A cliff a REAL surface keeps, and the obstacle it is to later entities.
+//! The cliffs of a REAL surface as its chunks are applied: which ones stand,
+//! and the obstacle each is to later entities.
 //!
 //! Shared by Gleba (#454, slice 5) and Nauvis (#16, slice 4): both planets'
 //! cliffs use `create_cliff_data_specification` at scale 1, so they share
@@ -6,12 +7,17 @@
 //! entities (`EntityMapGenerationTask::apply`: `applyCliffs`, then
 //! `applyEntities`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::cliffs::catalog::{cliff_orientation_for_code, CHUNK_CELLS};
 use crate::cliffs::collision::{
     box_collide, placed_box, rotation_word, FixedBox, RotationWord, NO_ROTATION,
 };
-use crate::cliffs::connections::{cell_centre, cell_index, force_destroy_checked};
+use crate::cliffs::connections::{
+    cell_centre, cell_index, connected_sides, destroy_end_checked, force_destroy_checked,
+    is_cliff_connected, neighbour_key, on_chunk_border, ApplyCollision,
+};
+use crate::cliffs::placement::{CliffFields, CliffPlacement};
 
 /// Each orientation's oriented-box AABB relative to the cell centre, in
 /// 1/256 tile (left, top, right, bottom), as `get_aabb` gives it at the cell
@@ -91,123 +97,194 @@ impl StandingCliff {
     }
 }
 
-/// Standing cliffs as obstacles to the entity apply step: an entity is
-/// blocked by a cliff of its own chunk or an earlier one in columns order (a
-/// later chunk's cliffs are not on the surface yet), whose oriented box meets
-/// the entity's box. Which entities a cliff can block at all (a shared
-/// collision layer) is the caller's to decide.
-pub struct CliffObstacles {
-    by_tile: BTreeMap<(i64, i64), Vec<StandingCliff>>,
+/// How a surface treats its cliffs as it applies its chunks.
+/// [`CliffApply::GAME`] is a real surface; every other value is a control the
+/// tests use to show that a rule matters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CliffApply {
+    /// The cliffs block the entities they share a layer with.
+    pub block: bool,
+    /// The resources remove the cliffs they reach.
+    pub removal: bool,
+    /// A cliff trimmed by a destroy destroys itself on an entity.
+    pub self_destroy: bool,
+    /// `applyCliffs` destroys a cliff whose queued box meets an entity of
+    /// an earlier chunk.
+    pub entity_half: bool,
+    /// Which sides `updateConnections` looks at.
+    pub connections: Connections,
 }
 
-impl CliffObstacles {
-    #[must_use]
-    pub fn new(cliffs: &[StandingCliff]) -> Self {
-        let mut by_tile: BTreeMap<(i64, i64), Vec<StandingCliff>> = BTreeMap::new();
-        for c in cliffs {
-            #[allow(clippy::cast_possible_truncation)]
-            by_tile
-                .entry((c.x.floor() as i64, c.y.floor() as i64))
-                .or_default()
-                .push(*c);
-        }
-        Self { by_tile }
-    }
-
-    /// Whether a standing cliff's oriented box meets the box `b` (1/256
-    /// tile) of an entity of `chunk`.
-    #[must_use]
-    pub fn meets(&self, b: [i64; 4], chunk: (i64, i64)) -> bool {
-        #[allow(clippy::cast_possible_truncation)]
-        let eb: FixedBox = [b[0] as i32, b[1] as i32, b[2] as i32, b[3] as i32];
-        // A cliff's box reaches 3.5 tiles from its position
-        // (`CLIFF_FOOTPRINT_AABB`: 896/256 at the most), so a cliff that can
-        // meet the entity's box has its position's tile within four tiles of
-        // that box's edges.
-        let (tx0, tx1) = (b[0].div_euclid(256) - 4, b[2].div_euclid(256) + 4);
-        let (ty0, ty1) = (b[1].div_euclid(256) - 4, b[3].div_euclid(256) + 4);
-        for ty in ty0..=ty1 {
-            for tx in tx0..=tx1 {
-                let Some(list) = self.by_tile.get(&(tx, ty)) else {
-                    continue;
-                };
-                for c in list {
-                    // Tuples compare x first, then y: columns order (#589).
-                    if c.chunk() > chunk {
-                        continue;
-                    }
-                    let (cb, rot) = c.oriented();
-                    if box_collide(&cb, rot, &eb, NO_ROTATION) {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
-    }
+/// Which sides of a chunk's outer-ring cliffs `updateConnections` tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Connections {
+    /// The game: only a side whose neighbour cell is in a chunk that is
+    /// already finished.
+    FinishedChunks,
+    /// Every side, once every chunk's cliffs are on the surface: the model
+    /// this port used until #606.
+    AfterEveryChunk,
+    /// No side.
+    Off,
 }
 
-/// A cliff standing before any entity, and the orientation it was queued
-/// with, which `applyCliffs`' collision test reads (#407).
+impl CliffApply {
+    /// What a real surface does.
+    pub const GAME: Self = Self {
+        block: true,
+        removal: true,
+        self_destroy: true,
+        entity_half: true,
+        connections: Connections::FinishedChunks,
+    };
+}
+
+/// A cliff `generateCliffs` queued, not on the surface yet.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct QueuedCliff {
+    /// Its cell centre and the orientation it was queued with, which is the
+    /// one `applyCliffs`' collision test reads (#407).
     pub cliff: StandingCliff,
-    pub queued: u8,
+    /// Whether that orientation's box meets a blocking tile (the tile half
+    /// of `Surface::wouldCollide`): it is created, then destroyed.
+    pub blocked: bool,
 }
 
-/// Cliffs on a surface whose entities are being applied chunk by chunk in
-/// columns order (Nauvis, #16 slice 4): each chunk's cliffs are created
-/// before its entities, and the entities can still destroy them.
+/// The cliffs `placement` queues in chunks `cx` by `cy` (inclusive), each
+/// with whether `test` rejects its orientation there.
+#[must_use]
+pub fn queue_cliffs<F: CliffFields>(
+    placement: &CliffPlacement<'_, F>,
+    test: &dyn ApplyCollision,
+    (cx, cy): ((i64, i64), (i64, i64)),
+) -> Vec<QueuedCliff> {
+    #[allow(clippy::cast_precision_loss)]
+    let edge = |c: i64| (c * 32) as f64;
+    placement
+        .placed_cells(edge(cx.0), edge(cy.0), edge(cx.1 + 1), edge(cy.1 + 1))
+        .into_iter()
+        .filter_map(|c| {
+            let orientation = cliff_orientation_for_code(c.code)?;
+            Some(QueuedCliff {
+                cliff: StandingCliff {
+                    x: c.x,
+                    y: c.y,
+                    orientation,
+                },
+                blocked: test.collides(orientation, c.x, c.y),
+            })
+        })
+        .collect()
+}
+
+/// The cliffs of a surface that is applied chunk by chunk
+/// (`EntityMapGenerationTask::apply`). For each chunk, in the order the
+/// surface applies them:
 ///
-/// - **`applyCliffs`' entity half** ([`LiveCliffs::apply_chunk`]): a cliff
-///   whose QUEUED box meets an entity an earlier chunk placed is created and
-///   then destroyed (`Surface::wouldCollide`).
-/// - **Blocking** ([`LiveCliffs::meets`]): a cliff of the entity's own chunk
-///   or an earlier one, with its live box.
-/// - **A resource's `ResourceEntity::postSetup`**
-///   ([`LiveCliffs::remove_reached`]): every existing cliff whose LIVE
-///   oriented box its tile-widened box reaches goes
-///   (`cliff_removal_probability` 1).
+/// 1. **`applyCliffs`** ([`LiveCliffs::apply_chunk`]). Every queued cliff of
+///    the chunk is created. Then each one whose QUEUED box met a blocking
+///    tile, or an entity an earlier chunk placed, is destroyed. Then each
+///    cliff left on the chunk's outer ring runs `Cliff::updateConnections`,
+///    which drops an end that no neighbour connects to.
+/// 2. **`applyEntities`**. The cliffs standing now block entities with their
+///    live box ([`LiveCliffs::meets`]), and a resource destroys every cliff
+///    whose LIVE box its tile-widened box reaches
+///    ([`LiveCliffs::remove_reached`], `ResourceEntity::postSetup`,
+///    `cliff_removal_probability` 1).
+/// 3. The chunk's status becomes 0x32, "generated".
+///
+/// **`updateConnections` skips a side whose neighbour chunk is not at status
+/// 0x32 yet** (2.1.23, file 0x25a6c14: `cmpb $0x31, 0x1424(chunk)`, then
+/// `jbe` to the next side), and `apply` writes that status as its last step
+/// (0x198bffe). So a cliff keeps an end that points into a later chunk, even
+/// if that chunk then puts no matching cliff there, and nothing comes back to
+/// trim it: only the later chunk's own cliffs are tested, against this one.
+/// Two chunks each repair their own copy of a shared edge
+/// (`placement::fix_impossible_cells_sweep`), so they can disagree about it,
+/// and then which of the two cliffs loses its end depends on the order. Until
+/// #606 the port ran this pass once, over every chunk at the end, and
+/// trimmed both.
 ///
 /// Every destroy runs `onDestroy`'s cascade, and a neighbour that loses an
 /// end and keeps a smaller box destroys itself when that box meets a
-/// standing entity (`Cliff::destroyEnd`). A cascade that reaches a cliff of a
-/// later chunk trims it at once, where the game trims it when that chunk is
-/// created; the two agree on every graded window.
+/// standing entity (`Cliff::destroyEnd`). A cascade reaches only cliffs that
+/// exist, so an earlier chunk's destroy never trims a later chunk's cliff.
+///
+/// **At the edge of the chunks applied**, a chunk outside them counts as not
+/// generated: a cliff there keeps its outward ends. In the game an earlier
+/// neighbour could trim one, or a later one's cascade, so orientations in the
+/// outermost cells are a guess, and callers keep a ring of chunks past what
+/// they draw.
 pub struct LiveCliffs {
-    /// Cell index to orientation.
+    rules: CliffApply,
+    /// Each chunk's queue, in the order `generateCliffs` fills it: y outer.
+    waiting: BTreeMap<(i64, i64), Vec<Waiting>>,
+    /// Every cliff on the surface: cell index to orientation.
     live: BTreeMap<(i64, i64), u8>,
-    /// Cell index to queued orientation.
-    queued: BTreeMap<(i64, i64), u8>,
-    /// The chunk whose entities are being applied.
-    chunk: (i64, i64),
+    /// The chunks whose entities are all applied.
+    finished: BTreeSet<(i64, i64)>,
+    /// The chunk being applied.
+    current: Option<(i64, i64)>,
+    /// Every cell applied so far, for [`Connections::AfterEveryChunk`].
+    applied: Vec<(i64, i64)>,
 }
 
-/// The chunk a cell's centre is in.
+struct Waiting {
+    cell: (i64, i64),
+    queued: u8,
+    blocked: bool,
+}
+
+/// The chunk a cell is in.
 fn cell_chunk(k: (i64, i64)) -> (i64, i64) {
-    let (x, y) = cell_centre(k.0, k.1);
-    #[allow(clippy::cast_possible_truncation)]
-    let (tx, ty) = (x.floor() as i64, y.floor() as i64);
-    (tx.div_euclid(32), ty.div_euclid(32))
+    let n = CHUNK_CELLS as i64;
+    (k.0.div_euclid(n), k.1.div_euclid(n))
+}
+
+/// What a cliff's box is tested against on the surface: whether a standing
+/// entity that shares a layer with a cliff meets this oriented box.
+pub type EntityMeets<'a> = dyn FnMut(&FixedBox, RotationWord) -> bool + 'a;
+
+/// An entity test for a surface with no entities on it.
+pub fn no_entity(_: &FixedBox, _: RotationWord) -> bool {
+    false
 }
 
 impl LiveCliffs {
     #[must_use]
-    pub fn new(cliffs: &[QueuedCliff]) -> Self {
-        let key = |c: &QueuedCliff| cell_index(c.cliff.x, c.cliff.y);
+    pub fn new(cliffs: &[QueuedCliff], rules: CliffApply) -> Self {
+        let mut waiting: BTreeMap<(i64, i64), Vec<Waiting>> = BTreeMap::new();
+        for c in cliffs {
+            let cell = cell_index(c.cliff.x, c.cliff.y);
+            waiting.entry(cell_chunk(cell)).or_default().push(Waiting {
+                cell,
+                queued: c.cliff.orientation,
+                blocked: c.blocked,
+            });
+        }
+        for queue in waiting.values_mut() {
+            queue.sort_by_key(|w| (w.cell.1, w.cell.0));
+        }
         Self {
-            live: cliffs
-                .iter()
-                .map(|c| (key(c), c.cliff.orientation))
-                .collect(),
-            queued: cliffs.iter().map(|c| (key(c), c.queued)).collect(),
-            chunk: (i64::MIN, i64::MIN),
+            rules,
+            waiting,
+            live: BTreeMap::new(),
+            finished: BTreeSet::new(),
+            current: None,
+            applied: Vec::new(),
         }
     }
 
-    /// Every cliff still standing, in cell order.
+    /// Every cliff still standing, in cell order, once every chunk is
+    /// applied.
     #[must_use]
-    pub fn standing(&self) -> Vec<StandingCliff> {
+    pub fn into_standing(mut self) -> Vec<StandingCliff> {
+        if self.rules.connections == Connections::AfterEveryChunk {
+            let n = CHUNK_CELLS as i64;
+            let mut cells = std::mem::take(&mut self.applied);
+            cells.sort_by_key(|&(cx, cy)| (cy.div_euclid(n), cx.div_euclid(n), cy, cx));
+            self.update_connections(&cells, &mut no_entity);
+        }
         self.live
             .iter()
             .map(|(&(cx, cy), &orientation)| {
@@ -234,103 +311,129 @@ impl LiveCliffs {
         out
     }
 
-    /// Destroy the cliff in cell `k`, with the cascade and, when
-    /// `self_destroy`, each trimmed neighbour's self-destroy against what
-    /// `entity_meets` reports. Only a cliff that exists already (its chunk at
-    /// or before the current one) tests itself.
-    fn destroy(
-        &mut self,
-        k: (i64, i64),
-        self_destroy: bool,
-        entity_meets: &mut dyn FnMut(&FixedBox, RotationWord) -> bool,
-    ) {
-        let chunk = self.chunk;
+    /// Destroy the cliff in cell `k`, with the cascade and each trimmed
+    /// neighbour's self-destroy against what `entity_meets` reports.
+    fn destroy(&mut self, k: (i64, i64), entity_meets: &mut EntityMeets<'_>) {
+        let self_destroy = self.rules.self_destroy;
         force_destroy_checked(&mut self.live, k, &mut |k, orientation| {
-            self_destroy && cell_chunk(k) <= chunk && {
-                let (x, y) = cell_centre(k.0, k.1);
-                let (cb, rot) = (placed_box(orientation, x, y), rotation_word(orientation));
-                entity_meets(&cb, rot)
-            }
+            self_destroy && meets_at(k, orientation, entity_meets)
         });
     }
 
-    /// `applyCliffs` for `chunk`, the next chunk in columns order: every
-    /// cliff of the chunk is tested with its QUEUED box against the entities
-    /// standing (`entity_meets`), and once all are tested, the hits are
-    /// destroyed. With `entity_half` false this only moves to the chunk.
-    pub fn apply_chunk(
-        &mut self,
-        chunk: (i64, i64),
-        entity_half: bool,
-        self_destroy: bool,
-        entity_meets: &mut dyn FnMut(&FixedBox, RotationWord) -> bool,
-    ) {
-        self.chunk = chunk;
-        if !entity_half {
-            return;
+    /// `applyCliffs` for `chunk`, the next chunk the surface applies. The
+    /// chunk before it is finished.
+    pub fn apply_chunk(&mut self, chunk: (i64, i64), entity_meets: &mut EntityMeets<'_>) {
+        if let Some(last) = self.current.replace(chunk) {
+            self.finished.insert(last);
         }
-        let hits: Vec<(i64, i64)> = self
-            .live
-            .keys()
-            .copied()
-            .filter(|&k| cell_chunk(k) == chunk)
-            .filter(|k| {
-                let o = self.queued[k];
-                let (x, y) = cell_centre(k.0, k.1);
-                entity_meets(&placed_box(o, x, y), rotation_word(o))
-            })
+        let queue = self.waiting.remove(&chunk).unwrap_or_default();
+        // Every cliff is tested before any is destroyed, so a cascade cannot
+        // change a test.
+        let entity_half = self.rules.entity_half;
+        let hits: Vec<(i64, i64)> = queue
+            .iter()
+            .filter(|w| w.blocked || (entity_half && meets_at(w.cell, w.queued, entity_meets)))
+            .map(|w| w.cell)
             .collect();
+        self.live.extend(queue.iter().map(|w| (w.cell, w.queued)));
         for k in hits {
-            if self.live.contains_key(&k) {
-                self.destroy(k, self_destroy, entity_meets);
+            self.destroy(k, entity_meets);
+        }
+        let cells: Vec<(i64, i64)> = queue.iter().map(|w| w.cell).collect();
+        match self.rules.connections {
+            Connections::FinishedChunks => self.update_connections(&cells, entity_meets),
+            Connections::AfterEveryChunk => self.applied.extend(cells),
+            Connections::Off => (),
+        }
+    }
+
+    /// `Cliff::updateConnections` on every cliff of `cells` that still stands
+    /// and is on its chunk's outer ring. The sides are read once and the
+    /// orientation compared again for each (`cliffs::connections`).
+    fn update_connections(&mut self, cells: &[(i64, i64)], entity_meets: &mut EntityMeets<'_>) {
+        let self_destroy = self.rules.self_destroy;
+        for &k in cells {
+            let Some(&entry) = self.live.get(&k) else {
+                continue;
+            };
+            let (x, y) = cell_centre(k.0, k.1);
+            if !on_chunk_border(x, y) {
+                continue;
+            }
+            for side in connected_sides(entry) {
+                let nk = neighbour_key(k, side);
+                if self.rules.connections == Connections::FinishedChunks
+                    && !self.finished.contains(&cell_chunk(nk))
+                {
+                    continue;
+                }
+                let Some(&mine) = self.live.get(&k) else {
+                    break;
+                };
+                if !self
+                    .live
+                    .get(&nk)
+                    .is_some_and(|&theirs| is_cliff_connected(side, mine, theirs))
+                {
+                    destroy_end_checked(&mut self.live, k, side, &mut |k, orientation| {
+                        self_destroy && meets_at(k, orientation, entity_meets)
+                    });
+                }
             }
         }
     }
 
-    /// Whether a cliff standing for the current chunk's entities has an
-    /// oriented box that meets box `b`.
+    /// Whether a cliff on the surface has an oriented box that meets box `b`
+    /// of an entity it shares a layer with.
     #[must_use]
     pub fn meets(&self, b: [i64; 4]) -> bool {
+        if !self.rules.block {
+            return false;
+        }
         #[allow(clippy::cast_possible_truncation)]
         let eb: FixedBox = [b[0] as i32, b[1] as i32, b[2] as i32, b[3] as i32];
         self.near(b).into_iter().any(|(_, c)| {
-            if c.chunk() > self.chunk {
-                return false;
-            }
             let (cb, rot) = c.oriented();
             box_collide(&cb, rot, &eb, NO_ROTATION)
         })
     }
 
-    /// A resource of the current chunk placed with tile-widened box `b`:
-    /// destroy every existing cliff it reaches. Returns how many it reached.
-    pub fn remove_reached(
-        &mut self,
-        b: [i64; 4],
-        self_destroy: bool,
-        entity_meets: &mut dyn FnMut(&FixedBox, RotationWord) -> bool,
-    ) -> usize {
+    /// A resource with collision box `bounds` (1/256 tile) was placed:
+    /// destroy every cliff the box, widened outward to whole tiles, reaches.
+    pub fn remove_reached(&mut self, bounds: [i64; 4], entity_meets: &mut EntityMeets<'_>) {
+        if !self.rules.removal {
+            return;
+        }
+        let down = |v: i64| v.div_euclid(256) * 256;
+        let up = |v: i64| (v + 255).div_euclid(256) * 256;
+        let b = [
+            down(bounds[0]),
+            down(bounds[1]),
+            up(bounds[2]),
+            up(bounds[3]),
+        ];
         #[allow(clippy::cast_possible_truncation)]
         let sb: FixedBox = [b[0] as i32, b[1] as i32, b[2] as i32, b[3] as i32];
         let reached: Vec<(i64, i64)> = self
             .near(b)
             .into_iter()
             .filter(|(_, c)| {
-                if c.chunk() > self.chunk {
-                    return false;
-                }
                 let (cb, rot) = c.oriented();
                 box_collide(&cb, rot, &sb, NO_ROTATION)
             })
             .map(|(k, _)| k)
             .collect();
-        for &k in &reached {
-            if self.live.contains_key(&k) {
-                self.destroy(k, self_destroy, entity_meets);
-            }
+        for k in reached {
+            self.destroy(k, entity_meets);
         }
-        reached.len()
     }
+}
+
+/// Whether `entity_meets` reports an entity in the box of a cliff of
+/// `orientation` in cell `k`.
+fn meets_at(k: (i64, i64), orientation: u8, entity_meets: &mut EntityMeets<'_>) -> bool {
+    let (x, y) = cell_centre(k.0, k.1);
+    entity_meets(&placed_box(orientation, x, y), rotation_word(orientation))
 }
 
 #[cfg(test)]

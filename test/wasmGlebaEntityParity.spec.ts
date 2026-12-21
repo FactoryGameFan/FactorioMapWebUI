@@ -745,35 +745,45 @@ describe("tiling", () => {
 describe("tiling the whole window at the app's tile size", () => {
   /**
    * The app renders in 256-pixel worker tiles. Each generates its own rings
-   * of chunks, cliff cells and corrected tiles, so the whole 1024 window cut
-   * into sixteen such tiles must stitch to the single render byte for byte:
-   * that is what shows `GLEBA_CLIFF_TILE_RING_CHUNKS` is wide enough at every
-   * seam, not only in one region.
+   * of chunks and corrected tiles, so the whole 1024 window cut into sixteen
+   * such tiles must stitch to the single render byte for byte: that is what
+   * shows one ring is wide enough at every seam, not only in one region. The
+   * second case is the densest cliffs graded (#606), at another seed.
    */
-  it("stitches sixteen 256-pixel tiles to the whole render, cliffs on", async () => {
-    const e = await engine();
-    const FULL: ImageBox = {
-      originX: X0,
-      originY: X0,
-      width: SIDE,
-      height: SIDE,
-      tilesPerPixel: 1,
-    };
-    const req = { ...DEFAULT_WINDOW, view: "all", ...FULL } as const;
-    const whole = renderThroughWasm(e, req).slice();
-    const tiles = planTiles(FULL, 256).map((t) => ({
-      ...t,
-      data: renderThroughWasm(e, {
-        ...req,
-        originX: t.originX,
-        originY: t.originY,
-        width: t.width,
-        height: t.height,
-      }).slice(),
-    }));
-    expect(tiles).toHaveLength(16);
-    expect(differing(stitchTiles(FULL, tiles), whole)).toBe(0);
-  }, 600000);
+  it.each([
+    ["the defaults", {}],
+    [
+      "dense cliffs at map seed 2026",
+      { seed0: 3215084997, glebaControls: { cliffFrequency: 2, cliffContinuity: 2 } },
+    ],
+  ])(
+    "stitches sixteen 256-pixel tiles to the whole render: %s",
+    async (_, levers) => {
+      const e = await engine();
+      const FULL: ImageBox = {
+        originX: X0,
+        originY: X0,
+        width: SIDE,
+        height: SIDE,
+        tilesPerPixel: 1,
+      };
+      const req = { ...DEFAULT_WINDOW, view: "all", ...FULL, ...levers } as const;
+      const whole = renderThroughWasm(e, req).slice();
+      const tiles = planTiles(FULL, 256).map((t) => ({
+        ...t,
+        data: renderThroughWasm(e, {
+          ...req,
+          originX: t.originX,
+          originY: t.originY,
+          width: t.width,
+          height: t.height,
+        }).slice(),
+      }));
+      expect(tiles).toHaveLength(16);
+      expect(differing(stitchTiles(FULL, tiles), whole)).toBe(0);
+    },
+    600000,
+  );
 });
 
 /**
@@ -835,16 +845,18 @@ describe("the Fast accuracy setting", () => {
 });
 
 /**
- * Pixels where Fast's `all` view differs from the map a player gets: 1,730
- * of 1,048,576 (0.16%), against High's 5.
+ * Pixels where Fast's `all` view differs from the map a player gets: 1,709
+ * of 1,048,576 (0.16%), against High's 5. It was 1,730 before #606, when Fast
+ * placed cliffs with no tiles under them past the window, which trimmed the
+ * cliffs at its edge.
  */
-const FAST_ALL_DIFFERING_PX = 1730;
+const FAST_ALL_DIFFERING_PX = 1709;
 
 /**
  * Pixels where sixteen Fast 256-pixel tiles differ from one Fast render of
- * the window: 2,177 (0.21%).
+ * the window: 2,095 (0.20%; 2,177 before #606).
  */
-const FAST_SEAM_PX_256 = 2177;
+const FAST_SEAM_PX_256 = 2095;
 
 function rgbOf(rgba: Uint8ClampedArray): Uint8Array {
   const rgb = new Uint8Array((rgba.length / 4) * 3);
