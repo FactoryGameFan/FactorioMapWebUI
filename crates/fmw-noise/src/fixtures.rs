@@ -1402,9 +1402,7 @@ use crate::quick_multioctave_noise::{
     quick_multioctave_noise, quick_multioctave_noise_persistence, QuickMultioctaveParams,
     QuickPersistenceParams,
 };
-use crate::variable_persistence_multioctave_noise::{
-    amplitude_corrected_multioctave_noise, AmplitudeCorrectedParams,
-};
+use crate::variable_persistence_multioctave_noise::AmplitudeCorrectedParams;
 use crate::variable_persistence_multioctave_noise::{
     variable_persistence_multioctave_noise, VariablePersistenceParams,
 };
@@ -1598,79 +1596,6 @@ fn reproduces_the_quick_persistence_wrapper_exactly() {
     // test/multioctaveWrappers.spec.ts asserts the same 152 and the same 0.
     assert_eq!(total, 152, "fixture size");
     assert_eq!(exact_total, 152, "exact f32 matches");
-}
-
-#[test]
-fn reproduces_the_amplitude_corrected_wrapper_at_the_typescripts_own_count() {
-    // The other wrapper in the same fixture, and the one this file used to say
-    // was "deliberately NOT ported yet: porting it now would mean porting a
-    // known-wrong model and enshrining its wrongness in a Rust assertion".
-    //
-    // Phase 6 needs it - `elevation_lakes` and `elevation_nauvis` both read it
-    // for their variable-persistence field - so it is ported now, faithfully,
-    // residual and all. That is the port's standing rule rather than an
-    // exception to it: reproduce the TypeScript exactly so tier 2 stays
-    // honest, and fix the model in a change graded on its own. A unilateral
-    // "fix" on the Rust side would read as a port bug here.
-    //
-    // **The count is FROZEN rather than bounded, which is strictly stronger
-    // than what the TypeScript asserts.** That side has `worst < 2.5e-7` and
-    // no count at all, so a change to the model that moved 30 positions while
-    // staying inside the bound would pass there and fail here. That is #162's
-    // whole lesson, and #254 is exactly the kind of open question a bound
-    // would let drift.
-    //
-    // 81 of 152 with the op underneath bit-exact (152/152 above) is #254, and
-    // it is not explained. Two models have been tried and rejected on the
-    // TypeScript side, both recorded at `test/multioctaveWrappers.spec.ts`:
-    // running the wrapper's transform in the noise machine's f32 - which is
-    // what took its SIBLING from 38/152 to 152/152 - scores 84/152 here, no
-    // better than the f64 form that ships. Do not "fix" this by guessing.
-    //
-    // Explained 2026-10-23: the f32 transform AND an f32 persistence together
-    // score 152/152 - see `AmplitudeCorrectedGame` and
-    // `the_games_amplitude_corrected_form_reproduces_the_wrapper_fixture_exactly`.
-    // This count stays at 81 until Nauvis moves to that form in its own graded
-    // change.
-    let fixture = load_captured_at(
-        "test/fixtures/oracle-multioctave-wrappers.seed123456.json",
-        "2.1.12",
-    );
-    let seed0 = fixture.get("seed0").as_f64() as u32;
-    let positions = fixture.get("positions").as_array();
-
-    let mut total = 0usize;
-    let mut exact_total = 0usize;
-    let mut worst_total = 0.0f64;
-    for case in fixture.get("amplitudeCorrected").as_array() {
-        let values = case.get("values").as_array();
-        assert_all_f32(values, "amplitudeCorrected");
-        let params = AmplitudeCorrectedParams {
-            seed0,
-            seed1: case.get("seed1").as_f64() as u32,
-            octaves: case.get("octaves").as_f64() as u32,
-            input_scale: case.get("inputScale").as_f64(),
-            offset_x: case.get("offsetX").as_f64(),
-            persistence: case.get("persistence").as_f64(),
-            amplitude: case.get("amplitude").as_f64(),
-        };
-        let (exact, worst) = score_case(values, |i| {
-            let p = &positions[i];
-            amplitude_corrected_multioctave_noise(p.get("x").as_f64(), p.get("y").as_f64(), &params)
-        });
-        total += values.len();
-        exact_total += exact;
-        worst_total = worst_total.max(worst);
-    }
-
-    assert_eq!(total, 152, "fixture size");
-    // Measured on the TypeScript side against this same fixture: 81 and
-    // 1.788139e-7, to every printed digit.
-    assert_eq!(exact_total, 81, "exact f32 matches, worst {worst_total:e}");
-    assert!(
-        worst_total < 2.5e-7,
-        "worst absolute error {worst_total:e} exceeds the TypeScript's own bound"
-    );
 }
 
 // ---------------------------------------------------------------------------
@@ -7722,6 +7647,56 @@ fn the_island_branch_differs_from_the_lakes_branch_where_the_bias_bites() {
     );
 }
 
+/// The two fixtures above cannot tell the two forms of the persistence noise
+/// apart: the old f64 form and the game's f32 form give the same value at all
+/// 26 positions. These 511 were picked where they differ, then captured from
+/// the game. The old form scored 250 (lakes) and 255 (island), and none of the
+/// positions where the forms differ (#254).
+#[test]
+fn reproduces_the_games_lakes_and_island_trees_where_the_persistence_forms_differ() {
+    let fixture = load_captured_at(
+        "test/fixtures/oracle-elevation-lakes-persistence.seed123456.json",
+        "2.1.25",
+    );
+    let positions = fixture_positions(&fixture, "positions");
+    assert_eq!(positions.len(), 511, "a regen cannot empty the loop");
+
+    let lakes = ElevationLakes::new(&ElevationLakesParams::defaults(123_456));
+    let island = ElevationLakes::new(&ElevationLakesParams::island(123_456));
+    for (key, tree) in [("elevationLakes", &lakes), ("elevationIsland", &island)] {
+        let expected = fixture.get(key).as_array();
+        assert_eq!(expected.len(), positions.len(), "{key} length");
+        let (exact, worst) = score_nauvis(&positions, expected, |x, y| tree.eval(x, y));
+        assert_eq!(exact, 511, "{key} exact f32 matches, worst {worst:e}");
+    }
+
+    // The four tier 2 windows whose frozen folds moved with #254. The game's
+    // values are why the new folds are right. The old form scored 468 to 473
+    // of 484 on lakes and 479 to 484 on island here.
+    let windows = fixture.get("windows").as_array();
+    assert_eq!(windows.len(), 4, "a regen cannot drop a window");
+    for window in windows {
+        let positions = fixture_positions(window, "positions");
+        assert_eq!(positions.len(), 484, "window size");
+        let mut params = ElevationLakesParams::defaults(123_456);
+        params.starting_positions = fixture_positions(window, "startingPoints")
+            .into_iter()
+            .map(|(x, y)| Point { x, y })
+            .collect();
+        let lakes = ElevationLakes::new(&params);
+        let island = ElevationLakes::new(&params.clone().to_island());
+        for (key, tree) in [("elevationLakes", &lakes), ("elevationIsland", &island)] {
+            let expected = window.get(key).as_array();
+            assert_eq!(expected.len(), positions.len(), "{key} length");
+            let (exact, worst) = score_nauvis(&positions, expected, |x, y| tree.eval(x, y));
+            assert_eq!(
+                exact, 484,
+                "window {key} exact f32 matches, worst {worst:e}"
+            );
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // `elevation_nauvis` - the planet's own elevation tree, and the
 // `added_cliff_elevation = 0` variant the cliffiness field depends on.
@@ -7776,8 +7751,8 @@ fn reproduces_the_games_elevation_nauvis_no_cliff_variant_at_both_seeds() {
     // position 10, snapped to (1556.1328125, 1555.8828125): ours 4.3539667, the
     // game 4.353967. Read from the game itself (2.1.23, which gives the same
     // 4.353967189788818 as the 2.1.11 fixture): `nauvis_persistance`'s
-    // amplitude-corrected noise is 0.0905596986 there, and the shipped f64
-    // `amplitude_corrected_multioctave_noise` gave 0.090559684, two f32 steps
+    // amplitude-corrected noise is 0.0905596986 there, and the old f64 form
+    // of `amplitude_corrected_multioctave_noise` gave 0.090559684, two f32 steps
     // low. That moved `nauvis_detail` by 6e-8, which `20 * 0.25 *` turns into
     // 3e-7 - below a step at 22 (the full tree, still exact) but not at 4.35.
     // Given the game's own `t` and `nauvis_detail`, our `lerp` and `nauvis_main`
@@ -12006,10 +11981,10 @@ fn aquilo_elevation_and_aux_match_the_game_at_default_levers() {
     assert_eq!(got, (1024, 1024));
 }
 
-/// [`AmplitudeCorrectedGame`] against the same 152 points that
-/// `reproduces_the_amplitude_corrected_wrapper_at_the_typescripts_own_count`
-/// scores at 81 (#254). Measured 2026-10-23: 152 of 152. The f64 transform with
-/// the f32 persistence scores 122.
+/// [`AmplitudeCorrectedGame`] against the wrapper fixture's 152 amplitude
+/// corrected points (#254). Measured 2026-10-23: 152 of 152. The TypeScript's
+/// f64 transform, which the port carried until #254, scored 81. With an f32
+/// persistence it scored 122.
 #[test]
 fn the_games_amplitude_corrected_form_reproduces_the_wrapper_fixture_exactly() {
     let fixture = load_captured_at(

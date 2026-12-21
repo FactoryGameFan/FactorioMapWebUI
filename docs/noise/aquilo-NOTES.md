@@ -146,15 +146,15 @@ module".
 ## `AmplitudeCorrectedGame`
 
 `random_island_peaks` uses `amplitude_corrected_multioctave_noise`. With the
-shipped form, the elevation scored 608, 434 and 602 of 632, 452 and 626 (and
+old f64 form, the elevation scored 608, 434 and 602 of 632, 452 and 626 (and
 911 of 1024 on the Stage 0 fixture). The game's form has an f32 persistence
 (`f32(0.8)` in the Horner step) and folds the `output_scale` transform in f32 in
 the Lua's order, `((1 - p) / 2^n) / (1 - p^n) * amplitude`, where `p^n` is the
 f64 `powf` of the f32 `p`, narrowed. On the 152-point wrapper fixture the game's
-form scores 152/152 and the shipped one 81. Using the noise machine's
+form scores 152/152 and the f64 one 81. Using the noise machine's
 square-and-multiply `pow` instead of `powf` gave 901 of 1024 on Aquilo. This is
-the new type `AmplitudeCorrectedGame`. Nauvis keeps the shipped form, and the
-finding is posted on #254.
+the type `AmplitudeCorrectedGame`. Nauvis, then `elevation_lakes` and
+`elevation_island`, moved to it later, and the f64 form is deleted (#254).
 
 ## The `aquilo-cracks` seed
 

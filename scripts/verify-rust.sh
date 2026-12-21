@@ -441,18 +441,11 @@ POISONED_TESTS=(
   # The same chain on 2.1.23, at the corners where the cliffiness gate flips.
   fixtures::reproduces_the_nauvis_cliff_offset_chain_and_gate_at_the_flip_corners
 
-  # `amplitude_corrected_multioctave_noise`, ported in phase 6 because
-  # `elevation_lakes` and `elevation_nauvis` both read it. Like the layer above,
-  # it adds no hook of its own: it is a transform on top of
-  # `variable_persistence_multioctave_noise`, so there is no path to it that
-  # avoids `basis_noise` and nothing could give its own arithmetic an
-  # independent control.
-  fixtures::reproduces_the_amplitude_corrected_wrapper_at_the_typescripts_own_count
-
   # `elevation_lakes` / `elevation_island`. Same reasoning again: every value in
   # that tree composes `basis_noise`, so the layer adds no hook of its own.
   fixtures::reproduces_the_games_elevation_lakes_tree_at_every_captured_position
   fixtures::reproduces_the_games_elevation_island_tree_at_every_captured_position
+  fixtures::reproduces_the_games_lakes_and_island_trees_where_the_persistence_forms_differ
 
   # `elevation_nauvis`, and the `added_cliff_elevation = 0` variant that
   # `cliff_elevation_nauvis` depends on. `the_cliff_elevation_term_moves_...`

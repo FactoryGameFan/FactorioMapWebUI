@@ -98,24 +98,9 @@ pub fn terms(params: &VariablePersistenceParams) -> VariablePersistenceTerms {
 /// What DOES discriminate is `oracle-multioctave-wrappers`'s
 /// `amplitudeCorrected` section, because those cases pass a raw program
 /// constant - `0.7`, which is not f32-exact - straight in as the persistence.
-/// Scored against the game over its 152 points:
-///
-/// ```text
-/// persistence held at f64 (the TypeScript, and now this)   81/152, worst 1.788e-7
-/// persistence narrowed to f32 (what shipped here)          89/152, worst 5.960e-8
-/// ```
-///
-/// **The better-scoring form is NOT the one that ships**, and that is
-/// deliberate. 89 is an improvement and not a full exact count, so the
-/// greedy-accept rule rejects it as a model change; and the port's standing
-/// rule is to reproduce the TypeScript so tier 2 compares two implementations
-/// of one model rather than two models. Taking the 8 points here would put a
-/// divergence into every Nauvis elevation value with nothing to grade it.
-///
-/// It is a real finding for #254 all the same: that issue records the
-/// amplitude-corrected wrapper's 81/152 as unexplained, and this says the
-/// persistence operand's width is one term in it, worth 8 points and still 63
-/// short. Neither form is the game's.
+/// The game holds it as an f32, and [`AmplitudeCorrectedGame`] narrows it
+/// before it reaches this function (#254). Every caller now passes an f32-exact
+/// persistence, so the operand width here no longer changes a shipped value.
 #[must_use]
 pub fn eval(
     x: f64,
@@ -179,71 +164,6 @@ pub struct AmplitudeCorrectedParams {
     pub amplitude: f64,
 }
 
-/// `amplitude_corrected_multioctave_noise`, ported from
-/// `amplitudeCorrectedMultioctaveNoise` in
-/// `src/noise/variablePersistenceMultioctaveNoise.ts`.
-///
-/// A thin wrapper: it derives an `output_scale` that normalises a
-/// variable-persistence stack to a target amplitude, then delegates. The
-/// geometric series `(1 - p) / (1 - p^octaves)` is the sum of the octave
-/// amplitudes, with the `p == 1` branch standing in for the removable
-/// singularity there.
-///
-/// ## It is 81 of 152 against the game, and that is #254
-///
-/// [`AmplitudeCorrectedGame`] is the game's form, 152 of 152. This one stays
-/// as it is until Nauvis moves over in its own graded change.
-///
-/// The op underneath is bit-exact on the same fixture (152/152), so the gap is
-/// in this transform. It is ported EXACTLY as the TypeScript writes it, in f64,
-/// rather than corrected - the port's standing rule, so tier 2 compares two
-/// implementations of one model instead of two different models.
-///
-/// Its sibling `quick_multioctave_noise_persistence` had the same shape of gap
-/// and reaching 152/152 needed the wrapper's transform run in the noise
-/// machine's f32. **That treatment does NOT fix this one** - measured on the
-/// TypeScript side at 84/152, no better than the f64 form - so the obvious
-/// candidate is already refuted and this is not a matter of applying it here.
-///
-/// ## `p^octaves` is `powi`, and the bits were checked against V8
-///
-/// The exponent is a small whole number and the base is an f64, so this is a
-/// place where two libms could disagree by an ULP the way #270's `log2`/`pow`
-/// did. `powi` is not obviously the same function as V8's `**`.
-///
-/// Rather than assume, `the_geometric_series_matches_v8s_pow_bit_for_bit` pins
-/// the raw bits of `p^n` at every pair this port can reach against the values
-/// V8 produces. If a future toolchain changes `powi`, that test names it
-/// instead of a Nauvis elevation count moving for no visible reason.
-#[must_use]
-pub fn amplitude_corrected_multioctave_noise(
-    x: f64,
-    y: f64,
-    params: &AmplitudeCorrectedParams,
-) -> f32 {
-    let p = params.persistence;
-    let octaves = params.octaves;
-    let ratio = if p == 1.0 {
-        1.0 / f64::from(octaves)
-    } else {
-        (1.0 - p) / (1.0 - p.powf(f64::from(octaves)))
-    };
-    let output_scale = (ratio / f64::from(2u32.pow(octaves))) * params.amplitude;
-    variable_persistence_multioctave_noise(
-        x,
-        y,
-        p,
-        &VariablePersistenceParams {
-            seed0: params.seed0,
-            seed1: params.seed1,
-            octaves,
-            input_scale: params.input_scale,
-            output_scale,
-            offset_x: params.offset_x,
-        },
-    )
-}
-
 /// Evaluate the op at world tile `(x, y)` the way map generation does: through
 /// the CHUNK-GRID path (#451).
 ///
@@ -257,9 +177,8 @@ pub fn amplitude_corrected_multioctave_noise(
 ///
 /// **The persistence multiply is f32 here, unlike [`eval`]'s.** On the grid
 /// the buffer and the persistence are both noise registers, which are f32, and
-/// the disassembly is a plain `mulss`. [`eval`] keeps the TypeScript's f64
-/// operand for the reasons in its own note; the two paths are different code
-/// and each follows its own evidence.
+/// the disassembly is a plain `mulss`. [`eval`] still takes an f64, as the
+/// TypeScript did; see its note.
 #[must_use]
 pub fn eval_grid(
     chunk: (i32, i32),
@@ -302,41 +221,11 @@ pub fn eval_at(
     }
 }
 
-/// [`amplitude_corrected_multioctave_noise`] at an [`At`].
-#[must_use]
-pub fn amplitude_corrected_multioctave_noise_at(at: At, params: &AmplitudeCorrectedParams) -> f32 {
-    match at {
-        At::Point { x, y } => amplitude_corrected_multioctave_noise(x, y, params),
-        At::Grid { .. } => {
-            let p = params.persistence;
-            let octaves = params.octaves;
-            let ratio = if p == 1.0 {
-                1.0 / f64::from(octaves)
-            } else {
-                (1.0 - p) / (1.0 - p.powf(f64::from(octaves)))
-            };
-            let output_scale = (ratio / f64::from(2u32.pow(octaves))) * params.amplitude;
-            let vp = VariablePersistenceParams {
-                seed0: params.seed0,
-                seed1: params.seed1,
-                octaves,
-                input_scale: params.input_scale,
-                output_scale,
-                offset_x: params.offset_x,
-            };
-            eval_at(
-                at,
-                p,
-                &terms(&vp),
-                &tables_from_seed(params.seed0, params.seed1),
-            )
-        }
-    }
-}
-
 /// `amplitude_corrected_multioctave_noise` as the game evaluates it: 152 of
-/// 152 on `oracle-multioctave-wrappers`, where the shipped
-/// [`amplitude_corrected_multioctave_noise`] is 81 of 152 (#254).
+/// 152 on `oracle-multioctave-wrappers`.
+///
+/// The Lua wrapper derives an `output_scale` that normalises a
+/// variable-persistence stack to a target amplitude, then delegates.
 ///
 /// Two terms, and neither is enough alone:
 ///
@@ -350,16 +239,16 @@ pub fn amplitude_corrected_multioctave_noise_at(at: At, params: &AmplitudeCorrec
 ///
 /// Measured 2026-10-23 on the wrapper fixture's 152 points: the f64 transform
 /// with an f32 persistence scores 122 (in either of two operation orders, and
-/// with `amplitude` narrowed too); this form scores 152. The doc on [`eval`]
-/// records the f32 persistence alone at 89, and `test/multioctaveWrappers.spec.ts`
-/// records the f32 transform alone at 84, so each half was tried before and
-/// only the pair closes it.
+/// with `amplitude` narrowed too); this form scores 152. The f32 persistence
+/// alone scores 89 and the f32 transform alone 84, so each half was tried
+/// before and only the pair closes it.
 ///
-/// **A separate type rather than a fix to the shipped function**, by the
-/// port's rule: Nauvis's `elevation_lakes` and `elevation_nauvis` read the
-/// shipped form, and their frozen counts were measured with it. Moving them is
-/// its own graded change (#254). Aquilo is new code, so it takes the game's
-/// form from the start.
+/// The port first copied the TypeScript's f64 transform, which is 81 of 152.
+/// Aquilo, then Nauvis, then `elevation_lakes` and `elevation_island` moved to
+/// this form, and the f64 one was deleted with its last caller (#254).
+///
+/// At `p == 1` the closed form is 0/0, as it is in the Lua. Every caller
+/// passes a constant persistence below 1.
 ///
 /// Built once per render: the seed tables and the octave terms are derived
 /// here, not per position.
@@ -398,77 +287,6 @@ impl AmplitudeCorrectedGame {
         // The grid convention lives in the free `eval_at`; the persistence is
         // already an f32 here, so its narrowing on the grid path is a no-op.
         eval_at(at, f64::from(self.persistence), &self.terms, &self.tables)
-    }
-}
-
-#[cfg(test)]
-mod amplitude_corrected_tests {
-    #[test]
-    fn the_geometric_series_matches_v8s_pow_bit_for_bit() {
-        // Captured from V8 with `new DataView(...).setFloat64(0, p ** n)`, so
-        // these are the exact f64s the TypeScript's transform divides by. Every
-        // (persistence, octaves) pair this port can reach is here: the four
-        // `oracle-multioctave-wrappers` cases, plus `elevation_lakes` (0.7 at 6)
-        // and `elevation_nauvis` (0.7 at 5), plus the `p == 1` branch's guard.
-        for (p, n, bits) in [
-            (0.7f64, 2u32, 0x3fdf_5c28_f5c2_8f5bu64),
-            (0.7, 3u32, 0x3fd5_f3b6_45a1_cabf),
-            (0.7, 4, 0x3fce_bb98_c7e2_823f),
-            (0.7, 5, 0x3fc5_8351_58b8_27f8),
-            (0.7, 6, 0x3fbe_1e3e_af68_37f5),
-            (0.7, 8, 0x3fad_840a_3b42_4b50),
-            (0.5, 4, 0x3fb0_0000_0000_0000),
-            (0.6, 2, 0x3fd7_0a3d_70a3_d70a),
-            (1.0, 5, 0x3ff0_0000_0000_0000),
-        ] {
-            assert_eq!(
-                p.powf(f64::from(n)).to_bits(),
-                bits,
-                "powf({p}, {n}) differs from V8's `**` - see #270 for what an \
-                 ULP of disagreement here costs"
-            );
-        }
-    }
-
-    /// At `p == 1` the closed form is 0/0. The branch returns `1 / octaves`,
-    /// which is what the series converges to.
-    ///
-    /// The audit (2026-11-26) changed this: it used to check the limit in the
-    /// test's own copy of the formula and never reached the product's `p == 1`
-    /// branch. It now runs `amplitude_corrected_multioctave_noise` at `p == 1`
-    /// and at `p` a hair below 1 (where the closed form is well defined) and
-    /// requires the two outputs to agree, so a branch returning some other
-    /// constant cannot pass.
-    #[test]
-    fn the_persistence_one_branch_is_the_series_limit_and_not_a_guess() {
-        use super::{amplitude_corrected_multioctave_noise, AmplitudeCorrectedParams};
-        let params = |octaves: u32, persistence: f64| AmplitudeCorrectedParams {
-            seed0: 123_456,
-            seed1: 77,
-            octaves,
-            input_scale: 1.0 / 7.0,
-            offset_x: 1000.0,
-            persistence,
-            amplitude: 0.5,
-        };
-        for octaves in [2u32, 5, 8] {
-            let mut nonzero = 0;
-            for k in 0..40 {
-                let (x, y) = (f64::from(k) * 13.5 - 250.0, f64::from(k) * -9.25 + 90.0);
-                let at_one = amplitude_corrected_multioctave_noise(x, y, &params(octaves, 1.0));
-                let near_one =
-                    amplitude_corrected_multioctave_noise(x, y, &params(octaves, 1.0 - 1e-7));
-                assert!(
-                    (at_one - near_one).abs() <= 1e-5 * at_one.abs().max(1e-3),
-                    "p == 1 gives {at_one}, p just below 1 gives {near_one} at \
-                     {octaves} octaves, ({x}, {y})"
-                );
-                if at_one.abs() > 1e-3 {
-                    nonzero += 1;
-                }
-            }
-            assert!(nonzero > 10, "only {nonzero} nonzero samples at {octaves}");
-        }
     }
 }
 
