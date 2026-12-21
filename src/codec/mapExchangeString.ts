@@ -657,13 +657,13 @@ function isListed(versions: readonly FormatVersion[], version: FormatVersion): b
  * game writes 0xff and a u32 from 255 entries on.
  */
 function readStringDict(reader: BinaryReader): Record<string, string> {
-  const out: Record<string, string> = {};
+  const entries: [string, string][] = [];
   const count = reader.readPackedUint();
   for (let i = 0; i < count; i++) {
-    const key = reader.readString();
-    out[key] = reader.readString();
+    entries.push([reader.readString(), reader.readString()]);
   }
-  return out;
+  // Not `out[key] = value`, which would lose an entry named `__proto__`.
+  return Object.fromEntries(entries);
 }
 
 /** The inverse of readStringDict. Keys go out in ordinal order, as the game writes them. */

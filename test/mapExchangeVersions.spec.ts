@@ -869,6 +869,16 @@ describe("exchange format 2.1.28", () => {
     }
   });
 
+  it("keeps an entry named __proto__", () => {
+    const base = decodeExchangeString(strings["default-seed123456"]);
+    const dict = Object.fromEntries([["__proto__", "1"]]);
+    const again = decodeExchangeString(
+      encodeExchangeString({ ...base, propertyExpressionNames: dict, propertyExpressions: dict }),
+    );
+    expect(Object.entries(again.propertyExpressionNames)).toEqual([["__proto__", "1"]]);
+    expect(Object.entries(again.propertyExpressions ?? {})).toEqual([["__proto__", "1"]]);
+  });
+
   it("refuses to write the field into a format that has no slot for it", () => {
     const old = decodeExchangeString(prior["default-seed123456"]);
     expect(() => encodeExchangeString({ ...old, propertyExpressions: { elevation: "1" } })).toThrow(
