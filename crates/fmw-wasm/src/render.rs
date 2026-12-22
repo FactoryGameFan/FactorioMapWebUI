@@ -53,10 +53,11 @@ use fmw_noise::placement::aquilo::{
     real_surface_window, AquiloEntityView, AquiloPlaced, AQUILO_ENTITY_RING_CHUNKS,
 };
 use fmw_noise::placement::gleba::{
-    columns, place_chunks_with, GlebaLayer, GlebaPaint, GlebaPlaced,
+    columns, place_chunks_with_cliffs as place_gleba_chunks_with_cliffs, GlebaLayer, GlebaPaint,
+    GlebaPlaced,
 };
 use fmw_noise::placement::gleba_cliffs::{
-    gleba_cliffs, stone_tiles, GlebaCliffControls, GlebaCliffObstacles, GLEBA_CLIFF_COLOR,
+    queued_gleba_cliffs, GlebaCliffControls, GLEBA_CLIFF_COLOR,
 };
 use fmw_noise::placement::gleba_towers::surface_tower_grid;
 use fmw_noise::placement::nauvis::{
@@ -950,21 +951,6 @@ const GLEBA_ENTITY_RING_CHUNKS: i64 = 1;
 /// (up to 117 chunks) fell back to evaluating the terrain twice.
 const GLEBA_KEPT_CHUNKS_MAX: i64 = 324;
 
-/// Rings of chunks past the entity chunks whose tiles a Gleba entity render
-/// corrects for the cliffs. **None, and that is measured and argued, not
-/// assumed.** The connection pass places cliff cells one chunk past the
-/// entity chunks; with no tiles there, each is destroyed as if on a blocking
-/// tile, which trims only the facing end of its neighbour (a changed
-/// orientation, no further cascade), within one 4-tile cell of the entity
-/// ring's outer edge. The entity ring is a whole chunk past the window, and a
-/// cliff paints and blocks at most 3.5 tiles from its cell, so no window
-/// pixel can see it. Stone outside the corrected area is missed the same
-/// way, with the same reach. Measured: two rings, one and none give the same
-/// whole 1024 window (cliffs exact) and the same sixteen 256-pixel tiles
-/// stitched to it (`test/wasmGlebaEntityParity.spec.ts`), and two rings cost
-/// +78% on the `all` view against +41% for one.
-const GLEBA_CLIFF_TILE_RING_CHUNKS: i64 = 0;
-
 /// Sweep the window and paint each pixel's Gleba tile in its `map_color`,
 /// and, for `trees`, `resources` and `all`, the entities a real surface
 /// places over it.
@@ -1082,7 +1068,8 @@ fn render_gleba_towers(req: &Request, p: &GlebaParams, stack: &GlebaStack, out: 
 /// of [`GLEBA_ENTITY_RING_CHUNKS`] in columns order, on the corrected tiles
 /// of all of them. Every entity view generates every entity, because a plant
 /// can block a stromatolite or a nest, a nest can block a plant of a later
-/// chunk, and stone can remove a plant. Footprints are whole
+/// chunk, stone can remove a plant, and stone and earlier chunks' entities
+/// remove cliffs. Footprints are whole
 /// tiles, so two entities can share one: they paint in a fixed class order
 /// (`GlebaEntity::paint_pass`), the ten trees blended first, so the pixels do
 /// not depend on the order the entities were placed in.
@@ -1098,21 +1085,17 @@ fn render_gleba_entities(req: &Request, p: &GlebaParams, stack: &GlebaStack, out
     // The chunks whose entities and cliffs are placed.
     let ecx = (x0.div_euclid(32) - ring, (x0 + w - 1).div_euclid(32) + ring);
     let ecy = (y0.div_euclid(32) - ring, (y0 + h - 1).div_euclid(32) + ring);
-    // The chunks whose tiles are corrected (see GLEBA_CLIFF_TILE_RING_CHUNKS
-    // for why the cliffs need no more).
-    let tr = GLEBA_CLIFF_TILE_RING_CHUNKS;
-    let cx = (ecx.0 - tr, ecx.1 + tr);
-    let cy = (ecy.0 - tr, ecy.1 + tr);
-    let (ox, oy) = (cx.0 * 32, cy.0 * 32);
-    let (aw, ah) = ((cx.1 - cx.0 + 1) * 32, (cy.1 - cy.0 + 1) * 32);
+    // Their tiles are the ones corrected.
+    let (ox, oy) = (ecx.0 * 32, ecy.0 * 32);
+    let (aw, ah) = ((ecx.1 - ecx.0 + 1) * 32, (ecy.1 - ecy.0 + 1) * 32);
     // Correction evaluates the terrain at every tile of these chunks, and the
     // entity fields read eight of those values at the same tiles, so keep them
     // rather than evaluate the terrain twice. Capped, as Aquilo's are, so a
     // huge window does not hold hundreds of megabytes; above it the entity
     // pass evaluates its own (the output is the same).
-    let chunks = (cx.1 - cx.0 + 1) * (cy.1 - cy.0 + 1);
+    let chunks = (ecx.1 - ecx.0 + 1) * (ecy.1 - ecy.0 + 1);
     let mut kept = (chunks <= GLEBA_KEPT_CHUNKS_MAX)
-        .then(|| KeptInputs::new((cx.0 as i32, cx.1 as i32), (cy.0 as i32, cy.1 as i32)));
+        .then(|| KeptInputs::new((ecx.0 as i32, ecx.1 as i32), (ecy.0 as i32, ecy.1 as i32)));
     let tiles = stack.corrected_tiles_keeping(
         (ox as i32, oy as i32),
         (aw as u32, ah as u32),
@@ -1136,11 +1119,10 @@ fn render_gleba_entities(req: &Request, p: &GlebaParams, stack: &GlebaStack, out
     let at = |tx: i64, ty: i64| {
         ((ox..ox + aw).contains(&tx) && (oy..oy + ah).contains(&ty)).then(|| tiles[index(tx, ty)])
     };
-    // Cliffs first, as a real surface applies them before each chunk's
-    // entities: stone within the cliff cells' reach removes some, and the
-    // rest block plants and stromatolites.
-    let stones = stone_tiles(stack, &at, kept.as_ref(), cx, cy);
-    let cliffs = gleba_cliffs(
+    // Each chunk's cliffs stand before its entities and block them, and the
+    // entities of an earlier chunk and stone remove some, so every view that
+    // draws either places both.
+    let queued = queued_gleba_cliffs(
         stack,
         req.seed0,
         &GlebaCliffControls {
@@ -1148,11 +1130,11 @@ fn render_gleba_entities(req: &Request, p: &GlebaParams, stack: &GlebaStack, out
             continuity: p.cliff_continuity,
         },
         &at,
-        &stones,
         ecx,
         ecy,
     );
-    let obstacles = GlebaCliffObstacles::new(&cliffs);
+    let (placed, cliffs) =
+        place_gleba_chunks_with_cliffs(stack, &at, kept.as_ref(), &columns(ecx, ecy), &queued);
     let drawn = |layer: GlebaLayer| match req.view {
         VIEW_TREES => layer == GlebaLayer::Plants,
         VIEW_RESOURCES => layer == GlebaLayer::Resources,
@@ -1160,22 +1142,10 @@ fn render_gleba_entities(req: &Request, p: &GlebaParams, stack: &GlebaStack, out
         VIEW_CLIFFS => false,
         _ => true,
     };
-    // The cliffs view draws no entity, and the cliffs read none (stone comes
-    // from its fields), so it places none.
-    let mut placed: Vec<_> = if req.view == VIEW_CLIFFS {
-        Vec::new()
-    } else {
-        place_chunks_with(
-            stack,
-            &at,
-            kept.as_ref(),
-            &columns(ecx, ecy),
-            Some(&obstacles),
-        )
+    let mut placed: Vec<_> = placed
         .into_iter()
         .filter(|e| drawn(e.entity.layer()))
-        .collect()
-    };
+        .collect();
     placed.sort_by_key(|e| e.entity.paint_pass());
     let mut paint = |(fx0, fx1, fy0, fy1): (i64, i64, i64, i64), paint: GlebaPaint| {
         for ty in fy0.max(y0)..=fy1.min(y0 + h - 1) {
@@ -1553,8 +1523,7 @@ const NAUVIS_KEPT_CHUNKS_MAX: i64 = 324;
 /// every fish, rock, tree, spawner and worm but the few that the resources'
 /// tree removal decides with a roll no preview can reproduce (#16, slices 1
 /// to 3). The cliffs too (#16, slice 4): placed over the same chunks
-/// (their cells one chunk further, for the connection pass, on no extra
-/// tiles), created at the start of each chunk's queue, blocking the rocks,
+/// and created at the start of each chunk's queue, blocking the rocks,
 /// trees, spawners and worms, and removed by the resources and by the
 /// entities of earlier chunks as a real surface removes them
 /// (`fmw_noise::placement::nauvis_cliffs`).

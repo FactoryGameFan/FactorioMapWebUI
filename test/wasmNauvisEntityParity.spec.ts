@@ -637,7 +637,7 @@ const ALL_PX = { resources: 67, oil: 0 } as const;
  * trees arm's `trees`, `rocks` and `all` (High: 0 each), and the default
  * map's trees (High: `DEFAULT_TREE_PX`).
  */
-const FAST_PX = { trees: 307, rocks: 35, all: 329, defaultTrees: 416 } as const;
+const FAST_PX = { trees: 307, rocks: 35, all: 329, defaultTrees: 405 } as const;
 /** The same for the enemies arm's `enemies` and `all` views (High: 0 each). */
 const FAST_ENEMY_PX = { enemies: 8, all: 329 } as const;
 /**
@@ -651,17 +651,19 @@ const FAST_RESOURCE_PX = {
 /**
  * The same for the cliffs arm's `cliffs` and `all` views and the far arm's
  * `all` (High: 0 each), and the default map's `cliffs` and `all` (High: 0
- * and `CLIFF_ALL_PX.default`).
+ * and `CLIFF_ALL_PX.default`). All five fell with #606 (from 150, 475, 1122,
+ * 150 and 544): Fast no longer places cliffs with no tiles under them past the
+ * window, which trimmed the cliffs at its edge.
  */
 const FAST_CLIFF_PX = {
-  cliffs: 150,
-  all: 475,
-  far: 1122,
-  defaultCliffs: 150,
-  defaultAll: 544,
+  cliffs: 128,
+  all: 449,
+  far: 1119,
+  defaultCliffs: 128,
+  defaultAll: 518,
 } as const;
 /** Pixels where sixteen Fast 256-pixel tiles differ from one Fast render. */
-const FAST_SEAM_PX_256 = { trees: 1278, rocks: 155, cliffs: 246 } as const;
+const FAST_SEAM_PX_256 = { trees: 1278, rocks: 155, cliffs: 227 } as const;
 
 /**
  * **The app's Fast setting (#589).** Fast places only the window's own

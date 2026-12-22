@@ -13,7 +13,7 @@
 use super::nauvis_entities::{game_entities, inside, score, total, Case, Replay, DEFAULT_FIXTURE};
 use super::{count_exact_bits, load_captured_at};
 use crate::cliffs::catalog::CLIFF_ORIENTATION_NAMES;
-use crate::cliffs::standing::StandingCliff;
+use crate::cliffs::standing::{Connections, StandingCliff};
 use crate::placement::nauvis::{NauvisGroups, NAUVIS_ENTITY_NAMES};
 use crate::placement::nauvis_cliffs::NauvisCliffRules;
 use crate::test_json::Json;
@@ -30,7 +30,6 @@ pub(super) const FAR_FIXTURE: &str = "test/fixtures/oracle-nauvis-real-surface-f
 /// The game's cliff rules.
 const RULES: NauvisCliffRules = NauvisCliffRules {
     tile_half: true,
-    connections: true,
     fold_removal: false,
 };
 
@@ -205,10 +204,10 @@ fn nauvis_cliffs_whole_window() {
             });
         }
         Ok("no-connections") => {
-            case.cliffs = Some(NauvisCliffRules {
-                connections: false,
-                ..RULES
-            });
+            case.cliff_apply.connections = Connections::Off;
+        }
+        Ok("connections-last") => {
+            case.cliff_apply.connections = Connections::AfterEveryChunk;
         }
         Ok(other) => panic!("unknown FMW_RULE {other}"),
         Err(_) => (),

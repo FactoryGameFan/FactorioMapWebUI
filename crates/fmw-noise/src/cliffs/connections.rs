@@ -52,11 +52,13 @@
 //!
 //! ## What is NOT on the render path
 //!
-//! Nothing in the shipped Vulcanus cliff overlay calls this. It is the model
-//! #84's investigation is scored with, and it is ported so that investigation
-//! can run against the engine rather than only against the TypeScript. Read
-//! [`apply_cliff_connections`]'s own note on the halo before using it for
-//! anything else.
+//! Nothing in a shipped view calls [`apply_cliff_connections`]. It is the
+//! model #84's Vulcanus investigation is scored with. It runs
+//! `updateConnections` once, after every chunk, which is not what the game
+//! does: the game skips a side whose neighbour chunk is not generated yet.
+//! Gleba and Nauvis run [`super::standing::LiveCliffs`], which applies the
+//! chunks in order and has that rule (#606); it shares the end tables and the
+//! destroy functions here.
 
 use std::collections::BTreeMap;
 
@@ -433,7 +435,9 @@ pub fn apply_cliff_connections(
     emit(&live)
 }
 
-fn neighbour_key(k: (i64, i64), side: u8) -> (i64, i64) {
+/// The cell index of the neighbour on `side` of cell `k`.
+#[must_use]
+pub fn neighbour_key(k: (i64, i64), side: u8) -> (i64, i64) {
     let (dx, dy) = SIDE_STEP[side as usize];
     #[allow(clippy::cast_possible_truncation)]
     (
@@ -516,20 +520,30 @@ fn cascade_checked(
     let sides = connected_sides(orientation);
     live.remove(&k);
     for s in sides {
-        let nk = neighbour_key(k, s);
-        let Some(&theirs) = live.get(&nk) else {
-            continue;
-        };
-        match destroy_end(theirs, opposite_side(s)) {
-            DestroyEnd::Unchanged => (),
-            DestroyEnd::Became(next) => {
-                live.insert(nk, next);
-                if collides(nk, next) {
-                    cascade_checked(live, nk, next, collides);
-                }
+        destroy_end_checked(live, neighbour_key(k, s), opposite_side(s), collides);
+    }
+}
+
+/// `Cliff::destroyEnd(side)` on the cliff in cell `k`, if there is one, with
+/// the self-destroy of [`force_destroy_checked`].
+pub fn destroy_end_checked(
+    live: &mut BTreeMap<(i64, i64), u8>,
+    k: (i64, i64),
+    side: u8,
+    collides: &mut dyn FnMut((i64, i64), u8) -> bool,
+) {
+    let Some(&mine) = live.get(&k) else {
+        return;
+    };
+    match destroy_end(mine, side) {
+        DestroyEnd::Unchanged => (),
+        DestroyEnd::Became(next) => {
+            live.insert(k, next);
+            if collides(k, next) {
+                cascade_checked(live, k, next, collides);
             }
-            DestroyEnd::Destroyed => cascade_checked(live, nk, theirs, collides),
         }
+        DestroyEnd::Destroyed => cascade_checked(live, k, mine, collides),
     }
 }
 

@@ -207,7 +207,7 @@ function grade(arm: FixtureArm, map: TowerScoreMap): Grade {
 
 /**
  * Frozen per arm. Measured 2026-12-04 against the 2.1.23 capture. Each is an
- * exact count, not a tolerance, and all but one sampled tile (in `cliffs`) match. Each arm has 26 towers (20
+ * exact count, not a tolerance, and every sampled tile matches. Each arm has 26 towers (20
  * that can stand, 6 the tool says cannot, and the game agrees on all 26) and
  * 1,248 cells, of which the game planted 322, 269 and 322; the 18 zero-score
  * towers (6 per arm) planted nothing. The `cliffs` arm moves no cell: its
@@ -235,13 +235,8 @@ const FROZEN: Record<string, Grade> = {
   },
   cliffs: {
     standAtTowers: [26, 26],
-    // One miss, at tile (-35, 64): the game has a south-to-north cliff at
-    // (-34, 62.5) whose box reaches the tower, and the module places a
-    // none-to-north there. At this cliff setting the module places 5,126 of
-    // the game's 5,140 window cliffs (14 game-only, 11 ours-only, mostly the
-    // same position with another orientation); at defaults all 2,484 match.
-    // That is the cliff port, not the tower rules (#606).
-    standSample: [2047, 2048],
+    // Tile (-35, 64) missed until #606: a cliff beside it kept the wrong end.
+    standSample: [2048, 2048],
     cells: [1248, 1248],
     planted: 322,
     scores: [20, 20],

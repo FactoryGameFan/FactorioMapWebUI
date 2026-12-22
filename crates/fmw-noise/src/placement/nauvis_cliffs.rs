@@ -1,48 +1,42 @@
 //! Nauvis's cliffs as a REAL surface places them (#16, slice 4), and the
 //! rocks, trees, spawners and worms they block.
 //!
-//! Gleba's recipe (`super::gleba_cliffs`), with the entities and the cliffs
-//! applied chunk by chunk:
+//! Gleba's recipe (`super::gleba_cliffs`), applied chunk by chunk:
 //!
 //! 1. **Placement** with no rejection: real map generation tests no
 //!    collision in `tryToAddCliff` (`cliffs::connections::ApplyCollision`).
 //!    The fields are `cliff_elevation_nauvis` and `cliffiness_nauvis`
 //!    ([`crate::cliffs::fields`]), sampled at the 4-tile corner lattice.
-//! 2. **`applyCliffs`' tile half**: a queued cliff whose oriented box meets
-//!    a blocking tile (both waters carry `water_tile`, which the cliff mask
-//!    holds) is created and then destroyed, cascading into its neighbours,
-//!    and the chunk's outer ring runs `updateConnections`
-//!    (`apply_cliff_connections`). [`nauvis_cliffs`] does steps 1 and 2.
-//! 3. **The entity apply step** (`super::nauvis`, `CliffApply`, with
-//!    `cliffs::standing::LiveCliffs`): at the start of each chunk's queue
-//!    its cliffs are created, and one whose QUEUED box meets a rock, tree,
-//!    spawner or worm an earlier chunk placed is destroyed (`applyCliffs`'
-//!    entity half). Each standing cliff then blocks the entities of its own
-//!    chunk and later ones. A resource's `ResourceEntity::postSetup`
-//!    (`cliff_removal_probability`, 1 for every resource) destroys every
-//!    standing cliff whose LIVE box its tile-widened box reaches (an ore's
-//!    own tile, a crude-oil well's 3 by 3). A neighbour that loses an end to
-//!    any of these destroys and then meets a standing entity with its
-//!    smaller box destroys itself (`Cliff::destroyEnd`).
+//! 2. **The tile half of `applyCliffs`' collision test**: whether a queued
+//!    cliff's oriented box meets a blocking tile (both waters carry
+//!    `water_tile`, which the cliff mask holds). It reads no other cliff and
+//!    no order, so [`nauvis_cliffs`] answers it with step 1.
+//! 3. **The apply step** (`super::nauvis`, with
+//!    `cliffs::standing::LiveCliffs`): each chunk creates its cliffs,
+//!    destroys the blocked ones and those whose QUEUED box meets a rock,
+//!    tree, spawner or worm an earlier chunk placed (`applyCliffs`' entity
+//!    half), and runs `updateConnections` on its outer ring. Each standing
+//!    cliff then blocks the entities of its own chunk and later ones. A
+//!    resource's `ResourceEntity::postSetup` (`cliff_removal_probability`, 1
+//!    for every resource) destroys every standing cliff whose LIVE box its
+//!    tile-widened box reaches (an ore's own tile, a crude-oil well's 3 by
+//!    3). A neighbour that loses an end to any of these destroys and then
+//!    meets a standing entity with its smaller box destroys itself
+//!    (`Cliff::destroyEnd`).
 //!
-//! Gleba's stone, which needs no roll, is folded into step 2 with the
-//! QUEUED orientation instead, and is exact there. On Nauvis that fold
-//! ([`NauvisCliffRules::fold_removal`], a control) misplaces one cliff of
+//! [`NauvisCliffRules::fold_removal`] is a control: it folds the resources'
+//! removal into step 2 with the QUEUED orientation. It misplaces one cliff of
 //! the default map and the trees around a removed run: a tree served before
 //! the ores is blocked by a cliff an ore later removes.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use crate::cliffs::catalog::{
-    cliff_orientation_for_code, modified_elevation_interval, CliffControls, CliffSettings,
-};
+use crate::cliffs::catalog::{modified_elevation_interval, CliffControls, CliffSettings};
 use crate::cliffs::collision::{get_aabb, placed_box, rotation_word, tile_collides};
-use crate::cliffs::connections::{
-    apply_cliff_connections, cell_index, ApplyCollision, CliffConnectionOptions,
-};
+use crate::cliffs::connections::ApplyCollision;
 use crate::cliffs::fields::NauvisCliffFields;
 use crate::cliffs::placement::{CliffBands, CliffPlacement, TileCollision};
-use crate::cliffs::standing::{QueuedCliff, StandingCliff};
+use crate::cliffs::standing::{queue_cliffs, QueuedCliff};
 use crate::cliffs::vulcanus_ore_rejection::reaches_an_occupied_tile;
 use crate::placement::nauvis::{NauvisPlaced, NauvisTiles, CRUDE_OIL};
 use crate::tiles::nauvis_resolve::is_water_tile;
@@ -58,8 +52,6 @@ const WELL_HALF: f64 = 358.0 / 256.0;
 pub struct NauvisCliffRules {
     /// Destroy a cliff whose box meets a water tile.
     pub tile_half: bool,
-    /// Run `updateConnections` on each chunk's outer ring.
-    pub connections: bool,
     /// Destroy a cliff whose QUEUED box reaches a resource's tile in step 2,
     /// as Gleba's stone. A control: the game removes them later, in the
     /// entity apply step.
@@ -70,7 +62,6 @@ impl Default for NauvisCliffRules {
     fn default() -> Self {
         Self {
             tile_half: true,
-            connections: true,
             fold_removal: false,
         }
     }
@@ -146,10 +137,9 @@ impl ApplyTest<'_> {
     }
 }
 
-/// The cliffs standing before any entity, whose cell is in chunks `cx` by
-/// `cy` (inclusive). `tiles` must cover those chunks and one more ring with
-/// their corrected tiles: the connection pass reads each kept chunk's
-/// neighbours, so cells are placed one chunk further out and dropped after.
+/// The cliffs map generation queues whose cell is in chunks `cx` by `cy`
+/// (inclusive), each with whether it is blocked by a tile. `tiles` must cover
+/// those chunks with their corrected tiles; a tile past them blocks.
 /// `resources` is read only under [`NauvisCliffRules::fold_removal`].
 #[must_use]
 pub fn nauvis_cliffs(
@@ -177,47 +167,10 @@ pub fn nauvis_cliffs(
             ..CliffBands::default()
         },
     );
-    #[allow(clippy::cast_precision_loss)]
-    let (x0, y0, x1, y1) = (
-        ((cx.0 - 1) * 32) as f64,
-        ((cy.0 - 1) * 32) as f64,
-        ((cx.1 + 2) * 32) as f64,
-        ((cy.1 + 2) * 32) as f64,
-    );
-    let placed = placement.placed_cells(x0, y0, x1, y1);
     let test = ApplyTest {
         tiles: Blocking(tiles),
         resources,
         rules,
     };
-    let kept = |c: &QueuedCliff| {
-        let (kx, ky) = c.cliff.chunk();
-        (cx.0..=cx.1).contains(&kx) && (cy.0..=cy.1).contains(&ky)
-    };
-    let queued: BTreeMap<(i64, i64), u8> = placed
-        .iter()
-        .filter_map(|c| cliff_orientation_for_code(c.code).map(|o| (cell_index(c.x, c.y), o)))
-        .collect();
-    apply_cliff_connections(
-        &placed,
-        &CliffConnectionOptions {
-            collides: Some(&test),
-            no_update_connections: !rules.connections,
-            ..CliffConnectionOptions::default()
-        },
-    )
-    .into_iter()
-    .map(|c| QueuedCliff {
-        cliff: StandingCliff {
-            x: c.x,
-            y: c.y,
-            orientation: c.orientation,
-        },
-        queued: queued
-            .get(&cell_index(c.x, c.y))
-            .copied()
-            .unwrap_or(c.orientation),
-    })
-    .filter(kept)
-    .collect()
+    queue_cliffs(&placement, &test, (cx, cy))
 }
