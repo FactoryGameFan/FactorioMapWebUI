@@ -19,14 +19,13 @@ use crate::at::At;
 use crate::cliffs::catalog::CLIFF_ORIENTATION_NAMES;
 use crate::cliffs::gleba_fields::{GlebaCliffFields, GLEBA_CLIFF_RICHNESS};
 use crate::cliffs::placement::CliffFields;
+use crate::cliffs::standing::{CliffApply, Connections, StandingCliff};
 use crate::expressions::gleba_nests::GlebaEnemyControls;
 use crate::expressions::gleba_resources::GlebaStoneControls;
 use crate::expressions::gleba_stack::{GlebaCtx, GlebaStack, CORRECTION_MARGIN_CHUNKS};
 use crate::expressions::gleba_terrain::GlebaControls;
-use crate::placement::gleba::{apply_with, columns, queue_chunks, Apply, Obstacles};
-use crate::placement::gleba_cliffs::{
-    gleba_cliffs_with, stone_tiles, GlebaCliffControls, GlebaCliffObstacles, GlebaCliffRules,
-};
+use crate::placement::gleba::{apply_with_cliffs, columns, queue_chunks, rows, Apply, GlebaPlaced};
+use crate::placement::gleba_cliffs::{queued_gleba_cliffs, GlebaCliffControls};
 use crate::test_json::Json;
 use crate::tiles::gleba_catalog::GlebaTile;
 use std::collections::BTreeSet;
@@ -151,52 +150,80 @@ impl Tiles {
 /// orientation, and (entities matched, ours, game) by name and position.
 type Score = ((usize, usize, usize), (usize, usize, usize));
 
-/// Replay one window: its chunks plus one ring of entities, cliffs over the
-/// same chunks with tiles one ring further and stone over both, as the
-/// render does.
+/// How one replay applies the cliffs. [`Rules::GAME`] is a real surface;
+/// every control changes one field.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Rules {
+    /// Destroy a cliff whose box meets a blocking tile.
+    tile_half: bool,
+    /// Apply the chunks in columns order rather than rows.
+    columns: bool,
+    apply: CliffApply,
+}
+
+impl Rules {
+    pub(super) const GAME: Self = Self {
+        tile_half: true,
+        columns: true,
+        apply: CliffApply::GAME,
+    };
+
+    const fn with(apply: CliffApply) -> Self {
+        Self {
+            apply,
+            ..Self::GAME
+        }
+    }
+}
+
+/// Every entity and cliff over a window's chunks plus one ring, as the
+/// render places them.
+pub(super) fn replay(
+    stack: &GlebaStack,
+    seed0: u32,
+    controls: &GlebaCliffControls,
+    (x, y): ((i64, i64), (i64, i64)),
+    rules: Rules,
+) -> (Vec<GlebaPlaced>, Vec<StandingCliff>) {
+    let ecx = (x.0.div_euclid(32) - 1, (x.1 - 1).div_euclid(32) + 1);
+    let ecy = (y.0.div_euclid(32) - 1, (y.1 - 1).div_euclid(32) + 1);
+    let tiles = Tiles::new(stack, x, y, 1);
+    let at = |tx: i64, ty: i64| tiles.at(tx, ty);
+    let mut queued = queued_gleba_cliffs(stack, seed0, controls, &at, ecx, ecy);
+    if !rules.tile_half {
+        for c in &mut queued {
+            c.blocked = false;
+        }
+    }
+    let chunks = if rules.columns {
+        columns(ecx, ecy)
+    } else {
+        rows(ecx, ecy)
+    };
+    apply_with_cliffs(
+        &queue_chunks(stack, &at, None, &chunks),
+        &chunks,
+        Apply::RealSurface,
+        Some((&queued, rules.apply)),
+    )
+}
+
+/// Replay one window of the fixture and score it.
 fn score_window(
     stack: &GlebaStack,
     fixture: &Json,
     (x, y): ((i64, i64), (i64, i64)),
-    rules: GlebaCliffRules,
-    cliffs_block: bool,
+    rules: Rules,
 ) -> Score {
-    let ecx = (x.0.div_euclid(32) - 1, (x.1 - 1).div_euclid(32) + 1);
-    let ecy = (y.0.div_euclid(32) - 1, (y.1 - 1).div_euclid(32) + 1);
-    let tiles = Tiles::new(stack, x, y, 3);
-    let at = |tx: i64, ty: i64| tiles.at(tx, ty);
-    let stones = stone_tiles(
-        stack,
-        &at,
-        None,
-        (ecx.0 - 2, ecx.1 + 2),
-        (ecy.0 - 2, ecy.1 + 2),
-    );
-    let cliffs = gleba_cliffs_with(
-        stack,
-        SEED,
-        &GlebaCliffControls::default(),
-        &at,
-        &stones,
-        (ecx, ecy),
-        rules,
-    );
-    let chunks = columns(ecx, ecy);
-    let queues = queue_chunks(stack, &at, None, &chunks);
-    let obstacles = GlebaCliffObstacles::new(&cliffs);
     let inside = |ex: i64, ey: i64| {
         (x.0..x.1).contains(&ex.div_euclid(256)) && (y.0..y.1).contains(&ey.div_euclid(256))
     };
-    let ours: BTreeSet<(String, i64, i64)> = apply_with(
-        &queues,
-        &chunks,
-        Apply::RealSurface,
-        cliffs_block.then_some(&obstacles as &dyn Obstacles),
-    )
-    .iter()
-    .map(|p| (p.entity.game_name().to_string(), p.x, p.y))
-    .filter(|(_, ex, ey)| inside(*ex, *ey))
-    .collect();
+    let (placed, cliffs) = replay(stack, SEED, &GlebaCliffControls::default(), (x, y), rules);
+    let ours: BTreeSet<(String, i64, i64)> = placed
+        .iter()
+        .map(|p| (p.entity.game_name().to_string(), p.x, p.y))
+        .filter(|(_, ex, ey)| inside(*ex, *ey))
+        .collect();
 
     let names = fixture.get("names").as_array();
     let orientations: Vec<u8> = fixture
@@ -264,7 +291,7 @@ fn gleba_cliffs_replay_the_real_surface() {
     let got: Vec<Score> = WINDOWS
         .iter()
         .map(|&w| {
-            let s = score_window(&stack, &fixture, w, GlebaCliffRules::default(), true);
+            let s = score_window(&stack, &fixture, w, Rules::GAME);
             eprintln!("gleba cliffs replay {w:?}: {s:?}");
             s
         })
@@ -289,37 +316,35 @@ fn gleba_cliffs_replay_the_real_surface() {
 /// - **Cliffs block entities.** Without it plants stand where the game's
 ///   cliffs are.
 ///
-/// `updateConnections` is NOT among them: turned off, it changes nothing
-/// anywhere in the 1024 window (`gleba_cliffs_whole_window`), because the
-/// destroy cascades already trim every end it would. It stays on because it
-/// is the game's rule, read from the binary and graded on Vulcanus.
+/// `updateConnections` and the entity half do not show in these windows.
+/// `gleba_cliffs_match_with_the_sliders_moved` grades both.
+///
+/// With `block` off, plants stand in the cliffs, so the entity half destroys
+/// cliffs in later chunks: that control loses cliffs as well.
 #[test]
 fn gleba_cliff_replay_controls() {
     let fixture = load_captured_at(CLIFFS_FIXTURE, "2.1.23");
     let stack = cliffs_stack();
-    let game = GlebaCliffRules::default();
+    let game = CliffApply::GAME;
     let arms = [
-        (
-            GlebaCliffRules {
-                tile_half: false,
-                ..game
-            },
-            true,
-        ),
-        (
-            GlebaCliffRules {
-                stone_removal: false,
-                ..game
-            },
-            true,
-        ),
-        (game, false),
+        Rules {
+            tile_half: false,
+            ..Rules::GAME
+        },
+        Rules::with(CliffApply {
+            removal: false,
+            ..game
+        }),
+        Rules::with(CliffApply {
+            block: false,
+            ..game
+        }),
     ];
     let mut got = Vec::new();
-    for (rules, block) in arms {
+    for rules in arms {
         for &w in &WINDOWS {
-            let s = score_window(&stack, &fixture, w, rules, block);
-            eprintln!("gleba cliff control {rules:?} block {block} {w:?}: {s:?}");
+            let s = score_window(&stack, &fixture, w, rules);
+            eprintln!("gleba cliff control {rules:?} {w:?}: {s:?}");
             got.push(s);
         }
     }
@@ -335,12 +360,75 @@ fn gleba_cliff_replay_controls() {
             ((52, 52, 52), (562, 562, 562)),
             ((117, 117, 117), (503, 503, 503)),
             // Cliffs do not block: plants where the cliffs are.
-            ((96, 96, 96), (715, 740, 718)),
+            ((92, 94, 96), (715, 740, 718)),
             ((52, 52, 52), (561, 567, 562)),
             ((117, 117, 117), (502, 518, 503)),
         ],
         "re-measure: these are frozen counts"
     );
+}
+
+/// Every rule removed or changed alone, for the measurements by hand.
+fn controls() -> Vec<(&'static str, Rules)> {
+    let game = CliffApply::GAME;
+    vec![
+        (
+            "no tile half",
+            Rules {
+                tile_half: false,
+                ..Rules::GAME
+            },
+        ),
+        (
+            "rows order",
+            Rules {
+                columns: false,
+                ..Rules::GAME
+            },
+        ),
+        (
+            "no stone removal",
+            Rules::with(CliffApply {
+                removal: false,
+                ..game
+            }),
+        ),
+        (
+            "no entity half",
+            Rules::with(CliffApply {
+                entity_half: false,
+                ..game
+            }),
+        ),
+        (
+            "no self-destroy",
+            Rules::with(CliffApply {
+                self_destroy: false,
+                ..game
+            }),
+        ),
+        (
+            "connections after every chunk",
+            Rules::with(CliffApply {
+                connections: Connections::AfterEveryChunk,
+                ..game
+            }),
+        ),
+        (
+            "no connections",
+            Rules::with(CliffApply {
+                connections: Connections::Off,
+                ..game
+            }),
+        ),
+        (
+            "cliffs do not block",
+            Rules::with(CliffApply {
+                block: false,
+                ..game
+            }),
+        ),
+    ]
 }
 
 /// The whole 1024 window. About 40 s in release; run by hand with
@@ -353,46 +441,12 @@ fn gleba_cliffs_whole_window() {
         &cliffs_stack(),
         &fixture,
         ((-512, 512), (-512, 512)),
-        GlebaCliffRules::default(),
-        true,
+        Rules::GAME,
     );
     eprintln!("gleba cliffs whole window: {s:?}");
     assert_eq!(s, ((2484, 2484, 2484), (35228, 35228, 35230)));
-    let game = GlebaCliffRules::default();
-    for (label, rules, block) in [
-        (
-            "no tile half",
-            GlebaCliffRules {
-                tile_half: false,
-                ..game
-            },
-            true,
-        ),
-        (
-            "no stone removal",
-            GlebaCliffRules {
-                stone_removal: false,
-                ..game
-            },
-            true,
-        ),
-        (
-            "no connections",
-            GlebaCliffRules {
-                connections: false,
-                ..game
-            },
-            true,
-        ),
-        ("cliffs do not block", game, false),
-    ] {
-        let c = score_window(
-            &cliffs_stack(),
-            &fixture,
-            ((-512, 512), (-512, 512)),
-            rules,
-            block,
-        );
+    for (label, rules) in controls() {
+        let c = score_window(&cliffs_stack(), &fixture, ((-512, 512), (-512, 512)), rules);
         eprintln!("gleba cliffs whole window, {label}: {c:?}");
     }
 }
@@ -433,5 +487,162 @@ fn gleba_cliffiness_at_a_moved_slider() {
             count_exact_bits(&got, want),
             want.len()
         );
+    }
+}
+
+/// One arm of a capture of cliffs: a moved `gleba_cliff` control and the
+/// cliffs the game kept.
+struct Arm {
+    name: String,
+    seed: u32,
+    controls: GlebaCliffControls,
+    window: ((i64, i64), (i64, i64)),
+    game: BTreeSet<(i64, i64, u8)>,
+}
+
+/// The arms of a parsed capture: `oracle-gleba-cliff-controls.json`, or the
+/// tower fixture, whose arms have no `window` and hold the whole one. Its
+/// `placed` arm has cliffs a script put there, so it is left out.
+fn arms(fixture: &Json) -> Vec<Arm> {
+    fixture
+        .get("arms")
+        .as_array()
+        .iter()
+        .filter(|a| a.get("name").as_str() != "placed")
+        .map(|a| {
+            let control = |k: &str| {
+                a.get("controls")
+                    .get_opt("gleba_cliff")
+                    .map_or(1.0, |c: &Json| c.get(k).as_f64())
+            };
+            let window = a.get_opt("window").map_or([-512, -512, 512, 512], |w| {
+                let w = w.as_array();
+                [0, 1, 2, 3].map(|i: usize| w[i].as_f64() as i64)
+            });
+            let window = ((window[0], window[2]), (window[1], window[3]));
+            let game = a.get("cliffs").as_array().iter().map(|c| {
+                let c = c.as_array();
+                let o = CLIFF_ORIENTATION_NAMES
+                    .iter()
+                    .position(|n| *n == c[2].as_str())
+                    .expect("a known orientation");
+                let at = |v: &Json| (v.as_f64() * 256.0) as i64;
+                (at(&c[0]), at(&c[1]), o as u8)
+            });
+            Arm {
+                name: a.get("name").as_str().to_string(),
+                seed: a.get("surfaceSeed").as_f64() as u32,
+                controls: GlebaCliffControls {
+                    frequency: control("frequency"),
+                    continuity: control("size"),
+                },
+                window,
+                game: game.filter(|k| in_window(k, window)).collect(),
+            }
+        })
+        .collect()
+}
+
+fn in_window(k: &(i64, i64, u8), (x, y): ((i64, i64), (i64, i64))) -> bool {
+    (x.0..x.1).contains(&k.0.div_euclid(256)) && (y.0..y.1).contains(&k.1.div_euclid(256))
+}
+
+/// (exact, ours, game) cliffs of `arm` by position and orientation, and every
+/// cliff only one side has.
+fn score_arm(arm: &Arm, rules: Rules) -> ((usize, usize, usize), Vec<String>) {
+    let stack = GlebaStack::new(&GlebaCtx {
+        seed0: arm.seed,
+        controls: GlebaControls::default(),
+    });
+    let (_, cliffs) = replay(&stack, arm.seed, &arm.controls, arm.window, rules);
+    let ours: BTreeSet<(i64, i64, u8)> = cliffs
+        .iter()
+        .map(|c| ((c.x * 256.0) as i64, (c.y * 256.0) as i64, c.orientation))
+        .filter(|k| in_window(k, arm.window))
+        .collect();
+    let misses = ours
+        .symmetric_difference(&arm.game)
+        .map(|k| {
+            format!(
+                "{} ({}, {}) {}",
+                if ours.contains(k) { "ours" } else { "game" },
+                k.0 as f64 / 256.0,
+                k.1 as f64 / 256.0,
+                CLIFF_ORIENTATION_NAMES[usize::from(k.2)]
+            )
+        })
+        .collect();
+    let exact = ours.intersection(&arm.game).count();
+    ((exact, ours.len(), arm.game.len()), misses)
+}
+
+const CONTROLS_FIXTURE: &str = "test/fixtures/oracle-gleba-cliff-controls.json";
+
+/// **With the cliff sliders moved, and at a second seed, every cliff of the
+/// window is the game's, by position and orientation (#606).** The
+/// `frequency` and `seed2-both` windows hold cliffs the port had wrong when it
+/// ran `updateConnections` once after every chunk and had no entity half; each
+/// of those two rules, undone alone, is wrong again here.
+#[test]
+fn gleba_cliffs_match_with_the_sliders_moved() {
+    let arms = arms(&load_captured_at(CONTROLS_FIXTURE, "2.1.23"));
+    let run = |rules: Rules| -> Vec<(String, (usize, usize, usize))> {
+        arms.iter()
+            .map(|arm| {
+                let (score, misses) = score_arm(arm, rules);
+                eprintln!("gleba cliff sliders, {}: {score:?} {misses:?}", arm.name);
+                (arm.name.clone(), score)
+            })
+            .collect()
+    };
+    for (name, (exact, ours, game)) in run(Rules::GAME) {
+        assert!(game > 30, "{name}: a window with too few cliffs");
+        assert_eq!((exact, ours), (game, game), "{name}");
+    }
+    let undone = [
+        CliffApply {
+            connections: Connections::AfterEveryChunk,
+            ..CliffApply::GAME
+        },
+        CliffApply {
+            connections: Connections::Off,
+            ..CliffApply::GAME
+        },
+        CliffApply {
+            entity_half: false,
+            ..CliffApply::GAME
+        },
+    ];
+    for apply in undone {
+        let wrong = run(Rules::with(apply))
+            .iter()
+            .any(|(_, (exact, ours, game))| exact != game || ours != game);
+        assert!(wrong, "{apply:?} should not match the game");
+    }
+}
+
+/// The arms of any capture in that shape, over their whole windows, by hand:
+/// `FMW_ARMS=<path> cargo test --release -p fmw-noise -- --ignored
+/// --nocapture gleba_cliff_arms_whole_window`. It reads the tower fixture
+/// when `FMW_ARMS` is unset. `FMW_CONTROLS=1` scores every control too.
+#[test]
+#[ignore = "a measurement: whole windows, by hand"]
+fn gleba_cliff_arms_whole_window() {
+    let fixture = std::env::var("FMW_ARMS").map_or_else(
+        |_| load_captured_at("test/fixtures/oracle-gleba-towers.json", "2.1.23"),
+        |path| crate::test_json::parse(&std::fs::read_to_string(path).expect("the capture")),
+    );
+    let mut rules = vec![("the game's rules", Rules::GAME)];
+    if std::env::var_os("FMW_CONTROLS").is_some() {
+        rules.extend(controls());
+    }
+    for arm in arms(&fixture) {
+        for &(label, r) in &rules {
+            let (score, misses) = score_arm(&arm, r);
+            eprintln!("{}, {label}: {score:?}", arm.name);
+            if label == "the game's rules" {
+                assert!(misses.is_empty(), "{}: {misses:?}", arm.name);
+            }
+        }
     }
 }

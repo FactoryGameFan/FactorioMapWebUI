@@ -35,8 +35,8 @@
 
 use crate::cliffs::collision::{box_collide, get_aabb, FixedBox, NO_ROTATION};
 use crate::expressions::gleba_stack::{GlebaStack, KeptInputs, CORRECTION_MARGIN_CHUNKS};
-use crate::placement::gleba::{layer, tile_layers, GlebaTiles};
-use crate::placement::gleba_cliffs::{gleba_cliffs, stone_tiles, GlebaCliff, GlebaCliffControls};
+use crate::placement::gleba::{columns, layer, place_chunks_with_cliffs, tile_layers, GlebaTiles};
+use crate::placement::gleba_cliffs::{queued_gleba_cliffs, GlebaCliff, GlebaCliffControls};
 use crate::tiles::gleba_catalog::GlebaTile;
 
 /// Cells on each side of the tower's own: `radius = 3` in the Lua.
@@ -294,11 +294,13 @@ pub fn tower_grid(
 
 /// [`tower_grid`] on the surface the game generates: the corrected tiles
 /// over the window's chunks and `ring_chunks` around them, and the cliffs a
-/// real surface keeps there (stone found first, since it removes cliffs).
+/// real surface keeps there.
 ///
-/// No other entity is placed; the module header says why none can matter.
-/// `keep_inputs` keeps the correction's inputs for the stone pass, which is
-/// faster but holds memory per chunk; the caller decides by window size.
+/// Every entity is placed, because stone and an earlier chunk's plants, nests
+/// and stromatolites each remove cliffs. Only the cliffs are scored; the
+/// module header says why no other entity can block a tower. `keep_inputs`
+/// keeps the correction's inputs for the entity pass, which is faster but
+/// holds memory per chunk; the caller decides by window size.
 #[must_use]
 pub fn surface_tower_grid(
     stack: &GlebaStack,
@@ -334,8 +336,9 @@ pub fn surface_tower_grid(
         ((ox..ox + aw).contains(&tx) && (oy..oy + ah).contains(&ty))
             .then(|| tiles[((ty - oy) * aw + (tx - ox)) as usize])
     };
-    let stones = stone_tiles(stack, &at, kept.as_ref(), cx, cy);
-    let cliffs = gleba_cliffs(stack, seed0, controls, &at, &stones, cx, cy);
+    let queued = queued_gleba_cliffs(stack, seed0, controls, &at, cx, cy);
+    let (_, cliffs) =
+        place_chunks_with_cliffs(stack, &at, kept.as_ref(), &columns(cx, cy), &queued);
     tower_grid(&at, &cliffs, (x0, y0), (width, height))
 }
 

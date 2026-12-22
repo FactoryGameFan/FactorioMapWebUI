@@ -828,9 +828,13 @@ slice 4)" has the grades.
   about 4 (`elevation_cliffiness`), so no Nauvis cliff reaches water at
   these settings, and the destroy cascades already trim every end
   `updateConnections` would. Both stay on as the game's rules.
-- **A cascade that reaches a cliff of a later chunk trims it at once**, where
-  the game trims it when that chunk's cliffs are created (that cliff does
-  not exist yet). The two agree in every graded window.
+- **`updateConnections` tests a side only against a finished chunk** (status
+  above 0x31, 0x25a6c14 in 2.1.23; `apply` writes 0x32 last, 0x198bffe). A
+  cliff keeps an end that points into a later chunk. MEASURED on Gleba
+  (#606), where the old one-pass model misplaced 14 of 5,140 cliffs; it
+  changes nothing in the three Nauvis windows.
+- **A cascade reaches only cliffs that exist**, so it never trims a cliff of
+  a later chunk.
 
 ## What `generate.rs` does not port, and why each is unreachable today
 

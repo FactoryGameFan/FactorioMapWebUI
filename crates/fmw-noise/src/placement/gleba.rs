@@ -79,8 +79,11 @@
 //! two never share a layer.
 
 use super::generate::{generate_chunk, Autoplacer, ChunkInputs, MapGenBox, Positioning, Queued};
+use super::gleba_cliffs::CLIFF_LAYERS;
 use super::roll::{CHUNK, TILES_PER_CHUNK};
 use crate::at::At;
+use crate::cliffs::collision::{box_collide, get_aabb, FixedBox, RotationWord, NO_ROTATION};
+use crate::cliffs::standing::{CliffApply, LiveCliffs, QueuedCliff, StandingCliff};
 use crate::expressions::gleba_nests::{chunk_penalties, nest_probabilities, NestProbabilities};
 use crate::expressions::gleba_plants::{GlebaPlantFields, PLANTS};
 use crate::expressions::gleba_resources::{GlebaResourceFields, ResourceInputs};
@@ -696,21 +699,12 @@ pub fn stone_tree_removal(x: i64, y: i64) -> f64 {
     }
 }
 
-/// Things already on the surface that are not entities this module places:
-/// the cliffs, which a real surface applies before a chunk's entities.
-/// `chunk` is the chunk whose entities are being applied, so an
-/// implementation can tell which cliffs stand by then.
-pub trait Obstacles {
-    /// Whether an entity with collision `layers` and map-gen box `bounds`
-    /// (1/256 tile) meets an obstacle.
-    fn blocks(&self, layers: u32, bounds: [i64; 4], chunk: (i64, i64)) -> bool;
-}
-
 /// The surface the apply step tests against: every placed entity, bucketed by
 /// the tile its position is on.
-struct Surface<'a> {
-    obstacles: Option<&'a dyn Obstacles>,
-    chunk: (i64, i64),
+struct Surface {
+    /// The cliffs, created at the start of each chunk, which stone can still
+    /// remove.
+    cliffs: Option<LiveCliffs>,
     rule: Apply,
     placed: Vec<GlebaPlaced>,
     /// Whether each placed entity is still there (a stone can remove a plant).
@@ -722,14 +716,13 @@ struct Surface<'a> {
     nest_buckets: BTreeMap<(i64, i64), Vec<usize>>,
 }
 
-impl Surface<'_> {
+impl Surface {
     /// Whether `b` meets the box of a placed entity on a shared layer. Boxes
     /// that only touch collide (measured on Aquilo, and needed here: see
     /// `fixtures`).
     fn new(rule: Apply) -> Self {
         Self {
-            obstacles: None,
-            chunk: (0, 0),
+            cliffs: None,
             rule,
             placed: Vec::new(),
             alive: Vec::new(),
@@ -800,9 +793,8 @@ impl Surface<'_> {
             return;
         }
         if self.rule != Apply::Preview
-            && self
-                .obstacles
-                .is_some_and(|o| o.blocks(entity.layers(), test, self.chunk))
+            && entity.layers() & CLIFF_LAYERS != 0
+            && self.cliffs.as_ref().is_some_and(|c| c.meets(test))
         {
             return;
         }
@@ -830,7 +822,57 @@ impl Surface<'_> {
         self.survival.push(1.0);
         if entity == GlebaEntity::Stone {
             self.remove_trees(q.x, q.y);
+            if let Some(mut cliffs) = self.cliffs.take() {
+                cliffs.remove_reached(bounds, &mut |cb, rot| self.object_meets(cb, rot));
+                self.cliffs = Some(cliffs);
+            }
         }
+    }
+
+    /// Move to `chunk`'s queue: `applyCliffs` runs first.
+    fn start_chunk(&mut self, chunk: (i64, i64)) {
+        if let Some(mut cliffs) = self.cliffs.take() {
+            cliffs.apply_chunk(chunk, &mut |cb, rot| self.object_meets(cb, rot));
+            self.cliffs = Some(cliffs);
+        }
+    }
+
+    /// Whether the collision box of a standing entity that shares a layer
+    /// with a cliff (anything but stone) meets an oriented box.
+    fn object_meets(&self, cb: &FixedBox, rot: RotationWord) -> bool {
+        let a = get_aabb(cb, rot).map(i64::from);
+        let one = super::generate::FIXED_ONE;
+        for (buckets, reach) in [(&self.buckets, MAX_REACH), (&self.nest_buckets, NEST_REACH)] {
+            // One tile more on each side: the AABB truncates the rotated
+            // corners, so the box can reach a unit past it.
+            let (x0, x1) = (
+                (a[0] - reach - one).div_euclid(one),
+                (a[2] + reach + one).div_euclid(one),
+            );
+            let (y0, y1) = (
+                (a[1] - reach - one).div_euclid(one),
+                (a[3] + reach + one).div_euclid(one),
+            );
+            for by in y0..=y1 {
+                for bx in x0..=x1 {
+                    let Some(list) = buckets.get(&(bx, by)) else {
+                        continue;
+                    };
+                    for &k in list {
+                        let o = &self.placed[k];
+                        if !self.alive[k] || o.entity.layers() & CLIFF_LAYERS == 0 {
+                            continue;
+                        }
+                        #[allow(clippy::cast_possible_truncation)]
+                        let eb: FixedBox = o.bounds.map(|v| v as i32);
+                        if box_collide(cb, rot, &eb, NO_ROTATION) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Stone's tree removal (`ResourceEntity::postSetup`): every plant whose
@@ -903,20 +945,23 @@ pub fn place_chunks(
     )
 }
 
-/// [`place_chunks`] with obstacles already on the surface (the cliffs).
+/// [`place_chunks`] with the cliffs `queued` for those chunks
+/// (`super::gleba_cliffs::queued_gleba_cliffs`), each created at the start of
+/// its own chunk ([`LiveCliffs`]). Returns every entity and every cliff still
+/// standing.
 #[must_use]
-pub fn place_chunks_with(
+pub fn place_chunks_with_cliffs(
     stack: &GlebaStack,
     tiles: GlebaTiles<'_>,
     kept: Option<&KeptInputs>,
     chunks: &[(i64, i64)],
-    obstacles: Option<&dyn Obstacles>,
-) -> Vec<GlebaPlaced> {
-    apply_with(
+    queued: &[QueuedCliff],
+) -> (Vec<GlebaPlaced>, Vec<StandingCliff>) {
+    apply_with_cliffs(
         &queue_chunks(stack, tiles, kept, chunks),
         chunks,
         Apply::RealSurface,
-        obstacles,
+        Some((queued, CliffApply::GAME)),
     )
 }
 
@@ -961,31 +1006,39 @@ pub fn queue_chunks_grouped(
 /// Apply queues in order under `rule`. Returns every entity kept.
 #[must_use]
 pub fn apply(queues: &[Vec<Queued>], rule: Apply) -> Vec<GlebaPlaced> {
-    apply_with(queues, &[], rule, None)
+    apply_with_cliffs(queues, &[], rule, None).0
 }
 
-/// [`apply`] with obstacles: `chunks[i]` is the chunk `queues[i]` belongs to.
+/// [`apply`] with cliffs: `chunks[i]` is the chunk `queues[i]` belongs to.
 #[must_use]
-pub fn apply_with(
+pub fn apply_with_cliffs(
     queues: &[Vec<Queued>],
     chunks: &[(i64, i64)],
     rule: Apply,
-    obstacles: Option<&dyn Obstacles>,
-) -> Vec<GlebaPlaced> {
+    cliffs: Option<(&[QueuedCliff], CliffApply)>,
+) -> (Vec<GlebaPlaced>, Vec<StandingCliff>) {
     let mut surface = Surface::new(rule);
-    surface.obstacles = obstacles;
+    surface.cliffs = cliffs.map(|(c, rules)| LiveCliffs::new(c, rules));
     for (i, queue) in queues.iter().enumerate() {
-        surface.chunk = chunks.get(i).copied().unwrap_or((0, 0));
+        surface.start_chunk(chunks.get(i).copied().unwrap_or((0, 0)));
         for q in queue {
             surface.apply(q);
         }
     }
-    surface
-        .placed
-        .into_iter()
-        .zip(surface.alive)
-        .filter_map(|(p, alive)| alive.then_some(p))
-        .collect()
+    let Surface {
+        placed,
+        alive,
+        cliffs,
+        ..
+    } = surface;
+    (
+        placed
+            .into_iter()
+            .zip(alive)
+            .filter_map(|(p, alive)| alive.then_some(p))
+            .collect(),
+        cliffs.map_or_else(Vec::new, LiveCliffs::into_standing),
+    )
 }
 
 /// The chunks from `(cx0, cy0)` to `(cx1, cy1)` inclusive, in columns order:

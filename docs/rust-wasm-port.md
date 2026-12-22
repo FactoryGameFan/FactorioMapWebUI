@@ -1253,17 +1253,20 @@ On this surface the plants differ from the default map's by 1 water-cane and
   `tryToAddCliff` (`cliffs::connections::ApplyCollision`), so every placing
   cell is queued: that alone puts a cliff at every one of the game's 2,484
   positions, 2,426 with the right orientation, 2,581 in all.
-- **`applyCliffs`.** A queued cliff whose oriented box meets a blocking tile
-  (wetland and the deep lake carry `water_tile`, which the cliff mask holds)
-  is created and destroyed, cascading into its neighbours' ends; the chunk's
-  outer ring then runs `updateConnections` (`apply_cliff_connections`).
+- **`applyCliffs`, chunk by chunk** (`cliffs::standing::LiveCliffs`, shared
+  with Nauvis since #606). A chunk creates its queued cliffs. Each whose
+  QUEUED box meets a blocking tile (wetland and the deep lake carry
+  `water_tile`, which the cliff mask holds), or a plant, stromatolite or nest
+  an earlier chunk placed, is destroyed, cascading into its neighbours' ends.
+  Then the chunk's outer ring runs `updateConnections`, which tests a side
+  only against a chunk that is already finished. "The cliffs at moved
+  sliders (#606)" below has that rule and its grades.
 - **Stone removes cliffs** (`ResourceEntity::postSetup`,
-  `cliff_removal_probability` 1 for every base resource): a cliff whose
-  oriented box reaches a stone's tile goes. Folded into the `applyCliffs`
-  test with the QUEUED orientation, as the Vulcanus work graded best (#414):
-  exact here, where the live orientation (the `removes` phase) leaves 1
-  cliff wrong. Stone needs no stream, so the port finds it from its fields
-  (probability exactly 1, richness above 0, a land tile).
+  `cliff_removal_probability` 1 for every base resource): a standing cliff
+  whose LIVE oriented box reaches a stone's tile goes, when its chunk places
+  the stone. Until #606 the port folded this into the `applyCliffs` test with
+  the QUEUED box. In that model the live box left 1 cliff wrong, which was
+  the model's fault: applied in chunk order it is exact.
 - **Cliffs block entities.** Each chunk applies its cliffs before its
   entities, so a plant or stromatolite whose box meets a standing cliff's
   oriented box, on a shared layer, is not placed. The port blocks with the
@@ -1276,17 +1279,14 @@ On this surface the plants differ from the default map's by 1 water-cane and
   the cliff's absolute position and moves by a 1/256 tile from cell to cell,
   which first put 1,066 tiles of disagreement between the module and the
   spec's picture of the same cliffs; a drawing rule should not do that.
-- **The render's rings.** Entities and cliffs are kept over the window's
-  chunks plus one ring, and cliff cells are placed one chunk further for the
-  connection pass, on the same corrected tiles as before: no extra tile
-  ring. A cell past the corrected area is destroyed as if on a blocking
-  tile, which trims only its neighbour's facing end, within one 4-tile cell
-  of the entity ring's outer edge, 32 tiles from the window; a cliff paints
-  and blocks at most 3.5 tiles from its cell. Measured: two extra rings,
-  one and none give the same whole window and the same sixteen 256-pixel
-  tiles stitched to it (a test that goes red, 1,224 pixels, with the entity
-  ring at 0), and the two extra rings cost +78% on `all` against +12% for
-  none.
+- **The render's rings.** Entities and cliffs are placed over the window's
+  chunks plus one ring, on the same corrected tiles: no extra ring of tiles
+  or cells. A chunk past the ring counts as not generated, so a cliff on the
+  ring's outer edge keeps its outward ends, 28 tiles or more from the window;
+  a cliff paints and blocks at most 3.5 tiles from its cell. Sixteen
+  256-pixel tiles stitch to the whole render byte for byte, at the defaults
+  and at frequency 2 and size 2 on map seed 2026. (Until #606 cliff cells
+  were placed one chunk further, for the old connection pass.)
 - **ABI.** The Gleba block grew 56 -> 72 bytes (request 128) for the
   `gleba_cliff` frequency (+56) and size (+64), appended.
 
@@ -1310,13 +1310,82 @@ On this surface the plants differ from the default map's by 1 water-cane and
 | the game's rules | 2,484 / 2,484 / 2,484 | 35,228 / 35,228 / 35,230 |
 | no tile half | 2,430 / 2,573 / 2,484 | 35,207 / 35,208 / 35,230 |
 | no stone removal | 2,480 / 2,492 / 2,484 | unchanged |
-| cliffs do not block entities | unchanged | 35,216 / 35,641 / 35,230 |
-| no `updateConnections` | **unchanged** | unchanged |
+| cliffs do not block entities | 2,441 / 2,458 / 2,484 | 35,216 / 35,641 / 35,230 |
+| no `updateConnections` | 2,479 / 2,484 / 2,484 | unchanged |
+| `updateConnections` after every chunk (the old model) | **unchanged** | unchanged |
+| no entity half | **unchanged** | unchanged |
 
-The last row is a gap, stated rather than hidden: the destroy cascades
-already trim every end `updateConnections` would on this surface, so
-nothing here grades it. It stays on because it is the game's rule, read from
-the binary and graded on Vulcanus.
+The last two rows are why #606 shipped: at the default controls and this
+seed, the old model and the game's agree on every cliff.
+
+#### The cliffs at moved sliders (#606)
+
+At `gleba_cliff` frequency 2 and size 2 the port placed 5,126 of the game's
+5,140 window cliffs, with 11 of its own. **The sliders were not the cause.**
+At map seed 2026 with every control at its default it already missed 7 of
+2,862. Two rules of the per-chunk apply step were wrong, and a denser map
+only meets them more often.
+
+1. **`updateConnections` skips a side whose neighbour chunk is not finished.**
+   Read from the 2.1.23 Linux binary: `Cliff::updateConnections` compares the
+   neighbour chunk's status with 0x31 and goes to the next side when it is not
+   above it (0x25a6c14), and `EntityMapGenerationTask::apply` writes 0x32 as
+   its last step (0x198bffe). So a cliff keeps an end that points into a later
+   chunk, and only the later chunk's cliffs are tested, against this one. Each
+   chunk repairs its own copy of a shared edge, so two chunks can disagree
+   about it, and then the order decides which cliff loses its end. The port
+   ran the pass once after every chunk and trimmed both.
+2. **`applyCliffs`' entity half.** A queued cliff whose box meets a plant,
+   stromatolite or nest an earlier chunk placed is created and destroyed.
+   Nauvis had this rule already. Gleba did not.
+
+Cliffs exact / ours / game in the 1024 window, by position and orientation.
+The last four captures were taken after the model was written, and it matched
+each on the first run:
+
+| capture | old model | now |
+| --- | --- | --- |
+| 123456, defaults | 2,484 / 2,484 / 2,484 | the same |
+| 2026, defaults | 2,855 / 2,862 / 2,862 | 2,862 / 2,862 / 2,862 |
+| 123456, frequency 2, size 2 | 5,126 / 5,137 / 5,140 | 5,140 / 5,140 / 5,140 |
+| 123456, frequency 2 | 3,883 / 3,888 / 3,895 | 3,895 / 3,895 / 3,895 |
+| 123456, size 2 | 3,289 / 3,289 / 3,289 | the same |
+| 2026, frequency 2, size 2 | 5,758 / 5,785 / 5,783 | 5,783 / 5,783 / 5,783 |
+| 777, frequency 0.5, size 1.5 | 2,420 / 2,420 / 2,420 | the same |
+
+Each rule undone alone:
+
+| control | 2026, defaults | 123456, frequency 2, size 2 |
+| --- | --- | --- |
+| `updateConnections` after every chunk | 2,860 / 2,860 / 2,862 | 5,126 / 5,135 / 5,140 |
+| no `updateConnections` | 2,854 / 2,864 / 2,862 | 5,127 / 5,141 / 5,140 |
+| no entity half | 2,857 / 2,864 / 2,862 | 5,140 / 5,142 / 5,140 |
+| no self-destroy | **unchanged** | **unchanged** |
+| rows order | **unchanged** | **unchanged** |
+
+The last two rows are gaps in the grade. `Cliff::destroyEnd`'s self-destroy is
+graded on Nauvis, and columns order on the entities and the tiles (#589).
+
+`gleba_cliffs_match_with_the_sliders_moved` is the gate's test: four small
+windows of `oracle-gleba-cliff-controls.json`
+(`scripts/probes/gleba-cliff-controls`), with both rules undone as controls.
+`gleba_cliff_arms_whole_window` (ignored) scores whole windows by hand.
+
+Because entities can now remove cliffs, the `cliffs` view and the tower
+finder place every entity. Vulcanus's cliff overlay has no apply step, so
+neither rule reaches it.
+
+What it costs, one 256-pixel tile through the module in Node on hammond, High,
+best of 5 runs interleaved with the old module:
+
+| view | old | now |
+| --- | ---: | ---: |
+| `cliffs` | 694 ms | 824 ms |
+| `towerScores` | 527 ms | 613 ms |
+| `all` | 650 ms | 609 ms |
+| `trees` | 580 ms | 548 ms |
+
+`all` and `trees` got faster because no cliff cells are placed past the ring.
 
 **What it costs** (the app's own preview, Gleba at seed 123456, `?dev=1`,
 production build in headless Chrome 158 with no DevTools client, the
@@ -1524,7 +1593,8 @@ The module refuses it off one tile per pixel or off a whole-tile origin
 (status 4). It always reads the High reach (the window's chunks and one
 ring, plus the correction margin), whatever the accuracy word says, because a
 cliff from a neighbouring chunk can block a cell. It places the corrected
-tiles, stone (which removes cliffs) and cliffs, and nothing else.
+tiles, the cliffs and every entity, because entities remove cliffs (#606),
+and scores only the tiles and the cliffs.
 
 **The ABI change is that one view code.** No layout moved and
 `ABI_VERSION` stays 3. `VIEW.towerScores` and `TOWER_BITS` in
@@ -1604,21 +1674,16 @@ Results, every count exact:
   standing tower's score equals the cells it planted (20 per arm); all 26
   towers stand or not as `can_place_entity` says; the all-soil flag matches
   the game's soil at all 2,088,968 cell centres of each window (both
-  fruits); and 2,048 of 2,048 sampled tiles stand as the game says in
-  `default` and `seed2`, 2,047 in `cliffs`.
+  fruits); and 2,048 of 2,048 sampled tiles stand as the game says in each.
 - **The whole window** (`gleba_towers_whole_window`, by hand, about 20 s in
   release): the module's cell flags equal the rules on the game's ground at
   every cell centre in all three natural arms (yumako 2,661, 2,176 and 2,661
   all-soil cells; jellynut 1,733, 1,282 and 1,733), and no cliff blocks any
   of them.
 
-**The one miss is the cliff port, not the towers.** At tile (-35, 64) in the
-`cliffs` arm the game has a south-to-north cliff at (-34, 62.5) whose box
-reaches a tower there, and the module places a none-to-north. At frequency 2
-and size 2 the module places 5,126 of the game's 5,140 window cliffs (14 the
-game has that we do not, 11 the other way, mostly the same position with
-another orientation); at defaults all 2,484 match. That is a shipped-code
-defect in the Gleba cliffs at moved sliders, tracked in #606.
+**One tile used to miss.** At (-35, 64) in the `cliffs` arm the game has a
+south-to-north cliff at (-34, 62.5) whose box reaches a tower there, and the
+module placed a none-to-north. #606 fixed that in the cliffs.
 
 **Planted breaks.** Each break went into `gleba_towers.rs`, the module was
 rebuilt, and every gate run:
@@ -2350,9 +2415,10 @@ Gleba's boxes (`create_cliff_data_specification`).
   `calculate_tile_properties` at 1,536 of 1,536 positions each on the first
   run, half of them corners of the cliff lattice. The f32 offset chain
   (#538) and the per-step f32 rollout (#521) had already made them exact.
-- **Placement tests nothing, then `applyCliffs`' tile half and
-  `updateConnections`**, all at once over the chunks and one ring of cells,
-  as Gleba (`apply_cliff_connections`). On Nauvis neither changes a cliff
+- **Placement tests nothing.** `applyCliffs`' tile half is answered with the
+  placement, because it reads no other cliff. `updateConnections` runs in
+  each chunk's apply, against finished chunks only (#606; until then it ran
+  once over every chunk). On Nauvis neither changes a cliff
   in any of the three windows: `cliffiness_nauvis` closes below an
   elevation of about 4, so no cliff reaches water at these settings, and
   the destroy cascades already trim every end `updateConnections` would.
@@ -2381,18 +2447,16 @@ Gleba's boxes (`create_cliff_data_specification`).
     removes its neighbour, meets a tree-07, and goes, trimming (-494,
     -449.5) to `none-to-west`, as in the game.
 
-  A cascade that reaches a later chunk's cliff trims it at once, where the
-  game trims it when that chunk's cliffs are created; the two agree on
-  every graded window. `docs/noise/entity-generation-NOTES.md` has each
+  A cascade reaches only cliffs that exist, so it never trims a later
+  chunk's cliff (until #606 the port did). `docs/noise/entity-generation-NOTES.md` has each
   rule with its evidence.
 - **Paint.** Solid `map_color` {144, 119, 87}, after the trees' blend and
   before the solid entities, as Gleba's, from the fixed footprint table
   that moved to `cliffs::standing` (`CLIFF_FOOTPRINT_AABB`, shared with
   Gleba; `test/cliffFootprint.ts` holds the specs' copy).
 - **The rings.** Entities and cliffs over the window's chunks plus one ring,
-  cliff cells one chunk further for the connection pass, and no extra tile
-  ring: a cell past the corrected tiles is destroyed as if on water, more
-  than 28 tiles from the window. Measured: the whole-window replays are the
+  and no extra ring of tiles or cells: a chunk past the ring counts as not
+  generated, 32 tiles from the window. Measured: the whole-window replays are the
   same with zero and one extra tile ring on all three captures, and the
   `cliffs` view at 128-pixel and `all` at 256-pixel tiles stitch to the
   whole render byte for byte.
@@ -3656,16 +3720,16 @@ still 10, 3 and 7 pixels:
 
 | planet, view                   | Fast px | High px |
 | ------------------------------ | ------: | ------: |
-| Gleba `all`, map a player gets |   1,730 |       5 |
+| Gleba `all`, map a player gets |   1,709 |       5 |
 | Aquilo `all`                   |   1,437 |   1,427 |
 | Aquilo `resources`             |   1,430 |   1,427 |
 | Aquilo `rocks`                 |   1,500 |   1,493 |
 | Nauvis `trees`, trees arm      |     307 |       0 |
 | Nauvis `rocks`, trees arm      |      35 |       0 |
 | Nauvis `all`, trees arm        |     329 |       0 |
-| Nauvis `trees`, default map    |     416 |     104 |
-| Nauvis `cliffs`, default map   |     150 |       0 |
-| Nauvis `all`, default map      |     544 |      75 |
+| Nauvis `trees`, default map    |     405 |     104 |
+| Nauvis `cliffs`, default map   |     128 |       0 |
+| Nauvis `all`, default map      |     518 |      75 |
 | Nauvis `enemies`, enemies arm  |       8 |       0 |
 | Nauvis `all`, enemies arm      |     329 |       0 |
 | Nauvis `resources`, resources arm |    8 |       0 |
@@ -3675,8 +3739,10 @@ still 10, 3 and 7 pixels:
 
 And the seams: cut into the app's tiles, a Fast render no longer stitches to
 the whole Fast render. Gleba's sixteen 256-pixel tiles differ from it at
-2,177 pixels (0.21%), Aquilo's sixty-four 128-pixel tiles at 520 (0.05%; 432 before #586),
-and Nauvis's sixteen 256-pixel tiles at 1,278 (`trees`), 155 (`rocks`) and 246 (`cliffs`).
+2,095 pixels (0.20%), Aquilo's sixty-four 128-pixel tiles at 520 (0.05%; 432 before #586),
+and Nauvis's sixteen 256-pixel tiles at 1,278 (`trees`), 155 (`rocks`) and 227 (`cliffs`).
+#606 lowered every Fast count that draws cliffs: Fast used to place a ring of
+cliff cells with no tiles under them, which trimmed the cliffs at its edge.
 High stitches to 0 on all three. The frozen Fast counts in the table above
 are for one whole 1024 window against the reference. The app also renders in
 worker tiles, and those tiled renders differ from the whole Fast render at the
