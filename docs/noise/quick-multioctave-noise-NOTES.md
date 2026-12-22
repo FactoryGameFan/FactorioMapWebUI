@@ -308,7 +308,7 @@ the dispatch. **This fixture cannot discriminate the integral branch**: `Math.po
 narrowed to f32 also scores 152/152, because the only bases are 0.5 and 0.6 at
 exponents 0, 2, 3 and 4. Squaring is used because it is what the game does.
 
-### Open: amplitude_corrected_multioctave_noise is 81/152 and the same fix does NOT work
+### Solved: amplitude_corrected_multioctave_noise needs two changes (#254)
 
 `amplitude_corrected_multioctave_noise` is the same shape of wrapper - a
 `noise-function` expression over `variable_persistence_multioctave_noise`:
@@ -316,6 +316,15 @@ exponents 0, 2, 3 and 4. Squaring is used because it is what the game does.
 ```lua
 output_scale = (1 - persistence) / 2 ^ octaves / (1 - persistence ^ octaves) * amplitude
 ```
+
+**Solved 2026-10-23.** The game holds `persistence` as an f32 AND folds this
+transform in f32, in the Lua's order. Both together score 152/152. Neither alone
+does (89 and 84). `p ^ octaves` is the f64 `powf` of the f32 `p`, narrowed, not
+the noise machine's square-and-multiply. The Rust form is
+`AmplitudeCorrectedGame`, and every caller uses it. See
+`docs/rust-wasm-port.md`.
+
+The text below is the earlier record, from when the f64 form shipped.
 
 Its op underneath is bit-exact (266/266) and its own fixture is all-f32 with all
 38 positions on the 1/256 grid, so the fixture can grade it. It measures

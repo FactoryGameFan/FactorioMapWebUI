@@ -225,6 +225,10 @@
       "factorioVersion": "2.1.11",
       "evidence": "stated in the fixture's own _comment"
     },
+    "oracle-elevation-lakes-persistence.seed123456.json": {
+      "factorioVersion": "2.1.25",
+      "evidence": "stated in the fixture's own _comment"
+    },
     "oracle-elevation-lakes.seed123456.json": {
       "factorioVersion": "2.1.11",
       "evidence": "stated in the fixture's own _comment"
@@ -740,6 +744,10 @@
     "oracle-gleba-real-surface-plants.seed123456.json": {
       "factorioVersion": "2.1.23",
       "evidence": "captured 2026-11-27 by `FMW_ARM=plants node --experimental-strip-types scripts/probes/gleba-entities/capture.ts` through factorio-oracle with --factorio /home/eric/factorio-headless/2.1.23/factorio and --version 2.1.23; the script refuses to write unless the run's buildLine contains 'Version: 2.1.23 ' (it recorded 'Version: 2.1.23 (build 87750, linux64, headless)'). A REAL SURFACE, not the map preview: game.planets.gleba.create_surface() at map seed 123456 (derived surface seed 3215206427, read back), gleba_plants and gleba_stone at their defaults, gleba_enemy_base and gleba_cliff at size 0 and cliff_settings.richness 0 (read back), NO data-stage mod, then ONE request_to_generate_chunks at (16, 16) with radius 18 (the 1024 x 1024 window -512..511 and two chunks of margin) and force_generate_chunk_requests. The surface held no chunk before the request. Every stone, stromatolite and plant whose floor(position) is in the window or the one-tile ring around it is listed at its exact 1/256-tile position (30,451 plants in the window, 18,280 of them water-cane; 1,845 copper-stromatolite, 2,484 iron-stromatolite, 863 stone), and the census asserts nothing else is there. The same run reads every entity autoplacer from prototypes at runtime (autoplace order, control, flags, boxes, collision layers and mask flags, tile restrictions), the collision layers of the 41 tiles, and 19 fields through calculate_tile_properties (f32 hex) at 2,048 positions: the first 512 of the same fixed 65,536-position scout pool as the graded arm, then the first 128 more where each plant probability is above 0. Re-running it wrote a byte-identical file (sha256 ccc4a389...), and the graded and default arms still write their committed fixtures byte for byte."
+    },
+    "oracle-gleba-cliff-controls.json": {
+      "factorioVersion": "2.1.23",
+      "evidence": "captured 2026-12-21 by `node --import ./scripts/probes/gleba-towers/ts-resolve.mjs scripts/probes/gleba-cliff-controls/capture.ts` through factorio-oracle with --factorio /home/eric/factorio-headless/2.1.23/factorio and --version 2.1.23; the script refuses to write unless the run's buildLine contains 'Version: 2.1.23 ' (it recorded 'Version: 2.1.23 (build 87750, linux64, headless)'). REAL SURFACES, not the map preview: per arm, game.planets.gleba.create_surface() with only gleba_cliff moved and every autoplace control read back, then ONE request_to_generate_chunks at (16, 16) with radius 18 and force_generate_chunk_requests, on a surface that held no chunk before. Four arms: map seed 123456 at frequency 2, at size 2, map seed 2026 at both, and map seed 777 at frequency 0.5 and size 1.5; each surface seed is checked against surfaceSeedForPlanet. Each arm keeps the cliffs (position and cliff_orientation) of one small window, 83 + 63 + 302 + 35, out of 3,947 + 3,331 + 5,852 + 2,432 read. Re-running it wrote a byte-identical file (cmp)."
     },
     "oracle-gleba-towers.json": {
       "factorioVersion": "2.1.23",

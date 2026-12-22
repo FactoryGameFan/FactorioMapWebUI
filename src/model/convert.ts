@@ -8,6 +8,21 @@ import {
 import { tailToNested, writeMapSettingsToTail } from "./mapSettings";
 import type { Preset } from "./types";
 
+/**
+ * The 4 trailer bytes of area_to_generate_at_start. A preset that has been
+ * through JSON (saved to localStorage, or duplicated) holds them as an object
+ * keyed by index, not a Uint8Array, and `Uint8Array.from` reads that as empty.
+ * `Object.values` reads both shapes. Anything but 4 bytes throws, because a
+ * short trailer shifts every later field of the exported string.
+ */
+function areaTrailer(stored: unknown): Uint8Array {
+  const bytes = Object.values(stored ?? {}) as number[];
+  if (bytes.length !== 4 || !bytes.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) {
+    throw new Error("area_to_generate_at_start trailer must be 4 bytes");
+  }
+  return Uint8Array.from(bytes);
+}
+
 export function presetFromDecoded(name: string, decoded: DecodedExchange, builtin = false): Preset {
   const { cliff, mapSettings } = tailToNested(decoded.tail);
   return {
@@ -64,7 +79,7 @@ export function presetToEncodable(preset: Preset): EncodableExchange {
       areaToGenerateAtStart: {
         leftTop: { x: area.leftTop.x, y: area.leftTop.y },
         rightBottom: { x: area.rightBottom.x, y: area.rightBottom.y },
-        trailer: Uint8Array.from(area.trailer),
+        trailer: areaTrailer(area.trailer),
       },
       startingArea: preset.startingArea,
       peacefulMode: preset.peacefulMode,

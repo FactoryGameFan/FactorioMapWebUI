@@ -106,6 +106,7 @@ use super::generate::{generate_chunk, Autoplacer, ChunkInputs, MapGenBox, Positi
 use super::roll::{CHUNK, TILES_PER_CHUNK};
 use crate::at::At;
 use crate::cliffs::collision::{box_collide, FixedBox, RotationWord, NO_ROTATION};
+pub use crate::cliffs::standing::CliffApply;
 use crate::cliffs::standing::{LiveCliffs, QueuedCliff, StandingCliff};
 use crate::distance_from_nearest_point::Point;
 use crate::enemies::autoplace::{ChunkEnemies, NauvisEnemyFields, NAUVIS_ENEMY_NAMES};
@@ -653,13 +654,9 @@ pub enum Apply {
 /// by the tile its position is on.
 struct Surface<'a> {
     rule: Apply,
-    /// The cliffs standing before each chunk's entities, which the
-    /// resources can still remove.
+    /// The cliffs, created at the start of each chunk, which the resources
+    /// can still remove.
     cliffs: Option<LiveCliffs>,
-    /// How the resources remove cliffs.
-    cliff_rules: CliffApply,
-    /// The chunk whose queue is being applied.
-    chunk: (i64, i64),
     /// The starting positions the resources' tree removal measures from.
     starts: &'a [Point],
     placed: Vec<NauvisPlaced>,
@@ -681,8 +678,6 @@ impl<'a> Surface<'a> {
         Self {
             rule,
             cliffs: None,
-            cliff_rules: CliffApply::GAME,
-            chunk: (0, 0),
             starts,
             placed: Vec::new(),
             alive: Vec::new(),
@@ -755,7 +750,6 @@ impl<'a> Surface<'a> {
         }
         if object
             && self.rule != Apply::Preview
-            && self.cliff_rules.block
             && self
                 .cliffs
                 .as_ref()
@@ -801,47 +795,19 @@ impl<'a> Surface<'a> {
         self.survival.push(1.0);
         if resource {
             self.remove_trees(q.proto, q.x, q.y, bounds);
-            if self.cliff_rules.removal {
-                self.remove_cliffs(bounds);
+            if let Some(mut cliffs) = self.cliffs.take() {
+                cliffs.remove_reached(bounds, &mut |cb, rot| self.object_meets(cb, rot));
+                self.cliffs = Some(cliffs);
             }
         }
     }
 
-    /// A resource's cliff removal (`ResourceEntity::postSetup`,
-    /// `cliff_removal_probability` 1): every standing cliff whose live
-    /// oriented box meets the resource's collision box widened outward to
-    /// whole tiles is destroyed, and a neighbour trimmed by that destroys
-    /// itself when its smaller box meets a rock, tree, spawner or worm
-    /// standing now (`Cliff::destroyEnd`).
-    fn remove_cliffs(&mut self, bounds: [i64; 4]) {
-        let Some(mut cliffs) = self.cliffs.take() else {
-            return;
-        };
-        let one = super::generate::FIXED_ONE;
-        let b = [
-            bounds[0].div_euclid(one) * one,
-            bounds[1].div_euclid(one) * one,
-            (bounds[2] + one - 1).div_euclid(one) * one,
-            (bounds[3] + one - 1).div_euclid(one) * one,
-        ];
-        let self_destroy = self.cliff_rules.self_destroy;
-        cliffs.remove_reached(b, self_destroy, &mut |cb, rot| self.object_meets(cb, rot));
-        self.cliffs = Some(cliffs);
-    }
-
-    /// Move to `chunk`'s queue: its cliffs are created first
-    /// (`applyCliffs`), and one whose queued box meets an entity an earlier
-    /// chunk placed is destroyed.
+    /// Move to `chunk`'s queue: `applyCliffs` runs first.
     fn start_chunk(&mut self, chunk: (i64, i64)) {
-        self.chunk = chunk;
-        let Some(mut cliffs) = self.cliffs.take() else {
-            return;
-        };
-        let r = self.cliff_rules;
-        cliffs.apply_chunk(chunk, r.entity_half, r.self_destroy, &mut |cb, rot| {
-            self.object_meets(cb, rot)
-        });
-        self.cliffs = Some(cliffs);
+        if let Some(mut cliffs) = self.cliffs.take() {
+            cliffs.apply_chunk(chunk, &mut |cb, rot| self.object_meets(cb, rot));
+            self.cliffs = Some(cliffs);
+        }
     }
 
     /// Whether a standing rock, tree, spawner or worm's collision box meets
@@ -993,34 +959,10 @@ pub fn place_chunks(
     )
 }
 
-/// How the entity apply step treats the cliffs standing on the surface.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CliffApply {
-    /// The cliffs block rocks, trees, spawners and worms.
-    pub block: bool,
-    /// The resources remove the cliffs they reach.
-    pub removal: bool,
-    /// A cliff trimmed by a destroy destroys itself on an entity.
-    pub self_destroy: bool,
-    /// `applyCliffs` destroys a cliff whose queued box meets an entity of
-    /// an earlier chunk.
-    pub entity_half: bool,
-}
-
-impl CliffApply {
-    /// What a real surface does.
-    pub const GAME: Self = Self {
-        block: true,
-        removal: true,
-        self_destroy: true,
-        entity_half: true,
-    };
-}
-
-/// Apply queues with `cliffs` standing, each from the start of its own
-/// chunk in columns order: they block the rocks, trees, spawners and worms
-/// of that chunk and later ones, and the resources remove them as `rules`
-/// says. Returns every entity still standing, in apply order, and the
+/// Apply queues with `cliffs`, each created at the start of its own chunk
+/// ([`LiveCliffs`]): they block the rocks, trees, spawners and worms of that
+/// chunk and later ones, and the resources remove them as `rules` says.
+/// Returns every entity still standing, in apply order, and the
 /// cliffs left.
 #[must_use]
 pub fn place_chunks_with_cliffs(
@@ -1117,8 +1059,7 @@ pub fn apply_with_cliffs(
 ) -> (Vec<(NauvisPlaced, bool, f64)>, Vec<StandingCliff>) {
     let mut surface = Surface::new(rule, starts);
     if let Some((c, rules)) = cliffs {
-        surface.cliffs = Some(LiveCliffs::new(c));
-        surface.cliff_rules = rules;
+        surface.cliffs = Some(LiveCliffs::new(c, rules));
     }
     for (i, queue) in queues.iter().enumerate() {
         surface.start_chunk(chunks.get(i).copied().unwrap_or((0, 0)));
@@ -1140,7 +1081,7 @@ pub fn apply_with_cliffs(
             .zip(survival)
             .map(|((p, a), s)| (p, a, s))
             .collect(),
-        cliffs.map_or_else(Vec::new, |c| c.standing()),
+        cliffs.map_or_else(Vec::new, LiveCliffs::into_standing),
     )
 }
 

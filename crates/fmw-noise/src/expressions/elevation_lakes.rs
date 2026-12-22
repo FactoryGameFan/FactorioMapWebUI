@@ -43,6 +43,7 @@
 //! control by any test in the crate, and one is not added just to look
 //! symmetrical.
 
+use crate::at::At;
 use crate::basis_noise::{tables_from_seed, BasisNoiseTables};
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
 use crate::eval::math::{clamp, f32r, max2, min};
@@ -52,7 +53,7 @@ use crate::quick_multioctave_noise::{
 };
 use crate::starting_lakes::starting_lake_positions;
 use crate::variable_persistence_multioctave_noise::{
-    amplitude_corrected_multioctave_noise, eval as var_pers_eval, terms as var_pers_terms,
+    eval as var_pers_eval, terms as var_pers_terms, AmplitudeCorrectedGame,
     AmplitudeCorrectedParams, VariablePersistenceParams, VariablePersistenceTerms,
 };
 
@@ -133,9 +134,11 @@ pub struct ElevationLakes {
     /// The 6-octave branch-2 stack.
     var_pers_2: VariablePersistenceTerms,
     var_pers_2_tables: BasisNoiseTables,
-    /// The persistence FIELD's parameters. It derives its own tables per call,
-    /// which is what the TypeScript does; see [`ElevationLakes::persistence`].
-    persistence: AmplitudeCorrectedParams,
+    /// The persistence FIELD's noise; see [`ElevationLakes::persistence`].
+    persistence: AmplitudeCorrectedGame,
+    /// The persistence field's octave count, kept for the test that pins it.
+    #[cfg(test)]
+    persistence_octaves: u32,
     basis_123: BasisExprParams,
     basis_123_tables: BasisNoiseTables,
     lake_noise: QuickOctaves,
@@ -174,6 +177,11 @@ impl ElevationLakes {
             offset_x,
         };
 
+        // `terrain_octaves - 2`. The persistence FIELD runs two octaves
+        // shallower than the stack it drives, which is in the Lua and is easy
+        // to lose by reusing `TERRAIN_OCTAVES` here.
+        let persistence_octaves = TERRAIN_OCTAVES - 2;
+
         Self {
             water_level: f32r(params.water_level),
             seg,
@@ -184,18 +192,17 @@ impl ElevationLakes {
             var_pers_1_tables: tables_from_seed(seed0, 1),
             var_pers_2: var_pers_terms(&branch_2),
             var_pers_2_tables: tables_from_seed(seed0, 2),
-            persistence: AmplitudeCorrectedParams {
+            persistence: AmplitudeCorrectedGame::new(&AmplitudeCorrectedParams {
                 seed0,
                 seed1: 1,
-                // `terrain_octaves - 2`. The persistence FIELD runs two octaves
-                // shallower than the stack it drives, which is in the Lua and
-                // is easy to lose by reusing `TERRAIN_OCTAVES` here.
-                octaves: TERRAIN_OCTAVES - 2,
+                octaves: persistence_octaves,
                 input_scale,
                 offset_x,
                 persistence: 0.7,
                 amplitude: 0.5,
-            },
+            }),
+            #[cfg(test)]
+            persistence_octaves,
             basis_123: BasisExprParams {
                 seed0,
                 seed1: 123,
@@ -223,15 +230,12 @@ impl ElevationLakes {
     /// the grid, and that is what makes the operand width of the multiply
     /// underneath observable at all. See
     /// [`crate::variable_persistence_multioctave_noise::eval`].
+    ///
+    /// The noise is the game's f32 form, 152 of 152 on the wrapper fixture
+    /// (#254). See [`AmplitudeCorrectedGame`].
     fn persistence(&self, x: f64, y: f64) -> f64 {
         clamp(
-            f32r(
-                f64::from(amplitude_corrected_multioctave_noise(
-                    x,
-                    y,
-                    &self.persistence,
-                )) + f32r(0.3),
-            ),
+            f32r(f64::from(self.persistence.eval_at(At::point(x, y))) + f32r(0.3)),
             f32r(0.1),
             f32r(0.9),
         )
@@ -355,8 +359,8 @@ mod tests {
         // `terrain_octaves - 2`. Reusing `TERRAIN_OCTAVES` here is a one-token
         // slip that produces a plausible field, so it is pinned.
         let lakes = ElevationLakes::new(&ElevationLakesParams::defaults(123_456));
-        assert_eq!(lakes.persistence.octaves, TERRAIN_OCTAVES - 2);
-        assert_eq!(lakes.persistence.octaves, 6);
+        assert_eq!(lakes.persistence_octaves, TERRAIN_OCTAVES - 2);
+        assert_eq!(lakes.persistence_octaves, 6);
     }
 
     #[test]
