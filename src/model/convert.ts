@@ -41,6 +41,9 @@ export function presetFromDecoded(name: string, decoded: DecodedExchange, builti
     areaToGenerateAtStart: structuredClone(decoded.mid.areaToGenerateAtStart),
     startingPoints: structuredClone(decoded.mid.startingPoints),
     propertyExpressionNames: structuredClone(decoded.propertyExpressionNames),
+    ...(decoded.propertyExpressions && {
+      propertyExpressions: structuredClone(decoded.propertyExpressions),
+    }),
     opaqueTailB64: bytesToBase64(tailToBytes(decoded.tail, decoded.version)),
     cliffSettings: cliff,
     mapSettings,
@@ -84,6 +87,7 @@ export function presetToEncodable(preset: Preset): EncodableExchange {
       startingPoints: preset.startingPoints.map((p) => ({ x: p.x, y: p.y })),
     },
     propertyExpressionNames: preset.propertyExpressionNames,
+    propertyExpressions: preset.propertyExpressions,
     tail,
   };
 }

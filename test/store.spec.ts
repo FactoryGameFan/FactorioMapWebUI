@@ -8,6 +8,7 @@ import {
   ExchangeStringError,
 } from "../src/codec/mapExchangeString";
 import { STORAGE_KEY, usePresetsStore } from "../src/store/presets";
+import expressions228 from "./fixtures/map-exchange-property-expressions.2.1.28.json";
 import fixtures from "./fixtures/builtin-presets.json";
 
 const presets = fixtures.presets as Record<string, string>;
@@ -80,6 +81,16 @@ describe("presets store", () => {
     // Re-applying the same builtin must restore the real value, proving no shared reference.
     store.applyBuiltinToActive("Death world");
     expect(store.activePreset?.autoplaceControls["enemy-base"]?.frequency).toBe(2);
+  });
+
+  it("applyBuiltinToActive drops an imported preset's property_expressions", () => {
+    const store = usePresetsStore();
+    store.importExchangeString("imported", expressions228.cases["expression-only"].string);
+    expect(store.activePreset?.propertyExpressions).toEqual({ elevation: "elevation_lakes - 10" });
+    store.applyBuiltinToActive("Default");
+    expect(store.activePreset?.propertyExpressions).toBeUndefined();
+    // The built-in's 2.1.9 format has no slot for them, so a leftover throws here.
+    expect(store.activeExchangeString).toMatch(/^>>>/);
   });
 
   it("applyBuiltinToActive is a no-op when nothing is active", () => {

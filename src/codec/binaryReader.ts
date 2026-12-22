@@ -64,7 +64,7 @@ export class BinaryReader {
    * u32 for 255 and above. Verified against the game - see
    * docs/mapexchangestrings/string-length-prefix-NOTES.md.
    */
-  private readPackedUint(): number {
+  readPackedUint(): number {
     const first = this.readUint8();
     return first === 0xff ? this.readUint32() : first;
   }

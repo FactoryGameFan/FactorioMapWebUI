@@ -4,6 +4,7 @@ import { decodeExchangeString } from "../src/codec/mapExchangeString";
 import { presetFromDecoded } from "../src/model/convert";
 import { toMapGenSettingsJson, toMapSettingsJson } from "../src/io/jsonExport";
 import fixtures from "./fixtures/builtin-presets.json";
+import expressions228 from "./fixtures/map-exchange-property-expressions.2.1.28.json";
 import mapSettingsDefaults from "./fixtures/map-settings.example.json";
 
 const presets = fixtures.presets as Record<string, string>;
@@ -17,6 +18,13 @@ function presetFromFile(path: string) {
 }
 
 describe("toMapGenSettingsJson", () => {
+  it("emits property_expressions only when there are some", () => {
+    const { live, string } = expressions228.cases["name-and-expressions"];
+    const j = toMapGenSettingsJson(presetFromDecoded("x", decodeExchangeString(string)));
+    expect(j).toMatchObject(live);
+    expect(toMapGenSettingsJson(preset("Default"))).not.toHaveProperty("property_expressions");
+  });
+
   it("emits snake_case autoplace_controls, seed, width, height, cliff_settings", () => {
     const j = toMapGenSettingsJson(preset("Default")) as Record<string, unknown>;
     expect(j["seed"]).toBe(34658944);

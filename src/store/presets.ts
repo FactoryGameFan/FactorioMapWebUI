@@ -148,7 +148,7 @@ export const usePresetsStore = defineStore("presets", {
       source.builtin = false;
       source.sourceBuiltin = builtinName;
       source.seed = null;
-      Object.assign(active, source);
+      replaceValues(active, source);
       this.saveToStorage();
     },
 
@@ -178,7 +178,7 @@ export const usePresetsStore = defineStore("presets", {
       defaults.seed = active.seed;
       defaults.builtin = false;
       defaults.sourceBuiltin = active.sourceBuiltin;
-      Object.assign(active, defaults);
+      replaceValues(active, defaults);
       this.saveToStorage();
     },
 
@@ -218,6 +218,16 @@ export const usePresetsStore = defineStore("presets", {
     },
   },
 });
+
+/**
+ * Overwrite `target` with `source`. `Object.assign` alone leaves an optional key
+ * that `source` lacks: `propertyExpressions` from an imported 2.1.28 string would
+ * stay behind on a built-in's 2.1.9 format, which cannot be encoded.
+ */
+function replaceValues(target: Preset, source: Preset): void {
+  delete target.propertyExpressions;
+  Object.assign(target, source);
+}
 
 /** structuredClone cannot clone Vue reactive proxies; strip via JSON. Presets are JSON-safe by design. */
 function toRawPreset(preset: Preset): Preset {

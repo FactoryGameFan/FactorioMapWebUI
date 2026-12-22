@@ -14,6 +14,8 @@ import fixture224 from "./fixtures/map-exchange-2.1.24.strings.json";
 import fixture225 from "./fixtures/map-exchange-2.1.25.strings.json";
 import fixture226 from "./fixtures/map-exchange-2.1.26.strings.json";
 import fixture227 from "./fixtures/map-exchange-2.1.27.strings.json";
+import fixture228 from "./fixtures/map-exchange-2.1.28.strings.json";
+import expressions228 from "./fixtures/map-exchange-property-expressions.2.1.28.json";
 import parsed214 from "./fixtures/map-exchange-parsed.2.1.14-default.dump.json";
 import parsed215 from "./fixtures/map-exchange-parsed.2.1.15-default.dump.json";
 import parsed216 from "./fixtures/map-exchange-parsed.2.1.16-default.dump.json";
@@ -27,6 +29,7 @@ import parsed224 from "./fixtures/map-exchange-parsed.2.1.24-default.dump.json";
 import parsed225 from "./fixtures/map-exchange-parsed.2.1.25-default.dump.json";
 import parsed226 from "./fixtures/map-exchange-parsed.2.1.26-default.dump.json";
 import parsed227 from "./fixtures/map-exchange-parsed.2.1.27-default.dump.json";
+import parsed228 from "./fixtures/map-exchange-parsed.2.1.28-default.dump.json";
 import builtins from "./fixtures/builtin-presets.json";
 import {
   SUPPORTED_VERSIONS,
@@ -107,6 +110,7 @@ describe("exchange format versions", () => {
     expect(SUPPORTED_VERSIONS_LABEL).toContain("2.1.25.10");
     expect(SUPPORTED_VERSIONS_LABEL).toContain("2.1.26.9");
     expect(SUPPORTED_VERSIONS_LABEL).toContain("2.1.27.0");
+    expect(SUPPORTED_VERSIONS_LABEL).toContain("2.1.28.4");
   });
 });
 
@@ -148,6 +152,7 @@ describe("every fixture records the tag it was captured at", () => {
     { version: "2.1.25", fixture: fixture225 },
     { version: "2.1.26", fixture: fixture226 },
     { version: "2.1.27", fixture: fixture227 },
+    { version: "2.1.28", fixture: fixture228 },
   ] as const;
 
   it.each(FIXTURES)("$version", ({ version, fixture: f }) => {
@@ -781,6 +786,104 @@ describe.each(REMOVAL_HEIRS)("exchange format $version", (heir) => {
       }
     }
     expect(compared).toBeGreaterThanOrEqual(40);
+  });
+});
+
+/**
+ * 2.1.28 added `property_expressions`, a second dictionary right after
+ * `property_expression_names`. It is not in `REMOVAL_HEIRS`, whose contract is
+ * "same size and same parse as the version before": 2.1.28 is one byte longer.
+ */
+describe("exchange format 2.1.28", () => {
+  const strings = fixture228.strings as Record<string, string>;
+  const prior = fixture227.strings as Record<string, string>;
+
+  it("round-trips every capture byte-for-byte", () => {
+    expect(Object.keys(strings)).toHaveLength(5);
+    for (const [label, s] of Object.entries(strings)) {
+      const decoded = decodeExchangeString(s);
+      expect(decoded.version.join("."), `${label} format tag`).toBe("2.1.28.4");
+      expect(encodeExchangeString(decoded), `${label} re-encode`).toBe(s);
+      expect((decoded.tail.opaqueTail as Uint8Array).length, `${label} opaqueTail`).toBe(0);
+    }
+  });
+
+  it("is 2.1.27 plus one empty dictionary, case for case", () => {
+    expect(Object.keys(strings)).toEqual(Object.keys(prior));
+    for (const label of Object.keys(prior)) {
+      const a = decodeExchangeString(prior[label]);
+      const b = decodeExchangeString(strings[label]);
+      expect(b.payload.length, `${label} payload size`).toBe(a.payload.length + 1);
+      expect(a.propertyExpressions, `${label} 2.1.27 has no such field`).toBeUndefined();
+      expect(b.propertyExpressions, `${label} 2.1.28 field`).toEqual({});
+      expect(b.autoplaceControls, `${label} autoplace controls`).toEqual(a.autoplaceControls);
+      expect(b.mid, `${label} mid-block`).toEqual(a.mid);
+      expect(b.propertyExpressionNames, `${label} names`).toEqual(a.propertyExpressionNames);
+      // This is what goes wrong when the new byte is not read: the tail moves.
+      expect(b.tail, `${label} tail`).toEqual(a.tail);
+    }
+  });
+
+  it("differs from 2.1.27 only by the new key, in the game's own parse", () => {
+    const { property_expressions, ...rest } = parsed228.map_gen_settings;
+    expect(property_expressions).toEqual({});
+    expect(rest).toEqual(parsed227.map_gen_settings);
+    expect(parsed228.map_settings).toEqual(parsed227.map_settings);
+  });
+
+  type Dict = Record<string, string>;
+  type Dicts = { property_expression_names: Dict; property_expressions: Dict };
+  const filled = Object.entries(
+    expressions228.cases as unknown as Record<string, { string: string; live: Dicts }>,
+  );
+
+  it.each(filled)("reads a filled dictionary as the live map holds it: %s", (_label, c) => {
+    const decoded = decodeExchangeString(c.string);
+    expect(decoded.propertyExpressionNames).toEqual(c.live.property_expression_names);
+    expect(decoded.propertyExpressions).toEqual(c.live.property_expressions);
+    // Same map otherwise, so the tail must match the default capture's.
+    expect(decoded.tail).toEqual(decodeExchangeString(strings["default-seed123456"]).tail);
+    expect(encodeExchangeString(decoded)).toBe(c.string);
+  });
+
+  it("covers what it claims: both dictionaries, and counts and strings past 254", () => {
+    const names = filled.map(([, c]) => Object.keys(c.live.property_expression_names).length);
+    const inline = filled.map(([, c]) => Object.keys(c.live.property_expressions).length);
+    expect(filled.some((_, i) => names[i] > 0 && inline[i] > 0 && names[i] !== inline[i])).toBe(
+      true,
+    );
+    expect(names).toContain(255);
+    expect(inline).toEqual(expect.arrayContaining([254, 255]));
+    const longest = filled.flatMap(([, c]) =>
+      Object.values(c.live.property_expressions).map((v) => v.length),
+    );
+    expect(Math.max(...longest)).toBeGreaterThan(254);
+  });
+
+  it("records that the game drops the field when it reads a string", () => {
+    // Why the preview ignores the field. If a later capture turns this red, the
+    // game has started to use it, and the preview has to be looked at again.
+    for (const [label, c] of Object.entries(expressions228.cases)) {
+      expect(c.parsed.property_expressions, label).toEqual({});
+      expect(c.parsed.property_expression_names, label).toEqual(c.live.property_expression_names);
+    }
+  });
+
+  it("keeps an entry named __proto__", () => {
+    const base = decodeExchangeString(strings["default-seed123456"]);
+    const dict = Object.fromEntries([["__proto__", "1"]]);
+    const again = decodeExchangeString(
+      encodeExchangeString({ ...base, propertyExpressionNames: dict, propertyExpressions: dict }),
+    );
+    expect(Object.entries(again.propertyExpressionNames)).toEqual([["__proto__", "1"]]);
+    expect(Object.entries(again.propertyExpressions ?? {})).toEqual([["__proto__", "1"]]);
+  });
+
+  it("refuses to write the field into a format that has no slot for it", () => {
+    const old = decodeExchangeString(prior["default-seed123456"]);
+    expect(() => encodeExchangeString({ ...old, propertyExpressions: { elevation: "1" } })).toThrow(
+      /2\.1\.27\.0 cannot carry property_expressions/,
+    );
   });
 });
 

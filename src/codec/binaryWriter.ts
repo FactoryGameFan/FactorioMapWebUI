@@ -51,7 +51,7 @@ export class BinaryWriter {
   }
 
   /** The inverse of BinaryReader's packed uint: bare u8 for 0-254, else 0xff + u32. */
-  private writePackedUint(value: number): void {
+  writePackedUint(value: number): void {
     if (value < 0xff) {
       this.writeUint8(value);
     } else {

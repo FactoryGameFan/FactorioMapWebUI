@@ -53,7 +53,16 @@ export interface Preset {
   startingPoints: StartingPoint[];
   propertyExpressionNames: Record<string, string>;
   /**
-   * Base64 of the undecoded payload bytes after property_expression_names
+   * property_expressions (new in 2.1.28): property name to an inline noise
+   * expression. Absent for presets from older formats and for presets saved
+   * before this field existed, so stored state needs no migration.
+   *
+   * Carried for the round trip and the JSON export only. The preview does not
+   * read it, which matches the game: 2.1.28 drops it when it imports a string.
+   */
+  propertyExpressions?: Record<string, string>;
+  /**
+   * Base64 of the undecoded payload bytes after the property dictionaries
    * (cliffs, MapSettings, difficulty).
    * Carried opaquely so the Phase 1 encoder can round-trip before those
    * fields are individually mapped. Replaced by typed fields in Phase 1.
