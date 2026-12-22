@@ -221,5 +221,7 @@ export const usePresetsStore = defineStore("presets", {
 
 /** structuredClone cannot clone Vue reactive proxies; strip via JSON. Presets are JSON-safe by design. */
 function toRawPreset(preset: Preset): Preset {
+  // Not quite JSON-safe: JSON turns the area trailer's Uint8Array into an object
+  // keyed by index, which presetToEncodable reads back (#623).
   return JSON.parse(JSON.stringify(preset)) as Preset;
 }
