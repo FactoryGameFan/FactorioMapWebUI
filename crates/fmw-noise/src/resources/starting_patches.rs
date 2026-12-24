@@ -263,6 +263,13 @@ impl StartingPatches {
         // radius base is the CONSTANT quantity, and `s.quantity` appears only
         // in the peak - using it for the radius too would double-apply the
         // shrink.
+        //
+        // The cone below is still the TypeScript's arithmetic, not the game's
+        // (`spot_field::game_cone_max`). Measured for #491: the game's form
+        // alone brings the cones closer (mean residual on iron 0.040 to 0.037)
+        // but makes no position exact and costs one of the 9,344 ore amounts,
+        // because #261's cube root in the radius and the blob amplitude hides
+        // it. The two belong in one change.
         let radius = f64::from((self.cone_radius_base * s.cone_scale) as f32);
         let numerator = f64::from((3.0 * s.quantity) as f32);
         let area = f64::from((f64::from((PI * radius) as f32) * radius) as f32);

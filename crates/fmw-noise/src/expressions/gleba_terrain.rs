@@ -46,7 +46,7 @@ use crate::expressions::gleba_starting::{area_multiplier, GlebaSeedVars, GlebaSt
 use crate::multioctave_noise::{MultioctaveParams, Prepared};
 use crate::poison;
 use crate::spot_candidates::SpotRegionKey;
-use crate::spot_field::{spot_cone_max, ConeArithmetic, SpotGeometry, SpotRegionCache};
+use crate::spot_field::{spot_cone_max, SpotGeometry, SpotRegionCache};
 use crate::spot_selection::{select_spots, SelectedSpot, SpotSelectParams};
 
 /// The slider levers Gleba's terrain reads. Neutral is 1 for all three.
@@ -269,7 +269,6 @@ impl GlebaTerrain {
             region_size: 1024.0,
             max_basement_radius: 128.0,
             basement_value: -0.5,
-            cone: ConeArithmetic::GameBinary,
         };
         spot_cone_max(
             &geometry,

@@ -33,7 +33,7 @@ use crate::expressions::starting_spot_at_angle::{starting_spot_at_angle, AngleTr
 use crate::multioctave_noise::Prepared;
 use crate::poison;
 use crate::spot_candidates::SpotRegionKey;
-use crate::spot_field::{spot_cone_max, ConeArithmetic, SpotGeometry, SpotRegionCache};
+use crate::spot_field::{spot_cone_max, SpotGeometry, SpotRegionCache};
 use crate::spot_selection::{select_spots, SpotSelectParams};
 
 /// The `gleba_stone` control. Neutral is 1 for all three.
@@ -230,7 +230,6 @@ impl GlebaResources {
             region_size: self.stone_region_size,
             max_basement_radius: f32r(radius * 2.0),
             basement_value: -1.0,
-            cone: ConeArithmetic::GameBinary,
         };
         let region_size = geometry.floored_region_size();
         spot_cone_max(

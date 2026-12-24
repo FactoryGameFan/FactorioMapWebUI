@@ -748,7 +748,7 @@ real surface (#16, slice 3, and #584)" has the grades.
 - **A resource whose richness truncates to 0 is not created.** The
   generator queues a resource wherever its richness is above 0 (READ,
   `generateEntities`), but no game resource has an amount below 1, and
-  amounts are `floor(richness)` (MEASURED, 98.4% of 9,344; the rest differ
+  amounts are `floor(richness)` (MEASURED, 99.4% of 9,344; the rest differ
   by the port's field residual, #261). Iron at (107, -17) rolls a success at
   the game's probability 0.3849 (`calculate_tile_properties`), with richness
   0.3849, and is not there. Where it is dropped (apply or entity creation)

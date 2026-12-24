@@ -44,7 +44,7 @@ use crate::eval::math::{clamp, max, max2, min2};
 use crate::expressions::starting_spot_at_angle::{starting_spot_at_angle, AngleTrig, StartingSpot};
 use crate::expressions::vulcanus_seed::seed_normalized;
 use crate::spot_candidates::SpotRegionKey;
-use crate::spot_field::{spot_cone_max, ConeArithmetic, SpotGeometry, SpotRegionCache};
+use crate::spot_field::{spot_cone_max, SpotGeometry, SpotRegionCache};
 use crate::spot_selection::{select_spots, SelectedSpot, SpotSelectParams};
 
 /// `aquilo_spot_size`.
@@ -208,7 +208,6 @@ impl WellSpec {
             region_size: self.region_size,
             max_basement_radius: f32r(self.radius * 2.0),
             basement_value: BASEMENT_VALUE,
-            cone: ConeArithmetic::GameBinary,
         }
     }
 

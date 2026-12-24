@@ -127,7 +127,7 @@ stage.
   the effect, 21 only without it), because the ores' tree removal reads that
   generator, and with them the spawners and worms around (-358, 323).
 - **A resource whose richness truncates to 0 is not created.** Every listed
-  amount is at least 1 and is `floor(richness)` for 98.4% of them (the rest
+  amount is at least 1 and is `floor(richness)` for 99.4% of them (the rest
   are within the port's known field residual, #261). Iron at (107, -17) rolls
   a success at the game's own probability 0.3849 (read with
   `calculate_tile_properties`), and its richness is 0.3849: the game has no

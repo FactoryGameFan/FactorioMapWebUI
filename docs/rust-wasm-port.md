@@ -450,12 +450,18 @@ result:
 
 ### When the exact-match count degenerates - the resource layer
 
-**On `resources/` the exact f32 match count is 0 and grades nothing.** It is
-0 of 16,420 on `oracle-resource-regular` and 0 of 14,980 on
-`oracle-resource-starting`, snapped or not, because the fields run to ~12,300
-in magnitude and the port sits a systematic ~0.61 from the game - about 600 f32
-ULPs. The count is 0 whatever the port does. It is still asserted at 0, so that
-fixing #261 turns it into a red test rather than a silent improvement.
+**On `resources/` the exact f32 match count grades nothing where no cone
+reaches, and that is about 98% of both fixtures.** There the fields run to
+~12,300 in magnitude and the port sits a systematic ~0.61 from the game - about
+600 f32 ULPs - so those positions miss whatever the port does. That offset is
+#261's.
+
+**Where a regular cone reaches, the field is exact (#491).** With the game's
+own cone the regular fixture scores 50, 9, 57 and 9 of 4,105, which is every
+position a cone reaches and no other; the test asserts that. The combined
+fixture scores 44, 39, 2 and 1 of 3,745, all where a regular cone wins. The
+counts are frozen, so fixing #261 turns them into a red test rather than a
+silent improvement.
 
 **A frozen worst-absolute residual does not cover the gap on its own.** Of nine
 breaks planted in the TypeScript, two real ones moved it in 0 of 8 cases -
@@ -2249,11 +2255,12 @@ which a resource removes trees). Each resource carries its `amount`.
   wells exactly.
 - **An ore whose richness truncates to 0 is not created.** The generator
   queues a resource wherever its richness is above 0, but no game resource
-  has an amount below 1, and amounts are `floor(richness)` (98.4% of the 9,344 the resources arm lists;
-  the rest differ by #261's field residual). One tile shows it: iron at (107,
-  -17) rolls a success at the game's own probability 0.3849, with richness
-  0.3849, and the game has no ore there. So the port places a resource only
-  where its richness is at least 1.
+  has an amount below 1, and amounts are `floor(richness)`: 9,287 of the 9,344
+  in the resources arm and 12,822 of the 12,823 in the oil arm (9,193 and
+  12,595 before #491). The rest differ by #261's field residual. One tile
+  shows it: iron at (107, -17) rolls a success at the game's own probability
+  0.3849, with richness 0.3849, and the game has no ore there. So the port
+  places a resource only where its richness is at least 1.
 - **A tie inside a resource group goes to the higher richness**, read only
   for a tie above 0 (a tie at or below 0 never places), and the incumbent's
   only then. No two ores reach 1 on one tile in either window, so it decides
@@ -2702,19 +2709,19 @@ not the authority.
   capture, so the chunk-grid path of the plain fields, the billows and
   `AmplitudeCorrectedGame` is first graded by the terrain comparison below.
 
-**Two findings that change shipped code, each filed rather than fixed here**
+**Two findings that change shipped code, each filed rather than fixed there**
 (see "Do not fix the next one inside the port" above):
 
-- `ConeArithmetic::GameBinary` (#491). The game's spot cone, read from the 2.1.23
-  binary: `PI` is the double `3.1416` (at `.rodata` `0xffc028`), the peak narrows
-  once, the distance is an f32 square root of an f32 sum of f32 squares. The
-  ported cone, `ConeArithmetic::PortedF32`, uses the true pi and an f64
-  distance, and left Aquilo's spot fields at 568, 568 and 561 of 632. Aquilo
-  uses `GameBinary`. Vulcanus keeps `PortedF32` so its frozen counts do not move.
-  Measured by switching Vulcanus over without committing it, its five spot
-  fields would rise from 1033, 1026, 999, 1020, 1020 to 1058, 1048, 1056, 1052,
-  1043 of 1085. Nauvis's spot code probably has the same cone. #491 holds the
-  follow-up.
+- The game's spot cone (#491), read from the 2.1.23 binary: `PI` is the double
+  `3.1416` (at `.rodata` `0xffc028`), the peak narrows once, the distance is an
+  f32 square root of an f32 sum of f32 squares. The TypeScript port's cone used
+  the true pi and an f64 distance, and left Aquilo's spot fields at 568, 568 and
+  561 of 632. **Landed for every spot field but one** (2026-12-24):
+  Vulcanus's five region fields went from 1059, 1063, 1028, 1053 and 1054 to
+  1085 of 1085, and Nauvis's regular ore patches became exact wherever a cone
+  reaches. The Nauvis STARTING patches still use the old cone. The game's form
+  alone brings them closer but makes no position exact, because #261's cube root
+  sits in their radius and blob amplitude too; the two belong in one change.
 - `AmplitudeCorrectedGame` (#254). The f64 amplitude-corrected form was wrong
   in two ways: the persistence is f32, and the `output_scale` transform is folded
   in f32 in the Lua's order. On the wrapper fixture the game's form scores
