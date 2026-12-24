@@ -21,3 +21,5 @@ pub mod roll;
 
 #[cfg(test)]
 mod real_surface_counts;
+#[cfg(test)]
+mod vulcanus_tile_gates;
