@@ -120,10 +120,12 @@ fn nauvis_tree_removal_odds() {
 
 /// Each game resource's amount against our richness at its tile, over a
 /// whole window (release; `FMW_OIL=1` for the oil arm). Every amount is at
-/// least 1 and nearly every one is `floor(richness)` (9,193 and 12,595 before
-/// #491 gave the regular patches the game's cone); the rest differ by the
-/// field's known residual (#261). So an amount truncates the richness, and
-/// an ore whose richness is below 1 has none (iron at (107, -17)).
+/// least 1, and every one but one is `floor(richness)` (9,287 and 12,822 before
+/// #261). The one is iron at (-1283, -1487) in the oil arm: 665 on the ground
+/// against a richness of 666.00037, which the game's own
+/// `entity:iron-ore:richness` returns there too, so the unit went missing after
+/// the richness was read. An amount truncates the richness, and an ore whose
+/// richness is below 1 has none (iron at (107, -17)).
 #[test]
 #[ignore = "the whole window: run by hand in release"]
 fn nauvis_resource_amounts() {
@@ -168,7 +170,7 @@ fn nauvis_resource_amounts() {
     if oil {
         assert_eq!((floor, count), (12_822, 12_823));
     } else {
-        assert_eq!((floor, count), (9_287, 9_344));
+        assert_eq!((floor, count), (9_344, 9_344));
         // The ore the game did not create: its richness, 0.38, is below 1.
         let r = f.richness(2, 107.0, -17.0);
         assert!(r > 0.0 && r < 1.0, "{r}");

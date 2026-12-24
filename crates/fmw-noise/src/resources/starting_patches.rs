@@ -47,17 +47,18 @@ use std::collections::BTreeMap;
 
 use crate::basis_noise::{basis_noise, tables_from_seed, BasisNoiseTables};
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
-use crate::eval::math::{f32r, PI};
+use crate::eval::math::f32r;
 use crate::expressions::nauvis_map_type::{MapElevation, NauvisElevation};
-use crate::fast_approx::fast_cbrt;
 use crate::spot_candidates::SpotRegionKey;
+use crate::spot_field::game_cone_max;
 use crate::spot_selection::{select_spots, SelectedSpot, SpotSelectParams};
 
 use super::nauvis_catalog::ResourceParams;
 use super::regular_patches::scaled;
 use super::resource_math::{
     basement_value, starting_area_spot_quantity, starting_blob_amplitude, starting_density_at,
-    starting_favorability_base_at, ResourceControlLevers, ResourceControls,
+    starting_favorability_base_at, starting_maximum_basement_radius, starting_spot_radius,
+    ResourceControlLevers, ResourceControls,
 };
 
 /// `suggested_minimum_candidate_point_spacing` for the starting set.
@@ -132,17 +133,13 @@ pub struct StartingPatches {
     /// `starting_area_spot_quantity` - a constant, the same for every spot.
     quantity: f64,
     /// `maximum_spot_basement_radius = 2 * rq * saq^(1/3)`, each step in f32
-    /// (#521) as the Lua writes it. It is only a cull threshold, so this is
-    /// ungraded: no tier-1 value moved with it.
+    /// (#521) as the Lua writes it, the cube root folded (#261).
     max_basement_radius: f64,
-    /// `starting_rq_factor * saq^(1/3)`, narrowed.
-    ///
-    /// The TypeScript recomputes this inside the cone loop. It is a pure
-    /// function of constants, so hoisting it is value-identical; it is hoisted
-    /// here because the loop reads it once per spot and it is the same number
-    /// every time. **The `cone_scale` multiply stays in the loop** - that part
-    /// is per spot.
+    /// `starting_rq_factor * saq^(1/3)`, a constant the game folds (#261). The
+    /// `cone_scale` multiply is per spot, so it stays in the cone.
     cone_radius_base: f64,
+    /// `starting_blob_amplitude`, a constant.
+    blob_amplitude: f64,
     region_cache: RefCell<BTreeMap<(i64, i64), Vec<SelectedSpot>>>,
 }
 
@@ -171,12 +168,9 @@ impl StartingPatches {
             skip_offset: ctx.skip_offset,
             seed0: ctx.seed0,
             quantity,
-            max_basement_radius: f32r(
-                f32r(2.0 * params.starting_rq_factor) * f64::from(fast_cbrt(quantity as f32)),
-            ),
-            cone_radius_base: f64::from(
-                (params.starting_rq_factor * f64::from(fast_cbrt(quantity as f32))) as f32,
-            ),
+            max_basement_radius: starting_maximum_basement_radius(params, &controls),
+            cone_radius_base: starting_spot_radius(params, &controls),
+            blob_amplitude: starting_blob_amplitude(params, &controls),
             region_cache: RefCell::new(BTreeMap::new()),
         }
     }
@@ -253,37 +247,16 @@ impl StartingPatches {
     /// Raise `best` to spot `s`'s cone at `(x, y)` if that is higher, culling
     /// the spot past the maximum basement radius.
     fn raise_to_cone(&self, best: &mut f64, s: &SelectedSpot, x: f64, y: f64) {
-        let r = self.max_basement_radius;
-        let dx = x - s.x as f64;
-        let dy = y - s.y as f64;
-        let d2 = dx * dx + dy * dy;
-        // A HARD cull, not a scan bound - see the module header.
-        if d2 > r * r {
-            return;
-        }
+        // The cull is a HARD one, not a scan bound - see the module header.
+        //
         // No `min(32, ...)` cap here; the hard-target trim's `cone_scale`
         // shrinks the last kept spot's radius and peak self-similarly. The
         // radius base is the CONSTANT quantity, and `s.quantity` appears only
         // in the peak - using it for the radius too would double-apply the
         // shrink.
-        //
-        // The cone below is still the TypeScript's arithmetic, not the game's
-        // (`spot_field::game_cone_max`). Measured for #491: the game's form
-        // alone brings the cones closer (mean residual on iron 0.040 to 0.037)
-        // but makes no position exact and costs one of the 9,344 ore amounts,
-        // because #261's cube root in the radius and the blob amplitude hides
-        // it. The two belong in one change.
-        let radius = f64::from((self.cone_radius_base * s.cone_scale) as f32);
-        let numerator = f64::from((3.0 * s.quantity) as f32);
-        let area = f64::from((f64::from((PI * radius) as f32) * radius) as f32);
-        let peak = f64::from((numerator / area) as f32);
-        let slope = f64::from((peak / radius) as f32);
-        let cone =
-            f64::from((peak - f64::from((f64::from(d2.sqrt() as f32) * slope) as f32)) as f32);
-        // NOT `max2`: the strict `>` keeps `basement` on a NaN or a tie.
-        if cone > *best {
-            *best = cone;
-        }
+        *best = game_cone_max(*best, self.max_basement_radius, x, y, s, || {
+            self.cone_radius_base
+        });
     }
 
     /// Every spot whose cone [`Self::spot_field_at`] reads anywhere in the box
@@ -315,8 +288,7 @@ impl StartingPatches {
     /// this large, so a position no cone reaches is never above 0.
     #[must_use]
     pub(crate) fn blob_bound(&self) -> f64 {
-        (2.0 * super::regular_patches::BASIS_NOISE_BOUND - 0.25)
-            * starting_blob_amplitude(&self.params, &self.controls)
+        (2.0 * super::regular_patches::BASIS_NOISE_BOUND - 0.25) * self.blob_amplitude
     }
 
     /// The field from a spot field already taken, as [`Self::field`] adds
@@ -344,7 +316,7 @@ impl StartingPatches {
                 &self.tables,
             )),
         );
-        f32r(f32r(blobs0 - f32r(1.0 / 4.0)) * starting_blob_amplitude(&self.params, &self.controls))
+        f32r(f32r(blobs0 - f32r(1.0 / 4.0)) * self.blob_amplitude)
     }
 
     /// The raw `starting_patches` field value.
@@ -369,6 +341,7 @@ impl StartingPatches {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fast_approx::folded_cbrt;
     use crate::resources::nauvis_catalog::resource_by_name;
 
     fn iron() -> &'static ResourceParams {
@@ -410,11 +383,14 @@ mod tests {
         let p = built(123_456);
         let radius = p.cone_radius_base;
         let at_cull = {
-            let numerator = f64::from((3.0 * p.quantity) as f32);
-            let area = f64::from((f64::from((PI * radius) as f32) * radius) as f32);
-            let peak = f64::from((numerator / area) as f32);
-            let slope = f64::from((peak / radius) as f32);
-            peak - p.max_basement_radius * slope
+            let spot = SelectedSpot {
+                x: 0,
+                y: 0,
+                quantity: p.quantity,
+                cone_scale: 1.0,
+            };
+            let r = p.max_basement_radius;
+            game_cone_max(f64::NEG_INFINITY, r, r, 0.0, &spot, || radius)
         };
         assert!(
             at_cull > p.basement(),
@@ -437,7 +413,7 @@ mod tests {
         let p = built(123_456);
         assert_eq!(
             p.cone_radius_base,
-            f64::from((iron().starting_rq_factor * f64::from(fast_cbrt(p.quantity as f32))) as f32)
+            f32r(iron().starting_rq_factor * f64::from(folded_cbrt(p.quantity as f32)))
         );
         // Every selected spot near spawn turns out to be the TRIMMED one - the
         // regional target is small enough that the first kept spot already
@@ -462,7 +438,7 @@ mod tests {
                         let double_shrunk = f64::from(
                             (f64::from(
                                 (iron().starting_rq_factor
-                                    * f64::from(fast_cbrt(s.quantity as f32)))
+                                    * f64::from(folded_cbrt(s.quantity as f32)))
                                     as f32,
                             ) * s.cone_scale) as f32,
                         );

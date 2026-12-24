@@ -8,10 +8,10 @@
 //!
 //! Not every `spot_noise` caller uses the whole query. The regular ore patches
 //! (`resources/regular_patches.rs`) walk their own regions and share only the
-//! cone, [`game_cone_max`]. Two more carry their own copy of both: `raw_spots_at`
-//! in `expressions/vulcanus_biomes.rs`, whose cone is the same arithmetic, and
-//! `resources/starting_patches.rs`, whose cone is still the TypeScript port's
-//! (see there for why it waits for #261).
+//! cone, [`game_cone_max`], and so do the starting ones
+//! (`resources/starting_patches.rs`). `raw_spots_at` in
+//! `expressions/vulcanus_biomes.rs` carries its own copy of both, and its cone
+//! is the same arithmetic.
 //!
 //! ## The cone is the game's own arithmetic
 //!
@@ -185,9 +185,8 @@ pub fn spot_cone_max(
 /// before `cone_scale`. It is a closure so a culled spot never pays for it, as
 /// most spots of a region are culled and some callers' radius reads a distance.
 ///
-/// The hard-target path (a spot whose `cone_scale` is below 1) is written from
-/// the disassembly and no fixture grades it: every caller sets
-/// `hard_region_target_quantity = 0`.
+/// `cone_scale` is 1 for every caller but the Nauvis starting patches, the one
+/// with a hard target. `oracle-resource-controls` grades that path.
 pub(crate) fn game_cone_max(
     best: f64,
     max_r: f64,

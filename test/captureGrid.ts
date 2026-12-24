@@ -38,7 +38,7 @@
  * | `oracle-vulcanus-elevation` | 200/868, 1.332e-1 | 202/868, 5.234e-3 (25x) |
  * | `oracle-elevation-nauvis` | 2/17, 3.922e-3 | 3/17, 3.856e-4 (10x) |
  * | `oracle-vulcanus-cracks` | 76/305, 1.853e-3 | 79/305, 2.067e-4 (9x) |
- * | `oracle-resource-starting` | 4.899 abs | 0.641 abs (7.6x) |
+ * | `oracle-resource-starting` | 4.899 abs | 0.641 abs (7.6x), and 0 since #261 |
  * | `oracle-vulcanus-biomes` | 1990/3472, 3.092e-4 | 2024/3472, 4.634e-5 (6.7x) |
  *
  * **Four of these rows had DRIFTED, and nothing was asserting them** - the two

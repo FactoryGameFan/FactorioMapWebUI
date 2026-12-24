@@ -22,13 +22,9 @@
 //!
 //! The game's `spot_noise` op renders the cone in the f32 noise machine, with
 //! the radius cube root through its fastapprox `pow`. With the game's own cone
-//! ([`game_cone_max`], #491) the field is bit-exact at every fixture position a
-//! cone reaches.
-//!
-//! Where no cone reaches, the field sits up to 0.61 from the game, and that is
-//! one term outside this file: the `fast_cbrt` inside `basement_value` (#261).
-//! See
-//! [`super::resource_math::basement_value`].
+//! ([`game_cone_max`], #491) and its folded basement (#261,
+//! [`super::resource_math::basement_value`]) the field is bit-exact at every
+//! fixture position.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -44,9 +40,9 @@ use crate::spot_selection::{select_spots, SelectedSpot, SpotSelectParams};
 
 use super::nauvis_catalog::ResourceParams;
 use super::resource_math::{
-    basement_value, regular_blob_amplitude_at, regular_density_at, regular_spot_quantity_base_at,
-    ResourceControlLevers, ResourceControls, DOUBLE_DENSITY_DISTANCE,
-    REGULAR_PATCH_FADE_IN_DISTANCE,
+    basement_value, regular_blob_amplitude_at, regular_blob_amplitude_maximum, regular_density_at,
+    regular_spot_height_at_maximum_distance, regular_spot_quantity_base_at, ResourceControlLevers,
+    ResourceControls, DOUBLE_DENSITY_DISTANCE, REGULAR_PATCH_FADE_IN_DISTANCE,
 };
 
 /// `suggested_minimum_candidate_point_spacing` for the regular set.
@@ -109,6 +105,8 @@ pub struct RegularPatches {
     spawn: Vec<Point>,
     tables: BasisNoiseTables,
     basement: f64,
+    /// `regular_spot_height_typical_at` at the maximum distance, a constant.
+    height_at_maximum: f64,
     skip_span: usize,
     skip_offset: usize,
     seed0: u32,
@@ -138,6 +136,7 @@ impl RegularPatches {
             spawn: ctx.starting_positions.clone(),
             tables: tables_from_seed(ctx.seed0, params.seed1),
             basement: basement_value(params, &controls),
+            height_at_maximum: regular_spot_height_at_maximum_distance(params, &controls),
             skip_span: ctx.skip_span,
             skip_offset: ctx.skip_offset,
             seed0: ctx.seed0,
@@ -303,12 +302,7 @@ impl RegularPatches {
     /// that large, so a position no cone reaches always qualifies.
     #[must_use]
     pub(crate) fn blob_bound(&self) -> f64 {
-        REGULAR_BLOB_SUM_BOUND
-            * regular_blob_amplitude_at(
-                super::resource_math::regular_blob_amplitude_maximum_distance(&self.params),
-                &self.params,
-                &self.controls,
-            )
+        REGULAR_BLOB_SUM_BOUND * regular_blob_amplitude_maximum(&self.params, &self.controls)
     }
 
     /// The field from a spot field already taken: `spot + blob`, as
@@ -342,7 +336,13 @@ impl RegularPatches {
             )),
         );
         let sum = f32r(f32r(blobs0 + extra) - f32r(1.0 / 3.0));
-        f32r(sum * regular_blob_amplitude_at(self.distance_at(x, y), &self.params, &self.controls))
+        let amplitude = regular_blob_amplitude_at(
+            self.distance_at(x, y),
+            self.height_at_maximum,
+            &self.params,
+            &self.controls,
+        );
+        f32r(sum * amplitude)
     }
 
     /// The levers this field was built with.

@@ -24,15 +24,18 @@
 //!    the target exactly, and its cone shrinks self-similarly - radius and peak
 //!    both scale by `(q'/q)^(1/3)`.
 //!
-//! ## The one division with an unbounded divisor in this file
+//! ## Steps 3 and 4 run in f32
 //!
-//! `fast_cbrt(q2 / q)` in the hard-target branch. `fast_approx`'s header
-//! records that its own two divisions were proved safe by enumerating every
-//! reachable divisor, and warns that a future primitive with an unbounded
-//! divisor range needs that enumeration re-run. This is that primitive - and
-//! the fixture reaches this line exactly ONCE, with operands giving exactly
-//! 0.5, so it is effectively untested. Treat the hard-target path as read from
-//! the disassembly rather than measured.
+//! The 2.1.28 binary's spot-list generator (`0x259fe70` to `0x25a0080`) sums
+//! the density, divides by the count, multiplies by the squared region size,
+//! accumulates and cuts, all in f32. The sum matters: an f64 one left 120 of
+//! the 14,980 starting-patch positions one f32 step off (#261).
+//!
+//! **With a hard target, EVERY kept spot goes through the shrink**, cut or not.
+//! The cube root is the running fastapprox one, and it does not return 1 for 1,
+//! so an uncut spot's cone is a hair off its full size.
+//! `reproduces_the_games_resource_patches_at_moved_controls_bit_for_bit` grades
+//! that: leaving uncut spots alone costs 86 of its positions.
 
 use crate::fast_approx::fast_cbrt;
 use crate::poison;
@@ -63,8 +66,9 @@ pub struct SelectedSpot {
     pub x: i64,
     pub y: i64,
     pub quantity: f64,
-    /// 1 for a full spot; `(q'/q)^(1/3)` for a hard-target-shrunk last spot.
-    /// Multiply the spot's radius and peak by this when rendering the cone.
+    /// 1 without a hard target. With one, `(q'/q)^(1/3)` by [`fast_cbrt`], which
+    /// is not quite 1 for an uncut spot either.
+    /// Multiply the spot's radius by this when rendering the cone.
     pub cone_scale: f64,
 }
 
@@ -143,14 +147,14 @@ pub fn select_spots(key: &SpotRegionKey, p: &SpotSelectParams) -> Vec<SelectedSp
         .collect();
 
     // Phase 3: the regional target, from density at the set's own spots.
-    let target = if mine.is_empty() {
+    let target: f32 = if mine.is_empty() {
         0.0
     } else {
-        let sum: f64 = mine
-            .iter()
-            .map(|a| (p.density)(a.x as f64, a.y as f64))
-            .sum();
-        (sum / mine.len() as f64) * rs as f64 * rs as f64
+        // f32 throughout, as the module header says.
+        let sum: f32 = mine.iter().fold(0.0, |sum, a| {
+            sum + (p.density)(a.x as f64, a.y as f64) as f32
+        });
+        ((rs * rs) as f32) * (sum / mine.len() as f32)
     };
 
     let batched = p.quantity_batch.map(|f| f(&mine));
@@ -180,7 +184,7 @@ pub fn select_spots(key: &SpotRegionKey, p: &SpotSelectParams) -> Vec<SelectedSp
     });
 
     let mut out = Vec::new();
-    let mut acc = 0.0f64;
+    let mut acc = 0.0f32;
     for (j, spot, _) in ranked {
         if acc >= target {
             break;
@@ -188,7 +192,7 @@ pub fn select_spots(key: &SpotRegionKey, p: &SpotSelectParams) -> Vec<SelectedSp
         let mut q = match &batched {
             Some(values) => values[j],
             None => (p.quantity)(spot.x as f64, spot.y as f64),
-        };
+        } as f32;
         // The game skips a spot with non-positive quantity or radius - "not
         // emitted, not counted toward the target". Near spawn, regular resource
         // density fades to 0 so its spots get quantity 0; emitting them renders
@@ -198,18 +202,17 @@ pub fn select_spots(key: &SpotRegionKey, p: &SpotSelectParams) -> Vec<SelectedSp
             continue;
         }
         let mut cone_scale = 1.0;
-        if p.hard_region_target_quantity && acc + q > target {
-            let q2 = target - acc;
-            // `q2 / q` is an f64 division; `fast_cbrt` narrows its argument to
-            // f32 on the way in, exactly as the TypeScript's `fastLog2` does
-            // through its `Float32Array` store.
-            cone_scale = f64::from(fast_cbrt((q2 / q) as f32));
-            q = q2;
+        if p.hard_region_target_quantity {
+            // Every kept spot, not only the one that is cut: see the header.
+            let left = target - acc;
+            let kept = if q < left { q } else { left };
+            cone_scale = f64::from(fast_cbrt(kept / q));
+            q = kept;
         }
         out.push(SelectedSpot {
             x: poison::i64_result(spot.x),
             y: spot.y,
-            quantity: q,
+            quantity: f64::from(q),
             cone_scale,
         });
         acc += q;

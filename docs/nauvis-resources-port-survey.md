@@ -16,21 +16,20 @@ two disagree, the code wins and this file is stale. Line numbers are from
 `resolve_resource.rs`, mirroring these six 1:1. Two things this survey could not
 know, both settled while porting:
 
-- **The scoring metric could not be an exact f32 match count.** It is 0 on both
-  fixtures. `crates/fmw-noise/src/fixtures.rs` freezes a worst absolute
-  residual, an at-basement count and a value fold instead, and says why at
+- **The scoring metric could not be an exact f32 match count.** It was 0 on both
+  fixtures, so `crates/fmw-noise/src/fixtures.rs` freezes a worst absolute
+  residual, an at-basement count and a value fold beside it, and says why at
   `ResourceScore`.
-- **The whole residual is one term**, the `fast_cbrt` inside `basement_value`.
-  Decomposed on #261; deliberately not fixed in the port.
+- **The whole residual was one term**, the `fast_cbrt` inside `basement_value`.
+  Fixed on 2026-12-24 (#261), and the exact count now covers every position.
 
 Two conventions from the port apply throughout and are not repeated at every
 line: score by exact f32 match count where that discriminates, and reproduce the
 TypeScript faithfully rather than fixing it - a finding gets its own issue. See
 `CLAUDE.md`'s "Rust/WASM noise engine" section.
 
-**Read `gh issue view 261` before choosing a scoring metric for this layer.**
-Exact-match scoring returns **0 of 14,980** on the resource fixtures, so the
-metric that gave 153/153 on tiles degenerates here.
+Until #261 was fixed, exact-match scoring returned **0 of 14,980** on the
+resource fixtures. It works now.
 
 ---
 

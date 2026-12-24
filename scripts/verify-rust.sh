@@ -288,6 +288,9 @@ POISONED_TESTS=(
   # be a port with no measurement behind it.
   fixtures::reproduces_the_games_regular_resource_patches_at_every_captured_position
   fixtures::reproduces_the_games_combined_resource_patches_at_every_captured_position
+  # The two cube roots of #261: `folded_cbrt` has its own hook, and this is the
+  # test that grades it against the game.
+  fixtures::the_folded_and_the_running_cube_root_each_reproduce_the_games_own
 
   # Phase 6 (#226), the Nauvis tree layer. No hook of its own either: every
   # species composes `basis_noise` through `multioctave_noise`, and the climate

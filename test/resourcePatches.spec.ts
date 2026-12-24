@@ -16,20 +16,10 @@ import { countOffGrid } from "./captureGrid";
 // 0.376 - and in all four the post-snap worst equals the on-grid-only worst to
 // every digit, so the off-grid excess is gone rather than merely smaller.
 //
-// What remains is a systematic ~0.61 offset present at EVERY point, on-grid ones
-// included, on field values near -12,300. That is a real and separate accuracy
-// question, invisible to exact-match scoring (0 of 14,980 values match bit-for-bit
-// before or after). ABS_TOL is now 0.7 rather than 1.0 - enough for that offset and
-// nothing more.
-//
-// A single f32 noise field spanning ~[-14000, +thousands] needs a COMBINED
-// tolerance: an absolute floor for small-magnitude values (catches real bugs
-// near zero, where relative error is meaningless) and a relative gate for
-// large-magnitude values (accommodates the f32 floor without masking real
-// errors). A point only fails if it violates BOTH gates. See
-// docs/noise/random-penalty-NOTES.md and the M1 elevation f32-floor precedent
-// for the same pattern. regularPatches.spec (M3a) still owns the strict,
-// unrelaxed check on the unchanged regular field alone.
+// What remained was a constant offset of up to 0.61 at every point no cone
+// reached. #261 fixed it, and the Rust port now matches all 14,980 values bit for
+// bit (`crates/fmw-noise/src/fixtures.rs`). This file only keeps the count of
+// off-grid positions.
 
 // Anti-vacuity for the 1/256 capture-grid snap applied above. These fixtures
 // record sample coordinates the game never evaluated at (#186); `snapPosition`
