@@ -60,7 +60,7 @@ pub fn nauvis_tile_and_climate(
     at: At,
 ) -> (NauvisTile, Option<(f64, f64)>) {
     let (x, y) = (at.x(), at.y());
-    let elevation = stack.elevation_nauvis.eval_at(at);
+    let elevation = stack.elevation_at(at);
     let water_influence = water_base(elevation, 0.0, 100.0);
     if water_influence >= WATER_EARLY_OUT_THRESHOLD {
         // Deepwater is first in `TILE_ORDER`, so the full argmax's strict `>`

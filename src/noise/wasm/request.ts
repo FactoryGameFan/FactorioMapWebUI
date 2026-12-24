@@ -88,8 +88,50 @@ export const NAUVIS_STARTING_AREA_RADIUS_OFFSET = 376 + 8 + NAUVIS_MAX_STARTING_
 
 /** Must equal `fmw_wasm::abi::NAUVIS_PARAMS_BYTES`: 376 bytes of levers and
  * boxes, one count plus `NAUVIS_MAX_STARTING_POINTS` `[x, y]` pairs, then the
- * starting-area radius (appended; the block grew 512 -> 520). */
-export const NAUVIS_PARAMS_BYTES = NAUVIS_STARTING_AREA_RADIUS_OFFSET + 8;
+ * starting-area radius (512 -> 520) and the map type's two slots (-> 536), each
+ * appended. */
+export const NAUVIS_PARAMS_BYTES = NAUVIS_STARTING_AREA_RADIUS_OFFSET + 24;
+
+/** Offset of the `elevation` slot; the override bits follow it. Mirrors
+ * `fmw_wasm::abi::NAUVIS_ELEVATION_OFFSET`. */
+export const NAUVIS_ELEVATION_OFFSET = NAUVIS_STARTING_AREA_RADIUS_OFFSET + 8;
+
+/** What a map's `elevation` property names, by the code the engine reads. */
+const NAUVIS_ELEVATION = { nauvis: 0, lakes: 1, island: 2 } as const;
+
+/** One of Nauvis's three elevation trees. */
+export type NauvisElevationName = keyof typeof NAUVIS_ELEVATION;
+
+/**
+ * The property overrides that make a Nauvis map type (#486). Each is
+ * independent: the dropdown changes `elevation` alone, and the game's Lakes and
+ * Island presets change all six. An omitted one is the default map's. See
+ * `crates/fmw-noise/src/expressions/nauvis_map_type.rs`.
+ */
+export interface NauvisOverrides {
+  /** Read by the water tiles, the starting ores and, with
+   * `cliffElevationFromElevation`, the cliffs. */
+  readonly elevation?: NauvisElevationName;
+  /** `moisture = "moisture_basic"`. */
+  readonly moistureBasic?: boolean;
+  /** `aux = "aux_basic"`. */
+  readonly auxBasic?: boolean;
+  /** `cliffiness = "cliffiness_basic"`. */
+  readonly cliffinessBasic?: boolean;
+  /** `cliff_elevation = "cliff_elevation_from_elevation"`. */
+  readonly cliffElevationFromElevation?: boolean;
+  /** `trees_forest_path_cutout = 1`: no paths cut through the forests. */
+  readonly noForestPaths?: boolean;
+}
+
+/** The engine's bit for each flag. Mirrors `fmw_wasm::abi::NAUVIS_OVERRIDE_*`. */
+const NAUVIS_OVERRIDE_BITS = {
+  moistureBasic: 1,
+  auxBasic: 2,
+  cliffinessBasic: 4,
+  cliffElevationFromElevation: 8,
+  noForestPaths: 16,
+} as const;
 
 /**
  * The LARGEST request either side can produce, which is what `request_bytes()`
@@ -317,6 +359,8 @@ export interface NauvisRenderRequest extends CommonRenderRequest {
    * writer that omitted it would send 0, which divides by zero in the field.
    */
   readonly startingAreaRadius: number;
+  /** The map type (#486). Omitted means the default Nauvis map. */
+  readonly overrides?: NauvisOverrides;
   /**
    * `control:temperature:frequency` / `:bias`.
    *
@@ -753,6 +797,18 @@ function writeNauvisParams(view: DataView, req: NauvisRenderRequest): void {
     view.setFloat64(at + 8, pt ? pt.y : 0, true);
   }
   view.setFloat64(p + NAUVIS_STARTING_AREA_RADIUS_OFFSET, req.startingAreaRadius, true);
+
+  const overrides = req.overrides ?? {};
+  let bits = 0;
+  for (const [flag, bit] of Object.entries(NAUVIS_OVERRIDE_BITS)) {
+    if (overrides[flag as keyof typeof NAUVIS_OVERRIDE_BITS]) bits += bit;
+  }
+  view.setFloat64(
+    p + NAUVIS_ELEVATION_OFFSET,
+    NAUVIS_ELEVATION[overrides.elevation ?? "nauvis"],
+    true,
+  );
+  view.setFloat64(p + NAUVIS_ELEVATION_OFFSET + 8, bits, true);
 }
 
 /**

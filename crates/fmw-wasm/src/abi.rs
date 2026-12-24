@@ -142,7 +142,7 @@
 //!                bridges), so the module computes every one with the game's
 //!                own polynomial (`vm_sin`, #531), which touches no libm.
 //!
-//! nauvis block (520 bytes, so a Nauvis request is 584 - the largest, so
+//! nauvis block (536 bytes, so a Nauvis request is 600 - the largest, so
 //! `REQUEST_BYTES` is Nauvis's)
 //!  +0  f64  water_level
 //!  +8  f64  segmentation_multiplier
@@ -178,6 +178,12 @@
 //!                module never sees the slider. APPENDED after the starting
 //!                points (the block grew 512 -> 520, no version bump: the
 //!                prefix declares its own length).
+//! +520 f64  elevation                 what the map's `elevation` property
+//!                names: 0 elevation_nauvis, 1 elevation_lakes,
+//!                2 elevation_island. Any other value reads as 0.
+//! +528 f64  override_bits             the map's other property overrides, a
+//!                sum of `NAUVIS_OVERRIDE_*` bits. Both APPENDED for the map
+//!                types (#486): the block grew 520 -> 536, no version bump.
 //! ```
 //!
 //! **Three blocks have now grown with no version bump, which is the split
@@ -209,6 +215,8 @@
 //! the angles makes that impossible rather than unlikely. Vulcanus needs ten
 //! bearings where Fulgora needs two, which is most of why its block is five
 //! times the size. See `fmw_noise::expressions::starting_spot_at_angle`.
+
+use fmw_noise::expressions::nauvis_map_type::{NauvisElevation, NauvisOverrides};
 
 /// `'FMWR'` little-endian.
 pub const MAGIC: u32 = 0x5257_4d46;
@@ -296,7 +304,25 @@ pub const GLEBA_PARAMS_BYTES: usize = 88;
 /// **Grown 512 -> 520 for the starting-area radius** (the enemy-base field's
 /// `20 / starting_area_radius`), appended after the starting points. Still no
 /// version bump, for the reason above.
-pub const NAUVIS_PARAMS_BYTES: usize = NAUVIS_STARTING_AREA_RADIUS_OFFSET + 8;
+///
+/// **Grown 520 -> 536 for the map types** (#486): what `elevation` names, then
+/// the other property overrides as bits.
+pub const NAUVIS_PARAMS_BYTES: usize = NAUVIS_ELEVATION_OFFSET + 16;
+
+/// Offset of the `elevation` slot inside the Nauvis block; `override_bits`
+/// follows it.
+pub const NAUVIS_ELEVATION_OFFSET: usize = NAUVIS_STARTING_AREA_RADIUS_OFFSET + 8;
+
+/// `moisture = "moisture_basic"`.
+pub const NAUVIS_OVERRIDE_MOISTURE_BASIC: u32 = 1;
+/// `aux = "aux_basic"`.
+pub const NAUVIS_OVERRIDE_AUX_BASIC: u32 = 2;
+/// `cliffiness = "cliffiness_basic"`.
+pub const NAUVIS_OVERRIDE_CLIFFINESS_BASIC: u32 = 4;
+/// `cliff_elevation = "cliff_elevation_from_elevation"`.
+pub const NAUVIS_OVERRIDE_CLIFF_ELEVATION_FROM_ELEVATION: u32 = 8;
+/// `trees_forest_path_cutout = 1`.
+pub const NAUVIS_OVERRIDE_NO_FOREST_PATHS: u32 = 16;
 
 /// Offset of the `starting_area_radius` slot inside the Nauvis block: just past
 /// the starting-point list.
@@ -696,6 +722,11 @@ pub struct NauvisParams {
     /// it, and `the_nauvis_request_carries_the_starting_area_radius` pins the
     /// slot.
     pub starting_area_radius: f64,
+    /// What the map's `elevation` property names, as sent. Read it through
+    /// [`NauvisParams::overrides`].
+    pub elevation: f64,
+    /// The `NAUVIS_OVERRIDE_*` bits, as sent.
+    pub override_bits: f64,
 }
 
 /// Capacity of [`NauvisParams::starting_positions`].
@@ -733,6 +764,27 @@ impl NauvisParams {
 }
 
 impl NauvisParams {
+    /// The map type's property overrides (#486). An elevation code this module
+    /// does not know reads as `elevation_nauvis`, the default map.
+    #[must_use]
+    pub fn overrides(&self) -> NauvisOverrides {
+        // A saturating cast: NaN and negatives read as 0.
+        let bits = self.override_bits as u32;
+        let has = |bit: u32| bits & bit != 0;
+        NauvisOverrides {
+            elevation: match self.elevation as u32 {
+                1 => NauvisElevation::Lakes,
+                2 => NauvisElevation::Island,
+                _ => NauvisElevation::Nauvis,
+            },
+            moisture_basic: has(NAUVIS_OVERRIDE_MOISTURE_BASIC),
+            aux_basic: has(NAUVIS_OVERRIDE_AUX_BASIC),
+            cliffiness_basic: has(NAUVIS_OVERRIDE_CLIFFINESS_BASIC),
+            cliff_elevation_from_elevation: has(NAUVIS_OVERRIDE_CLIFF_ELEVATION_FROM_ELEVATION),
+            no_forest_paths: has(NAUVIS_OVERRIDE_NO_FOREST_PATHS),
+        }
+    }
+
     /// One resource's `(frequency, size, richness)`, by catalog index.
     #[must_use]
     pub fn resource_levers(&self, index: usize) -> [f64; 3] {
@@ -875,6 +927,8 @@ pub fn decode(bytes: &[u8]) -> Result<Request, Status> {
                 points
             },
             starting_area_radius: f64_at(bytes, p + NAUVIS_STARTING_AREA_RADIUS_OFFSET),
+            elevation: f64_at(bytes, p + NAUVIS_ELEVATION_OFFSET),
+            override_bits: f64_at(bytes, p + NAUVIS_ELEVATION_OFFSET + 8),
         }),
         PLANET_AQUILO => {
             let mut trig = [(0.0, 0.0); AQUILO_BEARINGS];
@@ -1069,7 +1123,7 @@ mod tests {
             .chain(n.resource_levers.into_iter().flatten())
             .chain(core::iter::once(n.starting_position_count))
             .chain(n.starting_positions.into_iter().flatten())
-            .chain(core::iter::once(n.starting_area_radius))
+            .chain([n.starting_area_radius, n.elevation, n.override_bits])
             .collect::<Vec<_>>(),
             values
         );
@@ -1105,17 +1159,17 @@ mod tests {
         assert_eq!(n.starting_positions[3], [0.0, 0.0]);
     }
 
-    /// The starting-area radius reads back from the last slot of the block,
-    /// 8 bytes past the starting points, and from nowhere else.
+    /// The starting-area radius reads back from the slot just past the starting
+    /// points, and from nowhere else.
     ///
-    /// A bare number in the last slot has no structure to check, so this puts
+    /// A bare number in one slot has no structure to check, so this puts
     /// the value in that slot ONLY and asserts the slot before it (the last
     /// starting-point `y`) did not pick it up.
     #[test]
     fn the_nauvis_request_carries_the_starting_area_radius() {
         let mut b = good_nauvis();
         let at = COMMON_BYTES + NAUVIS_STARTING_AREA_RADIUS_OFFSET;
-        assert_eq!(at + 8, b.len(), "the radius is the block's last slot");
+        assert_eq!(at + 8, COMMON_BYTES + NAUVIS_ELEVATION_OFFSET);
         b[at..at + 8].copy_from_slice(&450.0f64.to_le_bytes());
         let r = decode(&b).expect("should decode");
         let Params::Nauvis(n) = r.params else {
@@ -1127,6 +1181,74 @@ mod tests {
             [0.0, 0.0],
             "the radius landed in the starting-point list"
         );
+        assert_eq!([n.elevation, n.override_bits], [0.0, 0.0]);
+    }
+
+    /// Each map-type code and each override bit sets the one override it names
+    /// and no other. Five flags in one word have no shape to check, so each is
+    /// sent alone.
+    #[test]
+    fn each_nauvis_override_bit_sets_its_own_override() {
+        let read = |elevation: f64, bits: f64| {
+            let mut b = good_nauvis();
+            let at = COMMON_BYTES + NAUVIS_ELEVATION_OFFSET;
+            assert_eq!(at + 16, b.len(), "the two slots end the block");
+            b[at..at + 8].copy_from_slice(&elevation.to_le_bytes());
+            b[at + 8..at + 16].copy_from_slice(&bits.to_le_bytes());
+            let Params::Nauvis(n) = decode(&b).expect("should decode").params else {
+                panic!("wrong block")
+            };
+            n.overrides()
+        };
+        let none = NauvisOverrides::default();
+        for (code, elevation) in [
+            (0.0, NauvisElevation::Nauvis),
+            (1.0, NauvisElevation::Lakes),
+            (2.0, NauvisElevation::Island),
+            (3.0, NauvisElevation::Nauvis),
+            (f64::NAN, NauvisElevation::Nauvis),
+        ] {
+            assert_eq!(read(code, 0.0), NauvisOverrides { elevation, ..none });
+        }
+        for (bits, want) in [
+            (
+                1.0,
+                NauvisOverrides {
+                    moisture_basic: true,
+                    ..none
+                },
+            ),
+            (
+                2.0,
+                NauvisOverrides {
+                    aux_basic: true,
+                    ..none
+                },
+            ),
+            (
+                4.0,
+                NauvisOverrides {
+                    cliffiness_basic: true,
+                    ..none
+                },
+            ),
+            (
+                8.0,
+                NauvisOverrides {
+                    cliff_elevation_from_elevation: true,
+                    ..none
+                },
+            ),
+            (
+                16.0,
+                NauvisOverrides {
+                    no_forest_paths: true,
+                    ..none
+                },
+            ),
+        ] {
+            assert_eq!(read(0.0, bits), want, "bits {bits}");
+        }
     }
 
     /// A count outside `0..=8` cannot make the module read past the array.
@@ -1163,7 +1285,7 @@ mod tests {
     /// block's own size instead.
     #[test]
     fn the_nauvis_offset_test_covers_the_whole_block() {
-        let named = 3 + 21 + 4 + 4 + 18 + 1 + NAUVIS_MAX_STARTING_POINTS * 2 + 1;
+        let named = 3 + 21 + 4 + 4 + 18 + 1 + NAUVIS_MAX_STARTING_POINTS * 2 + 3;
         let slots = 3 + NAUVIS_PARAMS_BYTES / 8;
         assert_eq!(
             named, slots,
@@ -1197,11 +1319,11 @@ mod tests {
     /// Every request size, pinned. v3's accuracy word grew the common
     /// prefix 56 -> 64, so each request is 8 bytes longer than at v2: a
     /// Fulgora request 120 -> 128, Vulcanus 368 -> 376, Aquilo 184 -> 192,
-    /// Gleba 144 -> 152 and Nauvis 576 -> 584.
+    /// Gleba 144 -> 152 and Nauvis 576 -> 584, then 600 with the map types.
     ///
     /// **A Vulcanus request has grown twice with no version bump** - 304 -> 336
     /// when the cliff view landed, 336 -> 368 when the rock and resource
-    /// overlays did - and a Nauvis one has grown five times, past it. That is what a per-planet block is FOR: the prefix
+    /// overlays did - and a Nauvis one has grown six times, past it. That is what a per-planet block is FOR: the prefix
     /// declares its own length, `BadParamsLength` refuses a writer that
     /// disagrees, and Fulgora's request has not moved a byte through either.
     /// The two halves ship together and
@@ -1223,9 +1345,10 @@ mod tests {
         // then a count and eight `[x, y]` pairs. 576 with the starting-area
         // radius appended. Both growths came with no version bump, which is the
         // split working - the common prefix is untouched.
-        // 584 at v3, whose prefix is 8 bytes longer.
-        assert_eq!(COMMON_BYTES + NAUVIS_PARAMS_BYTES, 584);
-        assert_eq!(REQUEST_BYTES, 584);
+        // 584 at v3, whose prefix is 8 bytes longer, and 600 with the map
+        // type's two slots (#486).
+        assert_eq!(COMMON_BYTES + NAUVIS_PARAMS_BYTES, 600);
+        assert_eq!(REQUEST_BYTES, 600);
         // The property, not the number: the capacity is whichever request is
         // largest. Written over a runtime slice so it keeps holding when a
         // fourth planet arrives, and so it says WHICH planet is biggest rather

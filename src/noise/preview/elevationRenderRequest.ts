@@ -8,7 +8,12 @@ import type { Planet } from "../../model/planets";
 import type { ResourceControlLevers } from "../resources/resourceCatalog";
 import type { RockControls } from "../rocks/rockCatalog";
 import { renderThroughWasm, type EngineExports } from "../wasm/engine";
-import type { Accuracy, AquiloResourceControls, GlebaControls } from "../wasm/request";
+import type {
+  Accuracy,
+  AquiloResourceControls,
+  GlebaControls,
+  NauvisOverrides,
+} from "../wasm/request";
 import { RESOURCE_CATALOG } from "../resources/resourceCatalog";
 
 /** A render job posted to the worker. `id` tags the response for staleness. */
@@ -86,7 +91,17 @@ export interface ElevationRenderRequest {
    * by the Nauvis enemy overlay. Default 150, the radius at `starting_area` 1.
    */
   startingAreaRadius?: number;
-  /** Which elevation tree to render. Default "lakes". */
+  /**
+   * The Nauvis map type: which expression `elevation`, `moisture`, `aux` and the
+   * cliff and forest-path properties name (#486). Read by every Nauvis tile view
+   * and ignored by `view: "elevation"`, which `mapType` picks. Omitted means the
+   * default Nauvis map.
+   */
+  nauvisOverrides?: NauvisOverrides;
+  /**
+   * Which elevation tree `view: "elevation"` draws. Default "lakes". The tile
+   * views read `nauvisOverrides` instead.
+   */
   mapType?: "lakes" | "nauvis" | "island";
   /**
    * Which render to run: the water/land elevation mask ("elevation"), the full
@@ -97,10 +112,8 @@ export interface ElevationRenderRequest {
    * tree-density blend composited on top ("trees"), the terrain with the rock
    * footprint overlay composited on top ("rocks"), or the terrain with all
    * five overlays composited on top at once ("all"). Default "elevation".
-   * renderTerrain (and therefore "resources"/"enemies"/"cliffs"/"trees"/"rocks"/"all") always uses the
-   * Nauvis climate + tile catalog (see renderTerrain.ts), so it is only faithful
-   * when `mapType` is "nauvis" - callers (the preview panel) disable those
-   * toggles for lakes/island presets rather than send an unfaithful request here.
+   * On Nauvis every view but "elevation" draws the map `nauvisOverrides`
+   * describes (#486).
    */
   /**
    * `"landmask"` is the island finder's view and nothing else's: Fulgora land
@@ -581,6 +594,7 @@ function renderNauvisThroughWasm(
     startingAreaMoistureSize: req.startingAreaMoistureSize ?? 1,
     startingAreaMoistureFrequency: req.startingAreaMoistureFrequency ?? 1,
     startingAreaRadius: req.startingAreaRadius ?? DEFAULT_STARTING_AREA_RADIUS,
+    overrides: req.nauvisOverrides,
     // Trees are the only consumer of temperature, and the only view that reads
     // the two tree levers. Defaulted here to the same values `makeTreeDensity`
     // uses, for the reason the block above states.

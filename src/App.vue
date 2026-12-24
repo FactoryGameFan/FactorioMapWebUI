@@ -31,6 +31,19 @@ const showImport = ref(false);
  */
 const jumpTarget = ref<{ x: number; y: number; planet: Planet } | null>(null);
 
+const previewBox = ref<HTMLElement | null>(null);
+
+/**
+ * On a narrow screen the preview sits under the editor, so a jump moves a
+ * picture that is off screen. Bring it into view. The width is the stacking
+ * breakpoint in the styles below; side by side, the box is already in view and
+ * the page must not move.
+ */
+function showStackedPreview() {
+  if (!window.matchMedia("(max-width: 960px)").matches) return;
+  previewBox.value?.scrollIntoView({ block: "start" });
+}
+
 function onIslandJump(target: { x: number; y: number }) {
   // No tab switch: the preview lives in the always-visible right-hand box.
   // The finder searches Fulgora whatever the preview shows, so the jump also
@@ -38,6 +51,7 @@ function onIslandJump(target: { x: number; y: number }) {
   // watcher below keeps it through that very switch.
   jumpTarget.value = { ...target, planet: "fulgora" };
   selectedPlanet.value = "fulgora";
+  showStackedPreview();
 }
 
 /** The tower finder's spots, drawn over a Gleba preview (#581). */
@@ -47,6 +61,7 @@ function onTowerJump(target: { x: number; y: number }) {
   // As the island finder, for Gleba.
   jumpTarget.value = { ...target, planet: "gleba" };
   selectedPlanet.value = "gleba";
+  showStackedPreview();
 }
 
 // A jump target named for one planet's geography is meaningless on another -
@@ -122,7 +137,7 @@ watch(selectedPlanet, (planet) => {
           <AdvancedTab v-else />
         </div>
       </main>
-      <aside class="preview f-bevel-out">
+      <aside ref="previewBox" class="preview f-bevel-out">
         <ElevationPreviewPanel
           v-model:planet="selectedPlanet"
           :center-x="jumpTarget?.x"

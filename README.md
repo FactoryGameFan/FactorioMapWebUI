@@ -52,8 +52,8 @@ Fulgora, Gleba and Aquilo. Shipped so far:
 
 - **Terrain / elevation** (M1-M2): land/water/coastline plus colored Nauvis
   terrain tiles (grass/sand/dirt/desert variants), matching the game's tile
-  placement. All three base map types (Nauvis, Lakes, Island) render; Lakes and Island show
-  elevation only.
+  placement. All three base map types (Nauvis, Lakes, Island) draw
+  every view.
 - **Resources** (M3): all six Nauvis resources (iron, copper, coal, stone,
   uranium, crude-oil) as a solid-footprint overlay - both the whole-map
   `regular_patches` and the near-spawn guaranteed `starting_patches`

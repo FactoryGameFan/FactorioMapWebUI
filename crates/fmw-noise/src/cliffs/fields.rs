@@ -28,10 +28,12 @@
 
 use crate::basis_noise::{tables_from_seed, BasisNoiseTables};
 use crate::cliffs::placement::CliffFields;
+use crate::cliffs::vulcanus_fields::CliffinessBasic;
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
 use crate::eval::math::{f32r, min, min2, slider_to_linear};
 use crate::eval::primitives::{basis_noise_expr, BasisExprParams};
 use crate::expressions::elevation_nauvis::{ElevationNauvis, ElevationNauvisParams};
+use crate::expressions::nauvis_map_type::{MapElevation, NauvisOverrides};
 use crate::expressions::nauvis_shared::{NauvisShared, NauvisSharedParams};
 
 use super::catalog::{
@@ -56,6 +58,8 @@ pub struct CliffFieldParams {
     pub starting_positions: Vec<Point>,
     /// Lake points for `starting_lake_distance`. `None` derives the game's own.
     pub starting_lake_positions: Option<Vec<Point>>,
+    /// The map's property overrides: the elevation and the two cliff fields.
+    pub overrides: NauvisOverrides,
 }
 
 impl CliffFieldParams {
@@ -70,6 +74,7 @@ impl CliffFieldParams {
             water_level: 0.0,
             starting_positions: vec![Point { x: 0.0, y: 0.0 }],
             starting_lake_positions: None,
+            overrides: NauvisOverrides::default(),
         }
     }
 }
@@ -93,6 +98,11 @@ pub struct NauvisCliffFields {
     low_freq_lever: f64,
     /// `2 * (0.5 - 0.5*slider_to_linear(cliff_richness, -1, 1))^1.5`.
     cliff_cutoff: f64,
+    /// The map's `elevation`, when `cliff_elevation` is
+    /// `cliff_elevation_from_elevation`.
+    from_elevation: Option<MapElevation>,
+    /// `cliffiness_basic`, when `cliffiness` names it.
+    basic: Option<CliffinessBasic>,
 }
 
 impl NauvisCliffFields {
@@ -156,12 +166,30 @@ impl NauvisCliffFields {
             segmentation_multiplier: seg,
             low_freq_lever,
             cliff_cutoff,
+            from_elevation: params.overrides.cliff_elevation_from_elevation.then(|| {
+                MapElevation::new(
+                    params.overrides.elevation,
+                    seed0,
+                    params.water_level,
+                    seg,
+                    &params.starting_positions,
+                    params.starting_lake_positions.as_deref(),
+                )
+            }),
+            basic: params
+                .overrides
+                .cliffiness_basic
+                .then(|| CliffinessBasic::new(seed0, cliff_richness)),
         }
     }
 
-    /// `cliff_elevation_nauvis(x, y) = 10 + 30 * (hills - cliff_level)`.
+    /// `cliff_elevation_nauvis(x, y) = 10 + 30 * (hills - cliff_level)`, or the
+    /// map's `elevation` under `cliff_elevation_from_elevation`.
     #[must_use]
     pub fn cliff_elevation(&self, x: f64, y: f64) -> f64 {
+        if let Some(e) = &self.from_elevation {
+            return e.eval(x, y);
+        }
         // One f32 step at a time, in the Lua's order (#521):
         // `10 + 30 * (hills - cliff_level)`.
         let diff = f32r(self.shared.hills(x, y) - self.shared.cliff_level(x, y));
@@ -218,7 +246,8 @@ impl NauvisCliffFields {
         min(&[base, forest, bridge, elev, start_area, f32r(4.0 * low_freq)])
     }
 
-    /// `cliffiness_nauvis(x, y)` - exactly 0 or 10.
+    /// `cliffiness_nauvis(x, y)` - exactly 0 or 10 - or `cliffiness_basic`,
+    /// which runs from 0.5 to 1.5.
     ///
     /// **The [`crate::poison::bool_result`] hook here is load-bearing, and that
     /// was measured rather than argued from the rule.** Built with
@@ -233,6 +262,9 @@ impl NauvisCliffFields {
     /// rather than assumed from it.
     #[must_use]
     pub fn cliffiness(&self, x: f64, y: f64) -> f64 {
+        if let Some(basic) = &self.basic {
+            return basic.eval(x, y);
+        }
         if crate::poison::bool_result(self.main_cliffiness(x, y) >= self.cliff_cutoff) {
             10.0
         } else {

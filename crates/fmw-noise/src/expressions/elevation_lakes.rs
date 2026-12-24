@@ -47,13 +47,14 @@ use crate::at::At;
 use crate::basis_noise::{tables_from_seed, BasisNoiseTables};
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
 use crate::eval::math::{clamp, f32r, max2, min};
-use crate::eval::primitives::{basis_noise_expr, BasisExprParams};
+use crate::eval::primitives::{basis_noise_expr_at, BasisExprParams};
 use crate::quick_multioctave_noise::{
-    quick_persistence_terms, sum_octaves as quick_sum_octaves, QuickOctaves, QuickPersistenceParams,
+    quick_persistence_terms, sum_octaves_at as quick_sum_octaves_at, QuickOctaves,
+    QuickPersistenceParams,
 };
 use crate::starting_lakes::starting_lake_positions;
 use crate::variable_persistence_multioctave_noise::{
-    eval as var_pers_eval, terms as var_pers_terms, AmplitudeCorrectedGame,
+    eval_at as var_pers_eval_at, terms as var_pers_terms, AmplitudeCorrectedGame,
     AmplitudeCorrectedParams, VariablePersistenceParams, VariablePersistenceTerms,
 };
 
@@ -233,17 +234,18 @@ impl ElevationLakes {
     ///
     /// The noise is the game's f32 form, 152 of 152 on the wrapper fixture
     /// (#254). See [`AmplitudeCorrectedGame`].
-    fn persistence(&self, x: f64, y: f64) -> f64 {
+    fn persistence(&self, at: At) -> f64 {
         clamp(
-            f32r(f64::from(self.persistence.eval_at(At::point(x, y))) + f32r(0.3)),
+            f32r(f64::from(self.persistence.eval_at(at)) + f32r(0.3)),
             f32r(0.1),
             f32r(0.9),
         )
     }
 
     /// `make_0_12like_lakes`.
-    fn lakes(&self, x: f64, y: f64) -> f64 {
-        let p = self.persistence(x, y);
+    fn lakes(&self, at: At) -> f64 {
+        let (x, y) = (at.x(), at.y());
+        let p = self.persistence(at);
         let distance = f64::from(distance_from_nearest_point(
             x,
             y,
@@ -252,9 +254,8 @@ impl ElevationLakes {
         ));
         let branch_1 = f32r(
             self.bias
-                + f64::from(var_pers_eval(
-                    x,
-                    y,
+                + f64::from(var_pers_eval_at(
+                    at,
                     p,
                     &self.var_pers_1,
                     &self.var_pers_1_tables,
@@ -267,9 +268,8 @@ impl ElevationLakes {
         let slope = f32r(f32r(0.1) * self.seg);
         let branch_2 = f32r(
             f32r(base - f32r(slope * distance))
-                + f64::from(var_pers_eval(
-                    x,
-                    y,
+                + f64::from(var_pers_eval_at(
+                    at,
                     p,
                     &self.var_pers_2,
                     &self.var_pers_2_tables,
@@ -279,18 +279,20 @@ impl ElevationLakes {
     }
 
     /// `finish_elevation`: four terms, the smallest wins.
-    fn finish(&self, elevation: f64, x: f64, y: f64) -> f64 {
+    fn finish(&self, elevation: f64, at: At) -> f64 {
+        let (x, y) = (at.x(), at.y());
         let sld = f64::from(distance_from_nearest_point(
             x,
             y,
             &self.starting_lake_positions,
             STARTING_LAKE_DISTANCE_CAP,
         ));
-        let sln = f64::from(quick_sum_octaves(x, y, &self.lake_noise));
+        let sln = f64::from(quick_sum_octaves_at(at, &self.lake_noise));
         let term_1 = f32r(f32r(elevation - self.water_level) / self.seg);
         let term_2 = f32r(
-            f32r(basis_noise_expr(x, y, &self.basis_123, &self.basis_123_tables) + f32r(sld / 4.0))
-                - 4.0,
+            f32r(
+                basis_noise_expr_at(at, &self.basis_123, &self.basis_123_tables) + f32r(sld / 4.0),
+            ) - 4.0,
         );
         let term_3 = f32r(-1.0 + f32r(f32r(sld + sln) / 16.0));
         let term_4 = max2(2.0, f32r(f32r(2.0 + f32r(sld / 16.0)) + f32r(sln / 2.0)));
@@ -302,7 +304,14 @@ impl ElevationLakes {
     /// Evaluate the tree at one point.
     #[must_use]
     pub fn eval(&self, x: f64, y: f64) -> f64 {
-        self.finish(self.lakes(x, y), x, y)
+        self.eval_at(At::point(x, y))
+    }
+
+    /// Evaluate the tree at an [`At`]. Every noise op in it reads the raw
+    /// `x`/`y`, so on a tile each takes the grid path (#451).
+    #[must_use]
+    pub fn eval_at(&self, at: At) -> f64 {
+        self.finish(self.lakes(at), at)
     }
 }
 
@@ -323,16 +332,16 @@ mod tests {
         let mut differ_from_lakes = 0usize;
         for i in 0i32..64 {
             let (x, y) = (f64::from(i) * 97.5, f64::from(i) * -53.25);
-            let p = island.persistence(x, y);
+            let at = At::point(x, y);
+            let p = island.persistence(at);
             let b1 = island.bias
-                + f64::from(var_pers_eval(
-                    x,
-                    y,
+                + f64::from(var_pers_eval_at(
+                    at,
                     p,
                     &island.var_pers_1,
                     &island.var_pers_1_tables,
                 ));
-            let b2 = island.lakes(x, y);
+            let b2 = island.lakes(at);
             if b2 > b1 {
                 branch_2_wins += 1;
             }
@@ -372,7 +381,7 @@ mod tests {
         let (mut lo, mut hi) = (0usize, 0usize);
         for i in -30i32..30 {
             for j in -30i32..30 {
-                let p = lakes.persistence(f64::from(i) * 23.5, f64::from(j) * 29.25);
+                let p = lakes.persistence(At::point(f64::from(i) * 23.5, f64::from(j) * 29.25));
                 assert!(
                     (lo_bound..=hi_bound).contains(&p),
                     "persistence {p} out of range"

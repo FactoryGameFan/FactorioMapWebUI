@@ -90,7 +90,19 @@ NAUVIS_STARTING_AREA_RADIUS_OFFSET = 376 + 8 + NAUVIS_MAX_STARTING_POINTS * 16
 Just past the starting-point list.
 """
 
-NAUVIS_PARAMS_BYTES = NAUVIS_STARTING_AREA_RADIUS_OFFSET + 8
+NAUVIS_ELEVATION_OFFSET = NAUVIS_STARTING_AREA_RADIUS_OFFSET + 8
+"""Must equal fmw_wasm::abi::NAUVIS_ELEVATION_OFFSET; the override bits follow."""
+
+NAUVIS_ELEVATION = {"nauvis": 0, "lakes": 1, "island": 2}
+NAUVIS_OVERRIDE_BITS = {
+    "moistureBasic": 1,
+    "auxBasic": 2,
+    "cliffinessBasic": 4,
+    "cliffElevationFromElevation": 8,
+    "noForestPaths": 16,
+}
+
+NAUVIS_PARAMS_BYTES = NAUVIS_ELEVATION_OFFSET + 16
 """Must equal fmw_wasm::abi::NAUVIS_PARAMS_BYTES.
 
 376 bytes of levers and boxes, then the starting-point block: one count
@@ -359,8 +371,19 @@ def decode_nauvis(b, req):
             "startingAreaRadius repeats another lever's value, so a swap "
             "with it would read back correct"
         )
-    if p + NAUVIS_STARTING_AREA_RADIUS_OFFSET + 8 != len(b):
-        raise AssertionError("the starting-area radius is not the block's last slot")
+
+    # The map type (#486), the block's last two slots: what `elevation` names,
+    # then the other overrides as bits.
+    overrides = req["overrides"]
+    check(
+        "overrides.elevation",
+        f64(b, p + NAUVIS_ELEVATION_OFFSET),
+        float(NAUVIS_ELEVATION[overrides["elevation"]]),
+    )
+    want_bits = sum(bit for k, bit in NAUVIS_OVERRIDE_BITS.items() if overrides[k])
+    check("override bits", f64(b, p + NAUVIS_ELEVATION_OFFSET + 8), float(want_bits))
+    if p + NAUVIS_ELEVATION_OFFSET + 16 != len(b):
+        raise AssertionError("the override bits are not the block's last slot")
 
     # A planted reordering of two levers that happen to hold the SAME value
     # would slip past the loop above, so the fixture's request must not make
@@ -372,6 +395,7 @@ def decode_nauvis(b, req):
         "resourceLevers": want_res,
         "startingPositions": want_spawn,
         "startingAreaRadius": want_radius,
+        "overrides": overrides,
     }
 
 
@@ -833,7 +857,7 @@ def main():
             "length, so a planet's block can grow without moving any other planet's request. "
             "v3 added a u32 accuracy word at offset 56 (0 = High, 1 = Fast) and four bytes of "
             "padding, so the prefix is 64 bytes and every request is 8 bytes longer: Fulgora 128, "
-            "Vulcanus 376, Aquilo 192, Gleba 152, Nauvis 584. That moved every block, so it bumped "
+            "Vulcanus 376, Aquilo 192, Gleba 152, Nauvis 584 (600 since #486). That moved every block, so it bumped "
             "the version. The Nauvis and Gleba arms are Fast and the other three omit it and are "
             "High, so the fixture holds both codes. "
             "These bytes were checked by an INDEPENDENT Python decoder - a "
@@ -882,7 +906,10 @@ def main():
             "The Nauvis block grew 512 -> 520 (request 568 -> 576 at v2) when the starting-area radius "
             "was appended as its last slot, after the starting points; the independent decoder "
             "reads it at the layout table's offset and requires it to be distinct from every other "
-            "lever and to be the block's last 8 bytes. "
+            "lever. "
+            "It grew 520 -> 536 (request 600) when the map type's two slots were appended (#486): "
+            "what `elevation` names, then the other property overrides as bits. Those 16 bytes were "
+            "packed by hand from the layout table, not taken from the encoder. "
             "Regenerating "
             "these bytes from the encoder would make the fixture agree with itself and prove "
             "nothing; if the layout changes, bump ABI_VERSION on both sides and re-verify the "

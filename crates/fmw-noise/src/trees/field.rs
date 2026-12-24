@@ -43,6 +43,7 @@ use crate::eval::math::{clamp, f32r, min, min2};
 use crate::expressions::nauvis_climate::{
     Moisture, MoistureParams, Temperature, TemperatureParams,
 };
+use crate::expressions::nauvis_map_type::NauvisOverrides;
 use crate::expressions::nauvis_shared::{NauvisShared, NauvisSharedParams};
 use crate::fast_approx::fast_pow;
 use crate::multioctave_noise::{MultioctaveParams, Prepared};
@@ -89,6 +90,8 @@ pub struct TreeFieldParams {
     pub starting_area_moisture_size: f64,
     pub starting_area_moisture_frequency: f64,
     pub starting_positions: Vec<Point>,
+    /// The map's property overrides: the moisture and the forest paths.
+    pub overrides: NauvisOverrides,
 }
 
 impl TreeFieldParams {
@@ -107,6 +110,7 @@ impl TreeFieldParams {
             starting_area_moisture_size: 1.0,
             starting_area_moisture_frequency: 1.0,
             starting_positions: vec![Point { x: 0.0, y: 0.0 }],
+            overrides: NauvisOverrides::default(),
         }
     }
 }
@@ -120,6 +124,7 @@ pub struct TreeBase {
     trees_frequency: f64,
     trees_size: f64,
     starting_positions: Vec<Point>,
+    no_forest_paths: bool,
 }
 
 impl TreeBase {
@@ -143,11 +148,13 @@ impl TreeBase {
                 starting_area_moisture_size: params.starting_area_moisture_size,
                 starting_area_moisture_frequency: params.starting_area_moisture_frequency,
                 starting_positions: params.starting_positions.clone(),
+                overrides: params.overrides,
             }),
             seed0: params.seed0,
             trees_frequency: params.trees_frequency,
             trees_size: params.trees_size,
             starting_positions: params.starting_positions.clone(),
+            no_forest_paths: params.overrides.no_forest_paths,
         }
     }
 }
@@ -291,7 +298,8 @@ impl<'a> TreeFields<'a> {
             .collect();
         Self {
             base,
-            tree_shared: TreeShared::new(base.seed0, &base.shared),
+            tree_shared: TreeShared::new(base.seed0, &base.shared)
+                .without_forest_paths(base.no_forest_paths),
             species,
         }
     }

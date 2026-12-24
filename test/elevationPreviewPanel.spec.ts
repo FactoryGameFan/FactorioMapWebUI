@@ -148,7 +148,7 @@ describe("ElevationPreviewPanel", () => {
     expect(arg).toMatchObject({
       seed0: 123456,
       mapType: "lakes",
-      view: "elevation",
+      view: "all",
       width: 1024,
       height: 1024,
       tilesPerPixel: 1,
@@ -274,15 +274,6 @@ describe("ElevationPreviewPanel", () => {
     expect(putImageData).toHaveBeenCalledTimes(4);
   });
 
-  it("disables the Cliffs toggle off-Nauvis (Lakes/Island)", async () => {
-    expect(
-      setup("lakes", okRenderer()).find('[data-test="view-cliffs"]').attributes("disabled"),
-    ).toBeDefined();
-    expect(
-      setup("island", okRenderer()).find('[data-test="view-cliffs"]').attributes("disabled"),
-    ).toBeDefined();
-  });
-
   it("passes view:'trees' + treeControls after selecting the Trees toggle (Nauvis)", async () => {
     stubCanvas();
     const renderer = okRenderer();
@@ -299,10 +290,15 @@ describe("ElevationPreviewPanel", () => {
     expect(arg.treeControls).toEqual({ frequency: 1, size: 1 });
   });
 
-  it("disables the Trees toggle on a non-Nauvis map type", async () => {
-    stubCanvas();
-    const w = setup("lakes", okRenderer());
-    expect(w.find('[data-test="view-trees"]').attributes("disabled")).toBeDefined();
+  it.each(["lakes", "island"])("offers every view toggle on the %s map type", (mapType) => {
+    // #486: these two drew the elevation view alone until their terrain was ported.
+    const w = setup(mapType, okRenderer());
+    const toggles = w.findAll('.view-toggle [data-test^="view-"]');
+    expect(toggles).toHaveLength(8);
+    for (const t of toggles) {
+      expect(t.attributes("disabled"), t.text()).toBeUndefined();
+      expect(t.attributes("title"), t.text()).toBeUndefined();
+    }
   });
 
   it("passes view:'rocks' + rockControls after selecting the Rocks toggle (Nauvis)", async () => {
@@ -319,15 +315,6 @@ describe("ElevationPreviewPanel", () => {
     const arg = (renderer.render as ReturnType<typeof vi.fn>).mock.calls[0][0];
     expect(arg).toMatchObject({ view: "rocks", mapType: "nauvis" });
     expect(arg.rockControls).toEqual({ frequency: 1, size: 1 });
-  });
-
-  it("disables the Rocks toggle off-Nauvis (Lakes/Island)", async () => {
-    expect(
-      setup("lakes", okRenderer()).find('[data-test="view-rocks"]').attributes("disabled"),
-    ).toBeDefined();
-    expect(
-      setup("island", okRenderer()).find('[data-test="view-rocks"]').attributes("disabled"),
-    ).toBeDefined();
   });
 
   it("passes view:'all' + all overlay controls after selecting the All toggle (Nauvis)", async () => {
@@ -348,46 +335,6 @@ describe("ElevationPreviewPanel", () => {
     expect(arg.enemyControls).toEqual({ frequency: 1, size: 1 });
     expect(arg.cliffControls).toEqual({ frequency: 1, continuity: 1 });
     expect(putImageData).toHaveBeenCalledTimes(4);
-  });
-
-  it("disables the All toggle off-Nauvis (Lakes/Island)", async () => {
-    expect(
-      setup("lakes", okRenderer()).find('[data-test="view-all"]').attributes("disabled"),
-    ).toBeDefined();
-    expect(
-      setup("island", okRenderer()).find('[data-test="view-all"]').attributes("disabled"),
-    ).toBeDefined();
-  });
-
-  it("disables the Enemies toggle off-Nauvis (Lakes/Island)", async () => {
-    expect(
-      setup("lakes", okRenderer()).find('[data-test="view-enemies"]').attributes("disabled"),
-    ).toBeDefined();
-    expect(
-      setup("island", okRenderer()).find('[data-test="view-enemies"]').attributes("disabled"),
-    ).toBeDefined();
-  });
-
-  it("disables the Resources toggle off-Nauvis (Lakes/Island)", async () => {
-    expect(
-      setup("lakes", okRenderer()).find('[data-test="view-resources"]').attributes("disabled"),
-    ).toBeDefined();
-    expect(
-      setup("island", okRenderer()).find('[data-test="view-resources"]').attributes("disabled"),
-    ).toBeDefined();
-  });
-
-  it("disables the Terrain toggle for a Lakes preset (renderTerrain is Nauvis-only)", async () => {
-    const renderer = okRenderer();
-    const w = setup("lakes", renderer);
-    expect(w.find('[data-test="view-terrain"]').attributes("disabled")).toBeDefined();
-    expect(w.find('[data-test="view-elevation"]').attributes("disabled")).toBeUndefined();
-  });
-
-  it("disables the Terrain toggle for an Island preset", async () => {
-    const renderer = okRenderer();
-    const w = setup("island", renderer);
-    expect(w.find('[data-test="view-terrain"]').attributes("disabled")).toBeDefined();
   });
 
   it("defaults to the composite All view on a Nauvis preset with no toggle clicked", async () => {
@@ -418,7 +365,7 @@ describe("ElevationPreviewPanel", () => {
     expect(arg).toMatchObject({ view: "terrain" });
   });
 
-  it("falls back to Elevation view when switching to a preset whose map type disables Terrain", async () => {
+  it("keeps the picked view and sends the overrides after switching to a Lakes map type", async () => {
     const putImageData = stubCanvas();
     const renderer = okRenderer();
     const w = setup("nauvis", renderer);
@@ -427,12 +374,15 @@ describe("ElevationPreviewPanel", () => {
     await w.find('[data-test="view-terrain"]').trigger("click");
     writeMapType(store.activePreset!.propertyExpressionNames, "lakes");
     await w.vm.$nextTick();
-    expect(w.find('[data-test="view-terrain"]').attributes("disabled")).toBeDefined();
 
     await w.find('[data-test="generate"]').trigger("click");
     await flushPromises();
     const arg = (renderer.render as ReturnType<typeof vi.fn>).mock.calls[0][0];
-    expect(arg).toMatchObject({ view: "elevation", mapType: "lakes" });
+    expect(arg).toMatchObject({
+      view: "terrain",
+      mapType: "lakes",
+      nauvisOverrides: { elevation: "lakes", moistureBasic: false },
+    });
     expect(putImageData).toHaveBeenCalledTimes(4);
   });
 
@@ -502,14 +452,26 @@ describe("ElevationPreviewPanel", () => {
     expect(arg).toMatchObject({ view: "all", mapType: "nauvis" });
   });
 
-  it("still renders Elevation with the toggles hidden (Lakes)", async () => {
+  it("sends the built-in Island preset's overrides with the composite view", async () => {
     stubCanvas();
     const renderer = okRenderer();
-    const w = setup("lakes", renderer, { dev: false });
+    const w = setup("nauvis", renderer, { dev: false });
+    usePresetsStore().createFromBuiltin("Island", "i");
+    await w.vm.$nextTick();
     await w.find('[data-test="generate"]').trigger("click");
     await flushPromises();
     const arg = (renderer.render as ReturnType<typeof vi.fn>).mock.calls[0][0];
-    expect(arg).toMatchObject({ view: "elevation", mapType: "lakes" });
+    expect(arg).toMatchObject({
+      view: "all",
+      nauvisOverrides: {
+        elevation: "island",
+        moistureBasic: true,
+        auxBasic: true,
+        cliffinessBasic: true,
+        cliffElevationFromElevation: true,
+        noForestPaths: true,
+      },
+    });
   });
 
   it("reveals the view toggles when the dev-mode checkbox is ticked", async () => {
@@ -1128,22 +1090,6 @@ describe("ElevationPreviewPanel", () => {
       expect(calls[1][0].seed0).not.toBe(calls[0][0].seed0);
     });
 
-    it("notes that a Lakes preset shows elevation only", async () => {
-      stubCanvas();
-      const lakes = setup("lakes", okRenderer());
-      expect(lakes.find('[data-test="elevation-only-note"]').exists()).toBe(false);
-      await lakes.find('[data-test="generate"]').trigger("click");
-      await flushPromises();
-      const note = lakes.find('[data-test="elevation-only-note"]').text();
-      expect(note).toContain("Lakes");
-      expect(note).toContain("elevation");
-
-      const plain = setup("nauvis", okRenderer());
-      await plain.find('[data-test="generate"]').trigger("click");
-      await flushPromises();
-      expect(plain.find('[data-test="elevation-only-note"]').exists()).toBe(false);
-    });
-
     function nine() {
       return Array.from({ length: 9 }, (_, i) => ({ x: i * 100, y: 0 }));
     }
@@ -1265,9 +1211,9 @@ describe("ElevationPreviewPanel", () => {
       },
     );
 
-    it("hides the dropdown on a Nauvis map type that renders elevation only", () => {
-      const w = setup("lakes", okRenderer(), { dev: true });
-      expect(w.find('[data-test="accuracy-select"]').exists()).toBe(false);
+    it.each(["lakes", "island"])("shows the dropdown on the %s map type", (mapType) => {
+      const w = setup(mapType, okRenderer(), { dev: false });
+      expect(w.find('[data-test="accuracy-select"]').exists()).toBe(true);
     });
 
     it("stores the choice at once, under fmw.accuracy", async () => {
@@ -1386,6 +1332,7 @@ describe("ElevationPreviewPanel", () => {
     it("shows no note on the elevation view", async () => {
       stubCanvas();
       const w = setup("lakes", okRenderer());
+      await w.find('[data-test="view-elevation"]').trigger("click");
       await w.find('[data-test="generate"]').trigger("click");
       await flushPromises();
       expect(w.find('[data-test="entity-note"]').exists()).toBe(false);
