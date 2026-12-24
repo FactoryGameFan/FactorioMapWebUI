@@ -412,25 +412,39 @@ impl NauvisTileCatalog {
     /// choice: two of these tiles share a colour and every land tile shares the
     /// same shape of climate box, so exact ties are reachable.
     ///
-    /// A NaN loses rather than poisoning, for free: `v > best` is false for a
-    /// NaN `v`. `water_base` returns `-inf` above its level, and `-inf` times a
-    /// zero mask is NaN, so this is reachable rather than hypothetical.
+    /// [`argmax`] says what a NaN score does.
     #[must_use]
     pub fn resolve(&self, f: &NauvisTileFields) -> NauvisTile {
-        let p = self.probabilities(f);
-        let mut best_index = 0usize;
-        let mut best = p[0];
-        for (i, &v) in p.iter().enumerate().skip(1) {
-            if v > best {
-                best = v;
-                best_index = i;
-            }
-        }
+        let best_index = argmax(&self.probabilities(f));
         // A numeric hook cannot reach a DISCRETE output - measured in phase 3,
         // where a one-ULP nudge left the Fulgora tile test green. This is the
         // argmax's own control.
         TILE_ORDER[crate::poison::index_result(best_index, TILE_ORDER.len())]
     }
+}
+
+/// The index of the largest score, the first one on a tie.
+///
+/// **A NaN loses, the first score included.** The game fills its best scores
+/// with `-inf` before it reads any tile, then compares with a strict `>`
+/// (`BasicTilesMapGenerationTask::generateBasicTiles`, 2.1.28 at `0x1d081a0`).
+/// Starting at `p[0]` instead would let a NaN there beat every other tile
+/// (#535). Measured on 2.1.28 with a mod that makes `deepwater`'s score NaN: the
+/// game placed it on 0 of 262,144 tiles, against 144,570 without the mod.
+///
+/// No setting is known to put a NaN in any Nauvis score. [`water_base`] answers a
+/// NaN elevation with `-inf`, nothing here multiplies that by a mask, and
+/// `expression_in_range` drops a NaN climate value.
+fn argmax(p: &[f64; 21]) -> usize {
+    let mut best_index = 0usize;
+    let mut best = f64::NEG_INFINITY;
+    for (i, &v) in p.iter().enumerate() {
+        if v > best {
+            best = v;
+            best_index = i;
+        }
+    }
+    best_index
 }
 
 #[cfg(test)]
@@ -490,6 +504,49 @@ mod tests {
             ..f
         };
         assert_eq!(catalog.resolve(&shallow), NauvisTile::Water);
+    }
+
+    /// A NaN loses the argmax wherever it sits, as it does in the game (#535).
+    #[test]
+    fn a_nan_score_loses_the_argmax_in_every_slot() {
+        let mut p = [1.0; 21];
+        p[20] = 2.0;
+        for slot in 0..20 {
+            let mut q = p;
+            q[slot] = f64::NAN;
+            assert_eq!(argmax(&q), 20, "a NaN in slot {slot} beat the best score");
+        }
+        p[20] = f64::NAN;
+        assert_eq!(argmax(&p), 0, "the first of the tied rest");
+    }
+
+    /// No field value, NaN included, makes any of the 21 scores NaN. So the
+    /// argmax's NaN rule is a guard on Nauvis, not something a setting reaches.
+    #[test]
+    fn no_field_value_makes_a_score_nan() {
+        let catalog = NauvisTileCatalog::new(123_456);
+        let values = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e39, -1e39, 0.5];
+        let mut reached = 0;
+        for elevation in values {
+            for aux in values {
+                for moisture in values {
+                    let p = catalog.probabilities(&NauvisTileFields {
+                        elevation,
+                        aux,
+                        moisture,
+                        ..NauvisTileFields::default()
+                    });
+                    assert!(
+                        p.iter().all(|v| !v.is_nan()),
+                        "elevation {elevation} aux {aux} moisture {moisture}: {p:?}"
+                    );
+                    reached += usize::from(p[2] == f64::INFINITY);
+                }
+            }
+        }
+        // The control: with both climate values NaN, `grass-1` keeps its empty
+        // minimum of +inf, so the odd values did reach the formulas.
+        assert_eq!(reached, values.len());
     }
 
     /// Above sea level the water tiles are `-inf`, so a land tile must win.

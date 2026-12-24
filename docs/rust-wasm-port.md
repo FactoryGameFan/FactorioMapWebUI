@@ -2843,6 +2843,38 @@ and one where the new render draws the scrap entity the game placed there.
 they fold raw f64 bits, and the old values held bits below f32. No tier-1 count
 and no tier-3 row moved.
 
+**With the size slider moved too (#535, second part).** Four fields of the
+elevation chain still handed on f64 values: `rock`, `dunes`, `natural` and
+`sprawl_pyramids`. Three of them are one f32 operation each, so scoring the field
+itself cannot show it: narrowing the f64 answer gives the same number. Their
+consumers show it. Misses against 2.1.28 over 12 frequencies at 7 sizes (33,600
+positions a field), all of them 0 now:
+
+| field | f64 steps |
+| --- | ---: |
+| `fulgora_rock`, `fulgora_dunes` | 0 |
+| `fulgora_natural` | 6,160 |
+| `fulgora_sprawl_pyramids` | 63 |
+| `fulgora_mix_pyramids` | 1,736 |
+| `fulgora_mix_natural` | 5,042 |
+| `fulgora_elevation` | 1,280 |
+| `tile:fulgoran-dunes:probability` | 1,680 |
+| `tile:fulgoran-sand:probability` | 2,436 |
+| `tile:fulgoran-rock:probability` | 1,528 |
+
+`reproduces_the_fulgora_elevation_chain_with_both_island_sliders_moved` holds a
+small cut of that, two slider pairs, and putting back any one of the four old
+forms turns it red. The older fixtures had shown it as well: twelve tier-1 counts
+sat at 75 to 100 of 101, and all twelve are 101 now, so every Fulgora field
+those fixtures hold is exact.
+
+It moves almost no pixels. At one tile per pixel, none in 37 pictures of
+1024 x 1024. At eight tiles per pixel, 3 in 84 pictures, and the game places
+the newly drawn tile at all three. One of them, (9616, 2424) at frequency 4 and
+size 1/3, is an exact tie at the maximum between `fulgoran-rock` and
+`fulgoran-walls`. The game places rock, the first by name. 32 tier-2 folds were
+re-recorded and no tier-3 row moved.
+
 ### Aquilo (#454)
 
 Aquilo is the fourth planet to render through the engine. It was ported

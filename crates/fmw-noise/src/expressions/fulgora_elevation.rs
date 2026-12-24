@@ -190,8 +190,11 @@ impl FulgoraElevation {
         //
         // `scrap_medium` below is the control: same op family, same octaves and
         // persistence, no added constant, 101/101 both before and after.
-        let rock = f64::from(0.33f32) + f64::from(self.rock.eval_at(at)).abs();
-        let dunes = f64::from(0.66f32) - f64::from(self.dunes.eval_at(at)).abs();
+        // The outer `f32r` on `rock`, `dunes`, `natural` and `sprawl_pyramids` is
+        // for their CONSUMERS (#535): the game hands them an f32, and an f64 sum
+        // here carried bits that moved `mix_pyramids` and the tile scores.
+        let rock = f32r(f64::from(0.33f32) + f64::from(self.rock.eval_at(at)).abs());
+        let dunes = f32r(f64::from(0.66f32) - f64::from(self.dunes.eval_at(at)).abs());
         let scrap_medium = f64::from(self.scrap_medium.eval_at(at));
 
         // 51/101 -> **101/101**, residual exactly 0. #273 predicted this would
@@ -199,7 +202,7 @@ impl FulgoraElevation {
         // before `wobble_mask` was narrowed and `natural` reads `basis`, which
         // was itself only 98/101 then. A field that improves without reaching 0
         // usually has another term upstream rather than a floor.
-        let natural = basis * 2.0 * self.size_rescale - f64::from(0.85f32);
+        let natural = f32r(f32r(basis * 2.0 * self.size_rescale) - f64::from(0.85f32));
 
         // Mesas take the pyramid relief scaled by an oil/rock term; sprawl cells
         // take it whole; every other class takes none of it. `sprawl` and `mesa`
@@ -216,7 +219,7 @@ impl FulgoraElevation {
             ) + f64::from((f64::from(0.05f32) * rock) as f32)) as f32,
         );
         let sprawl_pyramids =
-            cells.pyramids * (cells.sprawl + cells.mesa * min2(1.0, mesa_term.abs()));
+            f32r(cells.pyramids * (cells.sprawl + cells.mesa * min2(1.0, mesa_term.abs())));
 
         let vault_pyramids = max2(
             cells.vaults * cells.pyramids,
