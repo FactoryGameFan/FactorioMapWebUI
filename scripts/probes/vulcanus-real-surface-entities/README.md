@@ -31,9 +31,11 @@ with no login from `https://factorio.com/get-download/2.1.28/headless/linux64`.
   player gets.
 - `moved`: volcanism, geysers, calcite and tungsten moved and coal at size 0,
   over -2048..-1025 by -1536..-513, far from spawn.
+- `sliders`: all five controls at other values, tiles -512..511. No fixture.
 
-Two switches never write a fixture and need `FMW_OUT`:
+These never write a fixture, so they need `FMW_OUT`, as `sliders` does:
 
+- `FMW_MAP_SEED=<n>` uses another map seed.
 - `FMW_TILES=1` also writes every tile's name.
 - `FMW_NO_DEMOLISHERS=1` clears `territory_settings`, so no demolisher exists.
 
@@ -44,3 +46,8 @@ Two switches never write a fixture and need `FMW_OUT`:
   at (174, 338.5) and (174, 342.5) come out differently, not explained).
 - With demolishers, as on a player's map, the game has 8 fewer rocks and trees
   in the default window and 42 fewer in the moved one. Demolishers crush them.
+- **Another seed agrees.** At `FMW_MAP_SEED=987654321` with no demolishers, the
+  engine places all 29,663 entities of the default arm, and all 36,728 of the
+  `sliders` arm plus 2 trees beside coal that the game does not have. With
+  demolishers it is 29,646 matched, 5 missing and 17 extra, and 36,714, 1 and 16. Demolishers crush cliffs too, which changes the shape of the cliffs left
+  beside them.

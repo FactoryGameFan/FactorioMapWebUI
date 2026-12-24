@@ -29,7 +29,7 @@ import { compileEngine, instantiateEngine, type EngineExports } from "../src/noi
  * whose ignored test covers the whole 1024 windows.
  *
  * What still differs at High is demolishers: a real surface has them from the
- * start, and they crush a few rocks, which no view here models.
+ * start, and they crush a few rocks and cliffs, which no view here models.
  */
 const wasmPath = join(import.meta.dirname, "..", "src", "noise", "wasm", "engine.wasm");
 

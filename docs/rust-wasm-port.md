@@ -3609,8 +3609,16 @@ the same pixels at either accuracy.
 - **It is faster because the biomes are shared.** The tile program evaluated
   the biome chain eight extra times a tile, once per ore favorability. It now
   runs once (`VulcanusResources::eval_with`), bit for bit the same.
-- **What High still gets wrong** is the rocks demolishers crush, which are not
-  modelled, plus one pair of cliffs and a few tiles at the window's edge.
+- **What High still gets wrong** is mostly the rocks and cliffs demolishers
+  crush, which are not modelled, plus one pair of cliffs and a few tiles at the
+  window's edge.
+- **Another seed grades the same.** Map seed 987654321, never used while
+  building this, at default settings and with five other slider values, graded
+  with no change to the code. Wrong pixels, before / Fast / High: terrain
+  676 / 0 / 0 and 1,746 / 1 / 1; rocks 55,551 / 1,459 / 25 and
+  56,216 / 1,500 / 23; resources 1,433 / 720 / 0 and 3,207 / 752 / 1; cliffs
+  54,776 / 4,798 / 98 and 48,238 / 3,757 / 21; all 105,853 / 5,438 / 123 and
+  99,768 / 4,376 / 43.
 - **A one-chunk correction margin is not always enough.** 43 of the moved
   terrain's 45 are one worker-tile seam near (-1210, -1330): the whole window
   in one piece has 2 wrong. The old engine had the same 43.

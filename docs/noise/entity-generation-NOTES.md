@@ -872,14 +872,24 @@ least 1 to exist.
 | --- | --- | --- |
 | default | 27,197 / 2 / 1 | 27,189 / 2 / 9 |
 | moved | 38,634 / 0 / 0 | 38,592 / 0 / 42 |
+| seed 987654321, default | 29,663 / 0 / 0 | 29,646 / 5 / 17 |
+| seed 987654321, `sliders` | 36,728 / 0 / 2 | 36,714 / 1 / 16 |
 
-- The default arm's 2 missing and 1 extra are one pair of cliffs at
+The last two rows are an out-of-sample check: another map seed and slider
+values nothing here was built against, graded with no change to the code. They
+have no committed fixture; the probe's README has the commands.
+
+- The first row's 2 missing and 1 extra are one pair of cliffs at
   (174, 338.5) and (174, 342.5), beside calcite. Not explained.
-- **Demolishers** are the rest. A surface has them as soon as it is generated,
-  and they crush rocks and trees. With `territory_settings` cleared the game
-  has every one of the extras. They are not modelled.
-- **Tree removal by ores** (`tree_removal_probability`) is in the data and not
-  in the port: switching it on changed nothing in either capture.
+- **Demolishers** are what the second column adds. A surface has them as soon
+  as it is generated, and they crush chimneys, rocks, trees and cliffs. A cliff
+  beside a crushed one changes shape, which is the 5 and 1 missing at the
+  second seed. With `territory_settings` cleared the game has every one of
+  them. They are not modelled.
+- **Tree removal by ores** (`tree_removal_probability`, 0.8) is in the data and
+  not in the port. Switching it on changed nothing at the first seed. The 2
+  extra trees in the last row fit it: both stand at a chunk's edge beside coal
+  of the next chunk. No Vulcanus view draws trees.
 
 **Each rule was switched off on its own** in one 128-tile window
 (`vulcanus_replay_controls`): no crater rings costs 4 missing and 6 extra

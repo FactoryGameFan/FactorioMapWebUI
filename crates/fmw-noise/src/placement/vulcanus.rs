@@ -33,12 +33,12 @@
 //! - **Chimneys, rocks and trees** are dropped if their box meets a cliff, a
 //!   crater segment, or another chimney, rock or tree.
 //! - **Resources** collide only with each other. Each one also destroys the
-//!   cliffs and crater segments it reaches. The game's data also lets them
-//!   remove trees (`tree_removal_probability`), and that is left out: with it
-//!   on or off, both captures replayed the same.
+//!   cliffs and crater segments it reaches. They remove some trees too
+//!   (`tree_removal_probability`), which is left out: it left us 2 trees too
+//!   many in one of four captures.
 //! - **Demolishers are not modelled.** A real surface has them as soon as it
-//!   is generated, and they crush some rocks and trees: 8 of 27,197 entities in
-//!   the default capture, 42 of 38,634 in the moved one. With the territories
+//!   is generated, and they crush a few chimneys, rocks, trees and cliffs: 8 to
+//!   42 entities of the 27,000 to 39,000 in each of four captures. With them
 //!   switched off (`FMW_NO_DEMOLISHERS=1`) the game has every one of those.
 
 use super::generate::{

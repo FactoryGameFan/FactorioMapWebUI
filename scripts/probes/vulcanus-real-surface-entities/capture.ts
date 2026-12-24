@@ -17,6 +17,8 @@
  *   app's default window, tiles -512..511 on both axes.
  * - `moved`: five controls moved and a window far from spawn, so no value the
  *   default arm holds constant can hide.
+ * - `sliders`: five other control values, round spawn. For the out-of-sample
+ *   check at another `FMW_MAP_SEED`; it has no fixture.
  *
  * ## What it reads
  *
@@ -45,8 +47,11 @@ const INSTALL = {
 if (INSTALL.root === "") {
   throw new Error("set FMW_FACTORIO_2_1_28 to the 2.1.28 headless install's `factorio` folder");
 }
-const MAP_SEED = 123456;
-const SURFACE_SEED = 1249936247;
+/** The fixtures' map seed. Another one, for an out-of-sample check, needs FMW_OUT. */
+const FIXTURE_MAP_SEED = 123456;
+const MAP_SEED = Number(process.env.FMW_MAP_SEED ?? FIXTURE_MAP_SEED);
+/** The planet's own offset, crc32("vulcanus"), wrapped to 32 bits. */
+const SURFACE_SEED = (MAP_SEED + 1249812791) >>> 0;
 
 interface Lever {
   frequency: number;
@@ -84,6 +89,19 @@ const ARMS: Record<string, Arm> = {
     },
     about: "with five controls moved (see `controls`) and the window far from spawn",
   },
+  sliders: {
+    x0: -512,
+    y0: -512,
+    side: 1024,
+    controls: {
+      vulcanus_volcanism: { frequency: 0.5, size: 2, richness: 1 },
+      sulfuric_acid_geyser: { frequency: 0.5, size: 2, richness: 1 },
+      calcite: { frequency: 1.5, size: 0.5, richness: 1 },
+      tungsten_ore: { frequency: 0.5, size: 3, richness: 1 },
+      vulcanus_coal: { frequency: 3, size: 1.5, richness: 1 },
+    },
+    about: "with five controls moved (see `controls`) and the window round spawn",
+  },
 };
 const ARM = process.env.FMW_ARM ?? "default";
 const arm = ARMS[ARM];
@@ -92,8 +110,11 @@ if (arm === undefined) throw new Error(`FMW_ARM must be one of ${Object.keys(ARM
 const TILES = process.env.FMW_TILES === "1";
 /** The control: the same surface with no territories, so no demolishers. */
 const NO_DEMOLISHERS = process.env.FMW_NO_DEMOLISHERS === "1";
-if ((TILES || NO_DEMOLISHERS) && process.env.FMW_OUT === undefined) {
-  throw new Error("FMW_TILES and FMW_NO_DEMOLISHERS need FMW_OUT, so no fixture is overwritten");
+const NO_FIXTURE = TILES || NO_DEMOLISHERS || ARM === "sliders" || MAP_SEED !== FIXTURE_MAP_SEED;
+if (NO_FIXTURE && process.env.FMW_OUT === undefined) {
+  throw new Error(
+    "FMW_TILES, FMW_NO_DEMOLISHERS, FMW_MAP_SEED and the sliders arm need FMW_OUT, so no fixture is written",
+  );
 }
 const OUT =
   process.env.FMW_OUT ??
