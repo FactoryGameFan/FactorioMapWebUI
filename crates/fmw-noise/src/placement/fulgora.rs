@@ -188,9 +188,7 @@ impl TileInputs {
             f32r(r.tile_ruin_conduit * 2.0),
             f32r(r.tile_ruin_machinery * 3.0),
         ]);
-        // `fulgora_rock` is an f32 in the game; the elevation chain hands on the
-        // unrounded sum (#535).
-        let rock_noise = f32r(e.rock);
+        let rock_noise = e.rock;
         let vaults = f.cells.vaults_and_starting_vault;
         let mesa = f.cells.mesa;
 

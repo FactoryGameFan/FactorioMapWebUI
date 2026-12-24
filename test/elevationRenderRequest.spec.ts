@@ -682,7 +682,7 @@ describe("fulgora scrap is gated on the view", () => {
     expect(scrapPixels("resources")).toBe(185);
     // In `all`, half-transparent ruins lie over 126 of those 185, so count the
     // pixels scrap changes. Confirmed to discriminate by planting the break:
-    // comparing the image with itself fails at "expected 0 to be greater".
+    // drawing both at size 1 fails at "expected 0 to be greater than 100".
     const all = fulgoraImage("all");
     const none = fulgoraImage("all", { fulgoraScrapControls: { frequency: 1, size: 0 } });
     let changed = 0;

@@ -134,6 +134,8 @@ POISONED_TESTS=(
   fixtures::reproduces_the_fulgora_shared_layer_at_every_island_frequency
   fixtures::reproduces_the_fulgora_cell_classification_at_every_captured_position
   fixtures::reproduces_the_fulgora_elevation_chain_at_every_captured_position
+  # The same chain with both islands sliders moved (#535).
+  fixtures::reproduces_the_fulgora_elevation_chain_with_both_island_sliders_moved
   fixtures::reproduces_the_games_starting_spot_at_angle_at_every_case
   fixtures::typing_the_dunes_constant_f32_reaches_exactly_zero_residual
   fixtures::puts_fulgora_land_and_ocean_where_the_game_puts_them

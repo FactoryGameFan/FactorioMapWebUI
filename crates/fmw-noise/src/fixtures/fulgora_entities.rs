@@ -338,9 +338,7 @@ fn the_fulgora_table_is_the_games_own() {
 /// Eleven probabilities and the cliffiness against `calculate_tile_properties`:
 /// how many of each capture's positions are exact, and how many are above 0.
 ///
-/// The one scrap miss is negative in the game and clamped to 0 here. The
-/// rock's come from `fulgora_mix_oil`, which the elevation chain still hands on
-/// a few bits off at some positions (#535).
+/// The one scrap miss is negative in the game and clamped to 0 here.
 #[test]
 fn fulgora_entity_fields_match_the_game() {
     for (path, exact, above_zero) in [
@@ -351,7 +349,7 @@ fn fulgora_entity_fields_match_the_game() {
         ),
         (
             MOVED,
-            [471, 471, 471, 471, 471, 471, 471, 471, 471, 470, 464, 471],
+            [471, 471, 471, 471, 471, 471, 471, 471, 471, 470, 471, 471],
             [33, 7, 16, 53, 83, 129, 190, 325, 385, 71, 32, 375],
         ),
     ] {
