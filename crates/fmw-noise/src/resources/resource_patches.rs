@@ -171,22 +171,53 @@ impl ResourcePatches {
     pub fn richness(&self, x: f64, y: f64) -> f64 {
         match self {
             Self::RegularOnly(regular) => regular.richness(x, y),
+            Self::Combined { levers, .. } => {
+                if levers.size <= 0.0 {
+                    return 0.0;
+                }
+                self.richness_of(self.field(x, y), x, y)
+            }
+        }
+    }
+
+    /// [`Self::richness`] where the field is `field` and `size` is above 0.
+    fn richness_of(&self, field: f64, x: f64, y: f64) -> f64 {
+        match self {
+            Self::RegularOnly(regular) => regular.richness_of(field, x, y),
             Self::Combined {
                 params,
                 levers,
                 spawn,
                 ..
             } => {
-                if levers.size <= 0.0 {
-                    return 0.0;
-                }
                 let distance = f64::from(distance_from_nearest_point(x, y, spawn, f64::INFINITY));
                 // `post * var(richness) * field * distance_factor`, left to
                 // right, every product in f32.
                 let multiplier = f32r(params.richness_post_multiplier * f32r(levers.richness));
-                f32r(f32r(multiplier * self.field(x, y)) * richness_distance_factor(distance))
+                f32r(f32r(multiplier * field) * richness_distance_factor(distance))
             }
         }
+    }
+
+    /// Whether a real map holds this ore at `(x, y)`, as far as a view with no
+    /// roll can say: the probability is at least 0.5 and the amount, which is
+    /// `floor(richness)`, is at least 1. The game creates nothing for an
+    /// amount of 0 (#632).
+    ///
+    /// The field is evaluated once for both, and the richness is only worked
+    /// out where the probability already passed.
+    #[must_use]
+    pub fn drawn(&self, x: f64, y: f64) -> bool {
+        let levers = match self {
+            Self::RegularOnly(regular) => regular.levers(),
+            Self::Combined { levers, .. } => *levers,
+        };
+        if levers.size <= 0.0 {
+            return false;
+        }
+        // At 0.5 the probability's clamp changes nothing.
+        let field = self.field(x, y);
+        field >= 0.5 && self.richness_of(field, x, y) >= 1.0
     }
 
     /// The field over the box `[x0, x1] x [y0, y1]` (a chunk's tiles): its

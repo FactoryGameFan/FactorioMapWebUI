@@ -4,7 +4,19 @@
 //! At a world tile, which resource patch (if any) is drawn. The game places
 //! resources in autoplace `order` sequence and a later patch overwrites an
 //! earlier one where they overlap; the preview mirrors that by letting the
-//! FIRST resource in order priority whose `probability >= 0.5` win.
+//! FIRST resource in order priority that a real map would hold there win:
+//! `probability >= 0.5` and an amount, `floor(richness)`, of at least 1
+//! ([`ResourcePatches::drawn`]).
+//!
+//! **An ore with no amount gives the tile to the next one** (#632). The game
+//! creates nothing for an amount of 0. Where two ores saturate on one tile it
+//! breaks the tie by the higher richness, so an ore with less than 1 loses to
+//! any that has more, and the tile is empty only when none of them has 1.
+//! Measured on a real surface (`scripts/probes/nauvis-ore-richness`).
+//!
+//! **Where both ores have an amount, this resolver still differs from the
+//! game**: it keeps the first in order, and the game keeps the richer one. The
+//! view at one tile per pixel ([`crate::placement::nauvis`]) follows the game.
 //!
 //! Priority is autoplace `order` (`"b"` before `"c"`), then `patch_set_index`
 //! within an order. All six resources share one candidate stream partitioned by
@@ -165,7 +177,7 @@ impl ResourceResolver {
     #[must_use]
     pub fn resolve(&self, x: f64, y: f64) -> Option<&'static ResourceParams> {
         for (params, patches) in &self.fields {
-            if patches.probability(x, y) >= 0.5 {
+            if patches.drawn(x, y) {
                 return Some(params);
             }
         }
@@ -345,7 +357,9 @@ mod tests {
             let present: Vec<&ResourceParams> = r
                 .fields
                 .iter()
-                .filter(|(_, patches)| patches.probability(x, y) >= 0.5)
+                .filter(|(_, patches)| {
+                    patches.probability(x, y) >= 0.5 && patches.richness(x, y) >= 1.0
+                })
                 .map(|(p, _)| *p)
                 .collect();
             let expected = pick_winner(&present).map(|p| p.name);
@@ -358,5 +372,47 @@ mod tests {
             found > 0,
             "no resource was resolved anywhere, so this is vacuous"
         );
+    }
+
+    /// The game creates no ore whose `floor(richness)` is 0 (#632). At
+    /// (81, -17) iron passes the probability on the default map with a
+    /// richness below 1 and a real surface holds nothing there. At (8, 73), in
+    /// the `mixed-overlap` arm of `oracle-nauvis-ore-richness`, coal has no
+    /// amount and stone after it does, and the game has stone.
+    #[test]
+    fn an_ore_with_no_amount_is_not_drawn_and_the_next_one_is() {
+        let r = ResourceResolver::new(&ResourceResolverCtx::defaults(123_456));
+        let iron = r.patches("iron-ore").expect("iron is held");
+        assert!(iron.probability(81.0, -17.0) >= 0.5);
+        let richness = iron.richness(81.0, -17.0);
+        assert!(richness > 0.0 && richness < 1.0, "{richness}");
+        assert_eq!(r.resolve(81.0, -17.0).map(|p| p.name), None);
+
+        let mut ctx = ResourceResolverCtx::defaults(123_456);
+        for (name, richness) in [
+            ("iron-ore", 1.0 / 6.0),
+            ("copper-ore", 6.0),
+            ("coal", 1.0 / 6.0),
+            ("stone", 6.0),
+            ("uranium-ore", 6.0),
+        ] {
+            ctx.controls.insert(
+                name.to_string(),
+                ResourceControlLevers {
+                    frequency: 6.0,
+                    size: 6.0,
+                    richness,
+                },
+            );
+        }
+        let r = ResourceResolver::new(&ctx);
+        let held: Vec<(&str, bool)> = r
+            .fields
+            .iter()
+            .filter(|(_, f)| f.probability(8.0, 73.0) >= 0.5)
+            .map(|(p, f)| (p.name, f.richness(8.0, 73.0) >= 1.0))
+            .collect();
+        assert_eq!(held, [("coal", false), ("stone", true)]);
+        assert_eq!(r.resolve(8.0, 73.0).map(|p| p.name), Some("stone"));
     }
 }

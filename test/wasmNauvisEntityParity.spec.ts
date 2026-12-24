@@ -10,6 +10,7 @@ import treesArm from "./fixtures/oracle-nauvis-real-surface-trees.seed123456.jso
 import defaultArm from "./fixtures/oracle-nauvis-real-surface-entities-default.seed123456.json";
 import enemiesArm from "./fixtures/oracle-nauvis-real-surface-enemies.seed123456.json";
 import resourcesArm from "./fixtures/oracle-nauvis-real-surface-resources.seed123456.json";
+import oreRichness from "./fixtures/oracle-nauvis-ore-richness.seed123456.json";
 import oilArm from "./fixtures/oracle-nauvis-real-surface-oil.seed123456.json";
 import { planTiles, stitchTiles, type ImageBox } from "../src/noise/preview/tiling";
 import {
@@ -19,6 +20,7 @@ import {
   type EngineExports,
 } from "../src/noise/wasm/engine";
 import type { NauvisRenderRequest } from "../src/noise/wasm/request";
+import { RESOURCE_CATALOG } from "../src/noise/resources/resourceCatalog";
 
 /**
  * **Tier 3 for Nauvis's rocks and trees (#16), against a REAL surface.**
@@ -488,6 +490,131 @@ describe("Nauvis resources against a real surface", () => {
     const terrain = await render({ ...RESOURCES_WINDOW, view: "terrain" });
     expect(differing(terrain, await render({ ...TREES_WINDOW, view: "resources" }))).toBe(0);
   }, 300000);
+});
+
+/** The zoomed-out ore grade's frozen counts; see the test that reads them. */
+const ORE_TILES = {
+  // 1 extra without the rule.
+  default: [0, 0, 0, 1645],
+  // 9 extra without the rule.
+  poor: [0, 0, 0, 1637],
+  // 42 extra without the rule, and 3 poor ores over a richer one.
+  "poor-overlap": [0, 0, 903, 15372],
+  // 29 extra without the rule, and 2 poor ores over a richer one.
+  "mixed-overlap": [0, 0, 1297, 14991],
+  // 1,646 extra without the rule: every ore tile.
+  zero: [0, 0, 0, 0],
+} as const;
+
+/**
+ * The zoomed-out ore pass against real surfaces at five sets of resource
+ * sliders (`scripts/probes/nauvis-ore-richness`, #632): an ore whose
+ * `floor(richness)` is 0 is not on the map, so it is not drawn.
+ *
+ * Every tile of the window is graded: at 4 tiles per pixel, one render from
+ * each of the 16 origins that a pixel's tile can have.
+ */
+describe("the zoomed-out Nauvis ores against a real surface", () => {
+  const { window, names } = oreRichness;
+  const STEP = 4;
+  type ArmName = keyof typeof oreRichness.arms;
+
+  const request = (arm: ArmName, ox: number, oy: number): NauvisRenderRequest => {
+    const levers = oreRichness.arms[arm].levers;
+    return {
+      ...RESOURCES_WINDOW,
+      width: window.width / STEP,
+      height: window.height / STEP,
+      originX: window.x0 + ox,
+      originY: window.y0 + oy,
+      tilesPerPixel: STEP,
+      resourceLevers: RESOURCE_CATALOG.map((entry) => {
+        const l = levers[entry.controlName as keyof typeof levers];
+        // Oil rolls and paints a 3 by 3 mark, so it cannot be graded by tile.
+        const size = entry.name === "crude-oil" ? 0 : l.size;
+        return [l.frequency, size, l.richness] as const;
+      }),
+    };
+  };
+
+  /** The ore we draw on each tile, as an index into `names`, or "." for none. */
+  async function drawn(arm: ArmName): Promise<string[][]> {
+    const colours = names.map((n) => RESOURCE_CATALOG.find((r) => r.name === n)!.mapColor);
+    const rows = Array.from({ length: window.height }, () => Array<string>(window.width).fill("."));
+    for (let oy = 0; oy < STEP; oy++) {
+      for (let ox = 0; ox < STEP; ox++) {
+        const req = request(arm, ox, oy);
+        const terrain = await render({ ...req, view: "terrain" });
+        const ours = await render({ ...req, view: "resources" });
+        for (let i = 0; i < ours.length; i += 4) {
+          if ([0, 1, 2].every((k) => ours[i + k] === terrain[i + k])) continue;
+          const c = colours.findIndex((rgb) => rgb.every((v, k) => v === ours[i + k]));
+          const px = i / 4;
+          const y = Math.floor(px / req.width) * STEP + oy;
+          rows[y]![(px % req.width) * STEP + ox] = String(c);
+        }
+      }
+    }
+    return rows;
+  }
+
+  /**
+   * Per arm: [ore we draw where the game has none, ore we miss, tiles where the
+   * two hold different ores, tiles where both hold the same one].
+   *
+   * Each arm's comment in `ORE_TILES` says what the counts are without the
+   * richness rule. The third number is a different gap: where two ores overlap and both have an
+   * amount, this pass draws the first in order and the game keeps the richer.
+   */
+  it.each([
+    ["default", ORE_TILES.default],
+    ["poor", ORE_TILES.poor],
+    ["poor-overlap", ORE_TILES["poor-overlap"]],
+    ["mixed-overlap", ORE_TILES["mixed-overlap"]],
+    ["zero", ORE_TILES.zero],
+  ] as const)(
+    "draws no ore without an amount on the %s arm",
+    async (arm, want) => {
+      expect(oreRichness.buildLine).toContain("Version: 2.1.28 ");
+      expect(oreRichness.mapSeed).toBe(SEED0);
+      const ours = await drawn(arm);
+      const got = [0, 0, 0, 0];
+      oreRichness.arms[arm].rows.forEach((row, y) => {
+        row.split("").forEach((game, x) => {
+          const mine = ours[y]![x]!;
+          if (mine === game) got[3] += game === "." ? 0 : 1;
+          else got[game === "." ? 0 : mine === "." ? 1 : 2]! += 1;
+        });
+      });
+      expect(got).toEqual(want);
+    },
+    120000,
+  );
+
+  it("draws no ore and no well with every richness at 0, as the game places none", async () => {
+    expect(oreRichness.arms.zero.census).toEqual({});
+    const zoomed = {
+      ...RESOURCES_WINDOW,
+      width: SIDE / 2,
+      height: SIDE / 2,
+      tilesPerPixel: 2,
+    } as const;
+    const terrain = await render({ ...zoomed, view: "terrain" });
+    // Non-vacuity: at the default richness the window holds ores and wells.
+    const oil = RESOURCE_CATALOG.find((r) => r.name === "crude-oil")!.mapColor;
+    const normal = await render({ ...zoomed, view: "resources" });
+    let oilPx = 0;
+    for (let i = 0; i < normal.length; i += 4) {
+      if (oil.every((v, k) => normal[i + k] === v)) oilPx++;
+    }
+    expect(oilPx).toBe(27);
+    const none = await render({
+      ...zoomed,
+      view: "resources",
+      resourceLevers: RESOURCE_CATALOG.map(() => [1, 1, 0] as const),
+    });
+    expect(differing(terrain, none)).toBe(0);
+  }, 120000);
 });
 
 /** Pixels where the default map's trees differ from ours: the ores' roll. */

@@ -2245,7 +2245,8 @@ resources (2,258 coal, 2,050 copper, 3,136 iron, 1,442 stone, 318 uranium,
 window of #584's six with the most oil, it places all 48,749 entities, 12,534
 resources and 26 wells among them, exactly. Before, the `resources` view
 painted every tile whose probability reached 0.5 and rolled a salted roll
-for oil that placed 1 of 87 wells. At other zooms it still does.
+for oil that placed 1 of 87 wells. At other zooms it still does, except that
+it leaves out an ore with no amount ("Ores with no amount, zoomed out" below).
 
 **The fixtures** are `oracle-nauvis-real-surface-resources.seed123456.json`
 (`FMW_ARM=resources`: every control at its default but the cliffs) and
@@ -2416,6 +2417,52 @@ cliffs off, the `all` view is 67 px off.
 
 **The module** is 607,818 bytes against `main`'s 593,211 (+14,607): the
 resource fields in the generator, the chunk batch and the tree removal.
+
+### Ores with no amount, zoomed out (#632)
+
+The amount of an ore is `floor(richness)`, and the game creates nothing for an
+amount of 0. The view at one tile per pixel had this rule from the start. The
+zoomed-out pass (`ResourceResolver`) painted wherever the probability reached
+0.5, so it drew ore the game leaves out. Now it also asks for a richness of at
+least 1 (`ResourcePatches::drawn`), and crude oil's roll does the same.
+
+**What the game does with the tile.** Of the ores at the highest probability it
+keeps the richest one, and places it if its amount is at least 1. So an ore with
+no amount gives way to one that has some, and the tile is empty only when none
+does. The pass gets the same result by trying the next ore in order.
+
+Graded on real surfaces at 2.1.28 (`scripts/probes/nauvis-ore-richness`), every
+tile of -512..511, each drawn as a zoomed-out pixel. The counts are the same at
+2, 4 and 8 tiles per pixel:
+
+| sliders (frequency, size, richness)              | ore tiles in the game | drawn but not there, before | after |
+| ------------------------------------------------ | --------------------: | --------------------------: | ----: |
+| default                                          |                 9,204 |                           1 |     0 |
+| richness 1/6                                     |                 9,185 |                          20 |     0 |
+| 6, 6, 1/6                                        |               120,491 |                         113 |    23 |
+| 6, 6, 6, but iron and coal at richness 1/6       |               120,532 |                          72 |    23 |
+| richness 0 (an imported string; no slider has it) |                    0 |                       9,205 |     0 |
+
+No ore of the game is missing on any row, before or after. The 23 left are
+shore tiles that tile correction turns to water, which no zoomed-out view runs.
+
+**Still open: two ores that both have an amount.** The game keeps the richer;
+this pass keeps the first in autoplace order. That is 0 tiles on the default
+patches, and 2,231 and 2,870 tiles on the two overlap rows (about 2% of the
+ore). The view at one tile per pixel has the game's tie-break.
+
+**Other planets.** Gleba's stone has the rule inside its probability. By the
+Lua's formulas, Aquilo's wells and Fulgora's scrap can only fall below a richness
+of 1 where their probability is about 1% or less, while the richness slider is
+above 0; neither was captured for this. Vulcanus's three ores have the same gap in principle, at every
+zoom, and the engine is not sent their richness. Worked out from the port's
+fields and the Lua's formula, not from a capture: 0 of 11,548 ore tiles over
+-512..511 at the defaults, 1 at richness 1/6, and 41 of 75,744 at frequency 6,
+size 6 and richness 1/6, all in the starting area.
+
+`test/wasmNauvisEntityParity.spec.ts` ("the zoomed-out Nauvis ores against a
+real surface") grades the 256 window -128..127 at 4 tiles per pixel. With the
+module from before the rule, all six of its tests fail.
 
 ### Nauvis cliffs against a real surface (#16, slice 4)
 
