@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::cliffs::catalog::{cliff_orientation_for_code, CHUNK_CELLS};
 use crate::cliffs::collision::{
-    box_collide, placed_box, rotation_word, FixedBox, RotationWord, NO_ROTATION,
+    box_collide, get_aabb, placed_box, rotation_word, FixedBox, RotationWord, NO_ROTATION,
 };
 use crate::cliffs::connections::{
     cell_centre, cell_index, connected_sides, destroy_end_checked, force_destroy_checked,
@@ -387,15 +387,24 @@ impl LiveCliffs {
     /// of an entity it shares a layer with.
     #[must_use]
     pub fn meets(&self, b: [i64; 4]) -> bool {
-        if !self.rules.block {
-            return false;
-        }
         #[allow(clippy::cast_possible_truncation)]
         let eb: FixedBox = [b[0] as i32, b[1] as i32, b[2] as i32, b[3] as i32];
-        self.near(b).into_iter().any(|(_, c)| {
-            let (cb, rot) = c.oriented();
-            box_collide(&cb, rot, &eb, NO_ROTATION)
-        })
+        self.meets_within(b, &eb, NO_ROTATION)
+    }
+
+    /// [`Self::meets`] for an oriented box: a segment of Vulcanus's crater
+    /// rings (`placement::vulcanus`).
+    #[must_use]
+    pub fn meets_oriented(&self, b: &FixedBox, rotation: RotationWord) -> bool {
+        self.meets_within(get_aabb(b, rotation).map(i64::from), b, rotation)
+    }
+
+    fn meets_within(&self, aabb: [i64; 4], b: &FixedBox, rotation: RotationWord) -> bool {
+        self.rules.block
+            && self.near(aabb).into_iter().any(|(_, c)| {
+                let (cb, rot) = c.oriented();
+                box_collide(&cb, rot, b, rotation)
+            })
     }
 
     /// A resource with collision box `bounds` (1/256 tile) was placed:
@@ -440,7 +449,6 @@ fn meets_at(k: (i64, i64), orientation: u8, entity_meets: &mut EntityMeets<'_>) 
 mod tests {
     use super::*;
     use crate::cliffs::catalog::CLIFF_ORIENTATION_NAMES;
-    use crate::cliffs::collision::get_aabb;
 
     /// The footprint table is the oriented boxes' AABBs at the reference
     /// cell (2, 2.5), so it describes the real geometry there.

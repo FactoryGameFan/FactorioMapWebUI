@@ -777,6 +777,10 @@ and did not close, so each still has to be applied and re-scored one at a time.
   that starts at the chunk's first draw cannot line up with it. See
   `docs/noise/entity-generation-NOTES.md`.
 
+  **Confirmed 2026-12-24 (#22):** in the game's own order and stream every
+  geyser of two real surfaces matches. See "Vulcanus: the entities a real
+  surface has" below.
+
   It is close to free. Timed against `main` in turn, all 27 view and window
   pairs came in between 0.99x and 1.02x, each within a 3% spread.
 
@@ -1396,8 +1400,7 @@ windows of `oracle-gleba-cliff-controls.json`
 `gleba_cliff_arms_whole_window` (ignored) scores whole windows by hand.
 
 Because entities can now remove cliffs, the `cliffs` view and the tower
-finder place every entity. Vulcanus's cliff overlay has no apply step, so
-neither rule reaches it.
+finder place every entity. So does Vulcanus's at one tile per pixel (#22).
 
 What it costs, one 256-pixel tile through the module in Node on hammond, High,
 best of 5 runs interleaved with the old module:
@@ -3576,10 +3579,10 @@ size; see "The tile plan follows the pool" below.
 chrome-devtools-mcp the same tile took 8.5 s instead of 4.2 s, because V8 runs
 WebAssembly in its debug tier while a debugger is attached.
 
-**Not modelled.** Entity placement on a real surface runs after correction, so
-the rock lists that name hot and cold ground tiles may see corrected tiles. The
-overlays still read the raw argmax; their cliff and lava tests only ask lava or
-not, which correction never changes.
+**The zoomed-out overlays** still read the raw argmax; their cliff and lava
+tests only ask lava or not, which correction never changes. At one tile per
+pixel the entities read the corrected tiles (see "Vulcanus: the entities a real
+surface has" below).
 
 **Tier 3** is the real-surface block of `test/wasmVulcanusRenderParity.spec.ts`
 (1 pixel, at (-127, 95); the PNG window differs from the render at 1,815 pixels,
@@ -3592,6 +3595,60 @@ check 1,815 to 1,808), and no margin (1 to 72 pixels, and the 128-pixel tiled
 render no longer stitches). In tier 1: poison on the argmax (1 to 64,368 by
 name), and the `-each` capture corrected in columns order instead of its own
 row order (0 to non-zero).
+
+### Vulcanus: the entities a real surface has (#22, 2026-12-24)
+
+At one tile per pixel on a whole-tile origin, the `rocks`, `resources`, `cliffs`
+and `all` views now draw what the game's own per-chunk generator places
+(`VulcanusRealSurface` in `render.rs`, `placement/vulcanus.rs`), as Nauvis,
+Gleba and Aquilo do. Before, rocks and geysers came from a salted roll with the
+right density and the wrong places: 477 of the game's 4,721 rocks and 4 of its
+78 geysers were on the right tile. Now every one is. The rules and the replay
+counts are in `docs/noise/entity-generation-NOTES.md`, "Vulcanus (2026-12-24)".
+
+Crater rings, chimneys and trees are placed, since they share the stream and
+block the rocks, but no view draws them. A zoomed-out render keeps the old
+overlays.
+
+**The terrain moved with it.** `vulcanus_metal_tile` is tungsten's probability,
+so on the chunk grid it now holds the ore's own `random_penalty` draw. Terrain
+wrong in the default window: 535 to 3 of 1,048,576.
+
+Wrong pixels against two 2.1.28 real surfaces (1024 x 1024, seed 123456), and the
+time for the app's 15 worker tiles run one after another on one thread in Node
+on hammond, one run each. `moved` has five sliders changed. The old engine gave
+the same pixels at either accuracy.
+
+| view | default: before | Fast | High | moved: before | Fast | High | time: before | Fast | High |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| terrain | 535 | 3 | 3 | 1,496 | 45 | 45 | 31.7 s | 13.3 s | 13.2 s |
+| rocks | 49,072 | 1,636 | 34 | 56,731 | 2,018 | 103 | 35.4 s | 8.7 s | 18.9 s |
+| resources | 1,608 | 971 | 3 | 6,023 | 980 | 2 | 41.1 s | 8.7 s | 18.9 s |
+| cliffs | 46,708 | 4,283 | 14 | 74,951 | 5,505 | 2 | 34.6 s | 8.7 s | 19.0 s |
+| all | 92,816 | 4,870 | 44 | 127,771 | 6,375 | 103 | 47.1 s | 8.7 s | 19.0 s |
+
+- **Most of the old cliff count is paint, not position.** The old overlay drew
+  each cliff as a 4 x 4 block; the new one fills its collision box, as the
+  game's map does.
+- **It is faster because the biomes are shared.** The tile program evaluated
+  the biome chain eight extra times a tile, once per ore favorability. It now
+  runs once (`VulcanusResources::eval_with`), bit for bit the same.
+- **What High still gets wrong** is mostly the rocks and cliffs demolishers
+  crush, which are not modelled, plus one pair of cliffs and a few tiles at the
+  window's edge.
+- **Another seed grades the same.** Map seed 987654321, never used while
+  building this, at default settings and with five other slider values, graded
+  with no change to the code. Wrong pixels, before / Fast / High: terrain
+  676 / 0 / 0 and 1,746 / 1 / 1; rocks 55,551 / 1,459 / 25 and
+  56,216 / 1,500 / 23; resources 1,433 / 720 / 0 and 3,207 / 752 / 1; cliffs
+  54,776 / 4,798 / 98 and 48,238 / 3,757 / 21; all 105,853 / 5,438 / 123 and
+  99,768 / 4,376 / 43.
+- **A one-chunk correction margin is not always enough.** 43 of the moved
+  terrain's 45 are one worker-tile seam near (-1210, -1330): the whole window
+  in one piece has 2 wrong. The old engine had the same 43.
+
+`test/wasmVulcanusEntityParity.spec.ts` freezes a 512 window of each capture at
+both accuracies.
 
 ### Vulcanus's three tile gates against the game's data (#369)
 
@@ -3908,7 +3965,8 @@ dropdown, the note and the watcher share). The stored preference is kept when
 the control is hidden.
 
 **Only the real-surface entity paths read it**: Gleba's `trees`, `resources`,
-`cliffs`, `enemies` and `all`, Aquilo's `resources`, `rocks` and `all`, and
+`cliffs`, `enemies` and `all`, Aquilo's `resources`, `rocks` and `all`,
+Vulcanus's `resources`, `cliffs`, `rocks` and `all` (#22), and
 Nauvis's `trees`, `cliffs`, `resources`, `rocks`, `enemies` and `all` (#16 slices 1 to 4), at one tile per pixel (`RealSurfaceReach` in `crates/fmw-wasm/src/render.rs`).
 Terrain and every other view draw the same pixels at either setting; the
 parity specs check terrain is byte-identical.
@@ -3945,6 +4003,9 @@ still 10, 3 and 7 pixels:
 | Nauvis `all`, resources arm    |     390 |      67 |
 | Nauvis `resources`, oil arm    |       7 |       0 |
 | Nauvis `all`, oil arm          |   1,075 |       0 |
+
+Vulcanus's are counted on the app's own 15 worker tiles, seams included, so they
+are in "Vulcanus: the entities a real surface has" above and not in this table.
 
 And the seams: cut into the app's tiles, a Fast render no longer stitches to
 the whole Fast render. Gleba's sixteen 256-pixel tiles differ from it at

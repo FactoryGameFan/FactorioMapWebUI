@@ -1142,7 +1142,7 @@ describe("ElevationPreviewPanel", () => {
 
     it.each([
       ["nauvis", true],
-      ["vulcanus", false],
+      ["vulcanus", true],
       ["fulgora", false],
       ["gleba", true],
       ["aquilo", true],
@@ -1188,10 +1188,10 @@ describe("ElevationPreviewPanel", () => {
       ["aquilo", "rocks", true],
       ["aquilo", "all", true],
       ["vulcanus", "terrain", false],
-      ["vulcanus", "resources", false],
-      ["vulcanus", "cliffs", false],
-      ["vulcanus", "rocks", false],
-      ["vulcanus", "all", false],
+      ["vulcanus", "resources", true],
+      ["vulcanus", "cliffs", true],
+      ["vulcanus", "rocks", true],
+      ["vulcanus", "all", true],
       ["fulgora", "terrain", false],
       ["fulgora", "all", false],
     ] as const)(

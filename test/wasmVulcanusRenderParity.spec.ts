@@ -167,8 +167,11 @@ const DIFFERING_PX = 39950;
  * 10,636 -> 50,383 on 2026-11-26 with tile correction, which adds its own
  * 39,950 pixels on top of the ore halo's 10,636, less 203 where the two
  * overlap.
+ *
+ * 50,383 -> 50,094 on 2026-12-24 (#22): the ground at a tungsten patch's edge
+ * now reads the ore's own penalty draw, so the halo is a little smaller.
  */
-const DIFFERING_PX_AT_DEFAULT_LEVERS = 50383;
+const DIFFERING_PX_AT_DEFAULT_LEVERS = 50094;
 
 /** The capture's own setting: `--map-gen-settings` with each of these at size 0. */
 const ORE_LEVERS_OFF: VulcanusResourceControls = {
@@ -190,8 +193,12 @@ const ORE_LEVERS_OFF: VulcanusResourceControls = {
  * cliff over a tungsten patch that the engine's removal geometry takes out.
  * That window's terrain, resource and rock renders did not move, and the
  * composite count below held, because the ore now shows where the cliff was.
+ *
+ * `square at origin`, the one window at one tile per pixel, went 640 -> 419 on
+ * 2026-12-24 (#22): a cliff there is now painted over its own box, not a 4 x 4
+ * block. `wasmVulcanusEntityParity.spec.ts` grades that against a real surface.
  */
-const CLIFF_PIXELS_PER_WINDOW = [640, 572, 1378, 48];
+const CLIFF_PIXELS_PER_WINDOW = [419, 572, 1378, 48];
 
 /**
  * Rock pixels the overlay paints over terrain, per window, in `WINDOWS` order.
@@ -199,8 +206,11 @@ const CLIFF_PIXELS_PER_WINDOW = [640, 572, 1378, 48];
  * Frozen for the same reason the cliff counts are. Unlike the resource overlay
  * below, rocks are dense enough that every one of the four windows carries
  * them, so this list needs no window set of its own.
+ *
+ * `square at origin` went 510 -> 431 on 2026-12-24 (#22), when the rocks at
+ * one tile per pixel started coming from the game's own generator.
  */
-const ROCK_PIXELS_PER_WINDOW = [510, 54, 106, 96];
+const ROCK_PIXELS_PER_WINDOW = [431, 54, 106, 96];
 
 /**
  * Overlay pixels the `all` composite paints over terrain, per window.
@@ -208,8 +218,10 @@ const ROCK_PIXELS_PER_WINDOW = [510, 54, 106, 96];
  * Larger than the rock and cliff counts added together in the windows where an
  * overlay covers another's pixels - which is the point of asserting it
  * separately rather than deriving it.
+ *
+ * `square at origin` went 1041 -> 839 on 2026-12-24 with the two above (#22).
  */
-const ALL_PIXELS_PER_WINDOW = [1041, 620, 1435, 124];
+const ALL_PIXELS_PER_WINDOW = [839, 620, 1435, 124];
 
 let compiled: WebAssembly.Module | undefined;
 async function engine() {
@@ -559,6 +571,11 @@ describe("the WASM engine renders the Vulcanus resource overlay to its frozen by
    * (160, -95), which had been sampled at y = -94.75; the four left are
    * exactly two whole tiles' worth in that row.
    *
+   * The coal patch went 2586 -> 2585 on 2026-12-24 (#22), when the ores at one
+   * tile per pixel started coming from the game's own generator. That window is
+   * inside the real surface `vulcanus_entities_whole_windows` replays, where
+   * every coal tile matches.
+   *
    * Frozen exact counts rather than "more than zero", for the reason every
    * count in this port is frozen: a bound wide enough to be safe is wide enough
    * to swallow a whole patch. The zeros are real and are what makes the table
@@ -567,7 +584,7 @@ describe("the WASM engine renders the Vulcanus resource overlay to its frozen by
    * everywhere.
    */
   const ORE_PIXELS = [
-    [0, 0, 2586, 0],
+    [0, 0, 2585, 0],
     [0, 0, 1210, 0],
     [47, 0, 0, 0],
     [0, 4, 0, 0],

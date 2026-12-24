@@ -67,10 +67,10 @@ export const PLANET_CAPABILITIES: Readonly<Record<Planet, PlanetCapability>> = {
  * The views that read the Fast / High accuracy setting, per planet. The engine
  * reads `req.accuracy` only on the real-surface entity paths in
  * `crates/fmw-wasm/src/render.rs`: Aquilo's `render_aquilo_entities`, Gleba's
- * `render_gleba_entities` and Nauvis's `NauvisRealSurface`. Terrain and
- * elevation never read it, and Vulcanus and Fulgora have no such path. On
- * Nauvis every entity view reads it, `cliffs` included since #16's slice 4,
- * on every map type (#486).
+ * `render_gleba_entities`, Nauvis's `NauvisRealSurface` and Vulcanus's
+ * `VulcanusRealSurface`. Terrain and elevation never read it, and Fulgora has
+ * no such path. On Nauvis every entity view reads it, `cliffs` included since
+ * #16's slice 4, on every map type (#486).
  *
  * This is the ONE definition: the panel's dropdown, its note and its
  * re-render watcher all read it through `viewReadsAccuracy`, so they cannot
@@ -78,7 +78,7 @@ export const PLANET_CAPABILITIES: Readonly<Record<Planet, PlanetCapability>> = {
  */
 export const ACCURACY_VIEWS: Readonly<Record<Planet, readonly PreviewView[]>> = {
   nauvis: ["trees", "cliffs", "resources", "rocks", "enemies", "all"],
-  vulcanus: [],
+  vulcanus: ["resources", "cliffs", "rocks", "all"],
   fulgora: [],
   gleba: ["trees", "cliffs", "resources", "enemies", "all"],
   aquilo: ["resources", "rocks", "all"],
