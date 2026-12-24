@@ -12,7 +12,7 @@
 
 //! The NAUVIS half arrived with phase 6 and is the whole of
 //! `src/noise/resources/`: the six-entry catalog, the distance-dependent
-//! scalars, the two spot fields, their outer `max`, and the order-priority
+//! scalars, the two spot fields, their outer `max`, and the per-tile
 //! resolver above them. Read `docs/nauvis-resources-port-survey.md` before
 //! changing any of it - it inventories the argument orders, the narrowing
 //! points and the eight constants that moved between 2.0.77 and 2.1.9.

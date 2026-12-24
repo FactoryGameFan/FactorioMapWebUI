@@ -183,8 +183,8 @@ roll phase rolls **once per tile for that one winner**.
 So resources do NOT each roll independently against a shared stream - there is a
 per-tile max-probability arbitration first, then one roll. This app's
 `resolveResource.ts` already does an analogous order-priority pick (though by
-autoplace order, not max-probability - a discrepancy to revisit if this is ever
-built).
+autoplace order, not max-probability; its Rust port follows the game's rule
+since #635).
 
 ### FALSIFIED for Vulcanus rocks: max-probability arbitration cannot produce the game's population (2026-07-27)
 
