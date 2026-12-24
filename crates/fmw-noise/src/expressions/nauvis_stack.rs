@@ -31,6 +31,7 @@
 
 use std::cell::OnceCell;
 
+use crate::at::At;
 use crate::cliffs::catalog::{CliffControls, CliffSettings};
 use crate::cliffs::fields::{CliffFieldParams, NauvisCliffFields};
 use crate::distance_from_nearest_point::Point;
@@ -41,8 +42,10 @@ use crate::expressions::elevation_nauvis::{ElevationNauvis, ElevationNauvisParam
 use crate::expressions::nauvis_climate::{
     Aux, AuxParams, Moisture, MoistureParams, Temperature, TemperatureParams,
 };
+use crate::expressions::nauvis_map_type::{NauvisElevation, NauvisOverrides};
 use crate::expressions::nauvis_shared::{NauvisShared, NauvisSharedParams};
 use crate::resources::nauvis_catalog::{resource_by_name, NAUVIS_RESOURCE_CATALOG};
+use crate::resources::nauvis_entities::NauvisResourceInputs;
 use crate::resources::resolve_resource::{ResourceResolver, ResourceResolverCtx};
 use crate::resources::resource_math::ResourceControlLevers;
 use crate::resources::resource_patches::{ResourcePatches, ResourcePatchesCtx};
@@ -50,7 +53,7 @@ use crate::rocks::catalog::RockControls;
 use crate::rocks::field::{NauvisRockFields, RockFieldParams};
 use crate::tiles::nauvis_catalog::{NauvisTileCatalog, NauvisTileFields, TILE_ORDER};
 use crate::trees::catalog::TREE_SPECIES;
-use crate::trees::field::TreeFields;
+use crate::trees::field::{TreeFieldParams, TreeFields};
 
 /// Every control the Nauvis expression core reads.
 /// How many resources `NAUVIS_RESOURCE_CATALOG` holds.
@@ -133,6 +136,8 @@ pub struct NauvisCtx {
     /// area of 0. Read by the enemy-base field only - the resource placement
     /// radius (150) and the Vulcanus and Gleba radii are constants in the Lua.
     pub starting_area_radius: f64,
+    /// The map type's property overrides (#486).
+    pub overrides: NauvisOverrides,
 }
 
 impl NauvisCtx {
@@ -160,6 +165,75 @@ impl NauvisCtx {
             rock_controls: RockControls::defaults(),
             enemy_controls: EnemyControls::defaults(),
             starting_area_radius: DEFAULT_STARTING_AREA_RADIUS,
+            overrides: NauvisOverrides::default(),
+        }
+    }
+
+    /// What the tree layer reads of this map.
+    ///
+    /// One method per layer, so the renderer's passes, the tier-2 selector and
+    /// the fixture replays cannot wire a control to a layer differently.
+    #[must_use]
+    pub fn tree_params(&self) -> TreeFieldParams {
+        TreeFieldParams {
+            seed0: self.seed0,
+            trees_frequency: self.trees_frequency,
+            trees_size: self.trees_size,
+            segmentation_multiplier: self.segmentation_multiplier,
+            moisture_frequency: self.moisture_frequency,
+            moisture_bias: self.moisture_bias,
+            temperature_frequency: self.temperature_frequency,
+            temperature_bias: self.temperature_bias,
+            starting_area_moisture_size: self.starting_area_moisture_size,
+            starting_area_moisture_frequency: self.starting_area_moisture_frequency,
+            starting_positions: self.starting_positions.clone(),
+            overrides: self.overrides,
+        }
+    }
+
+    /// What the rock layer reads of this map.
+    #[must_use]
+    pub fn rock_params(&self) -> RockFieldParams {
+        RockFieldParams {
+            seed0: self.seed0,
+            controls: self.rock_controls,
+            segmentation_multiplier: self.segmentation_multiplier,
+            moisture_frequency: self.moisture_frequency,
+            moisture_bias: self.moisture_bias,
+            aux_frequency: self.aux_frequency,
+            aux_bias: self.aux_bias,
+            starting_area_moisture_size: self.starting_area_moisture_size,
+            starting_area_moisture_frequency: self.starting_area_moisture_frequency,
+            starting_positions: self.starting_positions.clone(),
+            overrides: self.overrides,
+        }
+    }
+
+    /// What the cliff fields read of this map.
+    #[must_use]
+    pub fn cliff_params(&self) -> CliffFieldParams {
+        CliffFieldParams {
+            seed0: self.seed0,
+            controls: self.cliff_controls,
+            settings: self.cliff_settings,
+            segmentation_multiplier: self.segmentation_multiplier,
+            water_level: self.water_level,
+            starting_positions: self.starting_positions.clone(),
+            starting_lake_positions: None,
+            overrides: self.overrides,
+        }
+    }
+
+    /// What the real-surface resource fields read of this map.
+    #[must_use]
+    pub fn resource_inputs(&self) -> NauvisResourceInputs {
+        NauvisResourceInputs {
+            seed0: self.seed0,
+            controls: self.resource_controls,
+            starting_positions: self.starting_positions.clone(),
+            segmentation_multiplier: self.segmentation_multiplier,
+            water_level: self.water_level,
+            elevation: self.overrides.elevation,
         }
     }
 }
@@ -189,6 +263,8 @@ pub struct NauvisStack {
     pub moisture: Moisture,
     /// `temperature_basic`.
     pub temperature: Temperature,
+    /// Which of the three trees the map's `elevation` property names.
+    elevation: NauvisElevation,
 }
 
 impl NauvisStack {
@@ -240,6 +316,7 @@ impl NauvisStack {
                 segmentation_multiplier: seg,
                 frequency: ctx.aux_frequency,
                 bias: ctx.aux_bias,
+                overrides: ctx.overrides,
             }),
             moisture: Moisture::new(&MoistureParams {
                 seed0,
@@ -249,12 +326,25 @@ impl NauvisStack {
                 starting_area_moisture_size: ctx.starting_area_moisture_size,
                 starting_area_moisture_frequency: ctx.starting_area_moisture_frequency,
                 starting_positions: ctx.starting_positions.clone(),
+                overrides: ctx.overrides,
             }),
             temperature: Temperature::new(&TemperatureParams {
                 seed0,
                 frequency: ctx.temperature_frequency,
                 bias: ctx.temperature_bias,
             }),
+            elevation: ctx.overrides.elevation,
+        }
+    }
+
+    /// The map's `elevation` property at an [`At`]: the tree the map type
+    /// names. Every tile reads this one, never a tree by name.
+    #[must_use]
+    pub fn elevation_at(&self, at: At) -> f64 {
+        match self.elevation {
+            NauvisElevation::Nauvis => self.elevation_nauvis.eval_at(at),
+            NauvisElevation::Lakes => self.elevation_lakes.eval_at(at),
+            NauvisElevation::Island => self.elevation_island.eval_at(at),
         }
     }
 
@@ -438,30 +528,12 @@ impl<'a, 'b> NauvisParity<'a, 'b> {
                 segmentation_multiplier: ctx.segmentation_multiplier,
                 water_level: ctx.water_level,
                 starting_lake_positions: None,
+                elevation: ctx.overrides.elevation,
             },
             resources: OnceCell::new(),
             cliff_rock_ctx: CliffRockCtx {
-                cliff: CliffFieldParams {
-                    seed0: ctx.seed0,
-                    controls: ctx.cliff_controls,
-                    settings: ctx.cliff_settings,
-                    segmentation_multiplier: ctx.segmentation_multiplier,
-                    water_level: ctx.water_level,
-                    starting_positions: ctx.starting_positions.clone(),
-                    starting_lake_positions: None,
-                },
-                rock: RockFieldParams {
-                    seed0: ctx.seed0,
-                    controls: ctx.rock_controls,
-                    segmentation_multiplier: ctx.segmentation_multiplier,
-                    moisture_frequency: ctx.moisture_frequency,
-                    moisture_bias: ctx.moisture_bias,
-                    aux_frequency: ctx.aux_frequency,
-                    aux_bias: ctx.aux_bias,
-                    starting_area_moisture_size: ctx.starting_area_moisture_size,
-                    starting_area_moisture_frequency: ctx.starting_area_moisture_frequency,
-                    starting_positions: ctx.starting_positions.clone(),
-                },
+                cliff: ctx.cliff_params(),
+                rock: ctx.rock_params(),
             },
             cliff_rock: OnceCell::new(),
             enemy_ctx: EnemyFieldParams {
@@ -505,6 +577,7 @@ impl<'a, 'b> NauvisParity<'a, 'b> {
                         segmentation_multiplier: self.resource_ctx.segmentation_multiplier,
                         water_level: self.resource_ctx.water_level,
                         starting_lake_positions: None,
+                        elevation: self.resource_ctx.elevation,
                         regular_skip_span: 6,
                         regular_skip_offset: oil.patch_set_index,
                         starting_skip_span: 4,
@@ -566,7 +639,7 @@ impl<'a, 'b> NauvisParity<'a, 'b> {
         let f = NauvisTileFields {
             x,
             y,
-            elevation: self.stack.elevation_nauvis.eval(x, y),
+            elevation: self.stack.elevation_at(At::point(x, y)),
             aux: self.stack.aux.eval(x, y),
             moisture: self.stack.moisture.eval(x, y),
             grid: false,

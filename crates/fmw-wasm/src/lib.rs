@@ -1356,7 +1356,7 @@ pub extern "C" fn fulgora_survey_step(
 // this signature exists for: one definition of the wiring, shared by the
 // renderer and by tier 2.
 use fmw_noise::expressions::nauvis_stack::{NauvisParity, NauvisStack};
-use fmw_noise::trees::field::{TreeBase, TreeFieldParams, TreeFields};
+use fmw_noise::trees::field::{TreeBase, TreeFields};
 
 /// Tier 2 for the Nauvis expression core, one named field at a time.
 ///
@@ -1423,17 +1423,7 @@ pub extern "C" fn checksum_nauvis(request_len: u32, field: u32) -> u64 {
     let tree_base;
     let tree_fields;
     let parity = if field >= NauvisParity::TREE_BASE {
-        let mut tree_params = TreeFieldParams::defaults(req.seed0);
-        tree_params.trees_frequency = ctx.trees_frequency;
-        tree_params.trees_size = ctx.trees_size;
-        tree_params.segmentation_multiplier = ctx.segmentation_multiplier;
-        tree_params.moisture_frequency = ctx.moisture_frequency;
-        tree_params.moisture_bias = ctx.moisture_bias;
-        tree_params.temperature_frequency = ctx.temperature_frequency;
-        tree_params.temperature_bias = ctx.temperature_bias;
-        tree_params.starting_area_moisture_size = ctx.starting_area_moisture_size;
-        tree_params.starting_area_moisture_frequency = ctx.starting_area_moisture_frequency;
-        tree_base = TreeBase::new(&tree_params);
+        tree_base = TreeBase::new(&ctx.tree_params());
         tree_fields = TreeFields::new(&tree_base);
         NauvisParity::new(&stack, &ctx).with_trees(&tree_fields)
     } else {

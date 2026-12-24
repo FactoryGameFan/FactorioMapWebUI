@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vite-plus/test";
 import { elevationCtxFromPreset } from "../src/model/elevationPreviewCtx";
-import { getBuiltinPreset } from "../src/model/builtins";
+import { getBuiltinPreset, getBuiltinPresets } from "../src/model/builtins";
 import { writeMapType } from "../src/model/mapType";
 import type { Preset } from "../src/model/types";
 
@@ -40,6 +40,75 @@ describe("elevationCtxFromPreset", () => {
     const r = elevationCtxFromPreset(p);
     expect(r.supported).toBe(false);
     expect(r.mapTypeLabel).toBe("elevation_modded_x");
+  });
+
+  it("reads the dropdown's map types as the elevation override alone (#486)", () => {
+    const none = {
+      moistureBasic: false,
+      auxBasic: false,
+      cliffinessBasic: false,
+      cliffElevationFromElevation: false,
+      noForestPaths: false,
+    };
+    for (const id of ["nauvis", "lakes", "island"]) {
+      const p = getBuiltinPreset("Default");
+      writeMapType(p.propertyExpressionNames, id);
+      expect(elevationCtxFromPreset(p).nauvisOverrides).toEqual({ elevation: id, ...none });
+    }
+  });
+
+  it("reads each override of the built-in presets on its own", () => {
+    const every = {
+      moistureBasic: true,
+      auxBasic: true,
+      cliffinessBasic: true,
+      cliffElevationFromElevation: true,
+      noForestPaths: true,
+    };
+    const read = (name: string) => elevationCtxFromPreset(getBuiltinPreset(name)).nauvisOverrides;
+    expect(read("Lakes")).toEqual({ elevation: "lakes", ...every });
+    expect(read("Island")).toEqual({ elevation: "island", ...every });
+    expect(read("Ribbon world")).toEqual({
+      elevation: "lakes",
+      moistureBasic: false,
+      auxBasic: false,
+      cliffinessBasic: false,
+      cliffElevationFromElevation: false,
+      noForestPaths: true,
+    });
+    // One key moves one flag, so no two are read from the same place.
+    const flags = {
+      moisture: "moistureBasic",
+      aux: "auxBasic",
+      cliffiness: "cliffinessBasic",
+      cliff_elevation: "cliffElevationFromElevation",
+      trees_forest_path_cutout: "noForestPaths",
+    } as const;
+    for (const [key, flag] of Object.entries(flags)) {
+      const p = getBuiltinPreset("Lakes");
+      delete p.propertyExpressionNames[key];
+      expect(elevationCtxFromPreset(p).nauvisOverrides, key).toEqual({
+        elevation: "lakes",
+        ...every,
+        [flag]: false,
+      });
+    }
+  });
+
+  it("knows every property a built-in preset overrides", () => {
+    // A new override in a future preset would otherwise be dropped in silence.
+    const known = new Set([
+      "elevation",
+      "moisture",
+      "aux",
+      "cliffiness",
+      "cliff_elevation",
+      "trees_forest_path_cutout",
+    ]);
+    for (const p of getBuiltinPresets()) {
+      const unknown = Object.keys(p.propertyExpressionNames).filter((k) => !known.has(k));
+      expect(unknown, p.name).toEqual([]);
+    }
   });
 
   it("derives waterLevel = 10*log2(size) and segmentation = frequency", () => {

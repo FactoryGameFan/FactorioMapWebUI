@@ -1,8 +1,10 @@
 import { mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { defineComponent, watch } from "vue";
 import App from "../src/App.vue";
 import IslandFinderPanel from "../src/components/IslandFinderPanel.vue";
+import TowerFinderPanel from "../src/components/TowerFinderPanel.vue";
 import fixtures from "./fixtures/builtin-presets.json";
 
 const presetStrings = fixtures.presets as Record<string, string>;
@@ -15,6 +17,7 @@ describe("App shell", () => {
   beforeEach(() => {
     localStorage.clear();
   });
+  afterEach(() => vi.restoreAllMocks());
 
   it("renders the title bar, tabs, and preset bar", () => {
     const w = mountApp();
@@ -188,5 +191,54 @@ describe("App shell", () => {
     // generate() publishes the seed readout before it touches the canvas (which
     // happy-dom cannot provide), so this shows whether a jump started a render.
     expect(aside.find('[data-test="preview-seed"]').exists()).toBe(false);
+  });
+
+  it("brings the stacked preview into view on a jump, and only when stacked", async () => {
+    // Below the 960px breakpoint the preview sits under the editor (#486).
+    const scrolled: Element[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      scrolled.push(this);
+    });
+    let stacked = true;
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      (query) => ({ matches: stacked && query === "(max-width: 960px)" }) as MediaQueryList,
+    );
+    const w = mountApp();
+    await openMapToolsAndJump(w);
+    expect(scrolled).toEqual([w.find("aside").element]);
+    w.findComponent(TowerFinderPanel).vm.$emit("jump", { x: 1, y: 2 });
+    expect(scrolled).toHaveLength(2);
+
+    stacked = false;
+    w.findComponent(IslandFinderPanel).vm.$emit("jump", { x: 3, y: 4 });
+    expect(scrolled).toHaveLength(2);
+  });
+
+  it("drops the jump center in the same update as the planet change", async () => {
+    // The panel starts a render when a center arrives with a planet change, so
+    // seeing the new planet with the old center would waste one. It must get
+    // both in one prop update, which rests on App's watcher running first.
+    const seen: unknown[][] = [];
+    const Panel = defineComponent({
+      props: { planet: String, centerX: Number, centerY: Number, overlay: Object },
+      emits: ["update:planet"],
+      setup(props) {
+        watch(
+          () => [props.planet, props.centerX, props.centerY],
+          (next) => seen.push(next),
+        );
+        return () => null;
+      },
+    });
+    const w = mount(App, {
+      global: { plugins: [createPinia()], stubs: { ElevationPreviewPanel: Panel } },
+    });
+    await openMapToolsAndJump(w);
+    w.findComponent(Panel).vm.$emit("update:planet", "vulcanus");
+    await w.vm.$nextTick();
+    expect(seen).toEqual([
+      ["fulgora", 10, 20],
+      ["vulcanus", undefined, undefined],
+    ]);
   });
 });

@@ -28,6 +28,7 @@ pub mod gleba_stack;
 pub mod gleba_starting;
 pub mod gleba_terrain;
 pub mod nauvis_climate;
+pub mod nauvis_map_type;
 pub mod nauvis_shared;
 pub mod nauvis_stack;
 pub mod starting_spot_at_angle;

@@ -69,9 +69,8 @@ export const PLANET_CAPABILITIES: Readonly<Record<Planet, PlanetCapability>> = {
  * `crates/fmw-wasm/src/render.rs`: Aquilo's `render_aquilo_entities`, Gleba's
  * `render_gleba_entities` and Nauvis's `NauvisRealSurface`. Terrain and
  * elevation never read it, and Vulcanus and Fulgora have no such path. On
- * Nauvis every entity view reads it, `cliffs` included since #16's slice 4
- * (and only for the "nauvis" map type, since the other map types render
- * elevation, which is not in this list).
+ * Nauvis every entity view reads it, `cliffs` included since #16's slice 4,
+ * on every map type (#486).
  *
  * This is the ONE definition: the panel's dropdown, its note and its
  * re-render watcher all read it through `viewReadsAccuracy`, so they cannot

@@ -910,6 +910,10 @@ impl<'a> Surface<'a> {
                         && o.bounds[1] + edge <= b[3]
                     {
                         self.survival[k] *= 1.0 - p;
+                        #[cfg(test)]
+                        if GAME_KEPT_TREES.with_borrow(|t| t.contains(&(o.x, o.y))) {
+                            continue;
+                        }
                         if self.survival[k] < 0.5 {
                             self.alive[k] = false;
                         }
@@ -918,6 +922,17 @@ impl<'a> Surface<'a> {
             }
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The trees a capture shows standing, in 1/256 tile, which no resource
+    /// removes. It hands a replay the game's own rolls, so a grade can tell
+    /// what the unknowable rolls cost from what the port gets wrong. Empty
+    /// everywhere else, and absent from the shipped build.
+    pub(crate) static GAME_KEPT_TREES: core::cell::RefCell<
+        std::collections::BTreeSet<(i64, i64)>,
+    > = const { core::cell::RefCell::new(std::collections::BTreeSet::new()) };
 }
 
 /// Each chunk's queue, in the order given, running `groups`.

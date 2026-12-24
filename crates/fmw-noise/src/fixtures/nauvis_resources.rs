@@ -137,6 +137,7 @@ fn nauvis_resource_amounts() {
         starting_positions: vec![Point { x: 0.0, y: 0.0 }],
         segmentation_multiplier: 1.0,
         water_level: 0.0,
+        elevation: crate::expressions::nauvis_map_type::NauvisElevation::Nauvis,
     });
     let names: Vec<String> = fixture
         .get("names")

@@ -31,6 +31,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use crate::distance_from_nearest_point::Point;
+use crate::expressions::nauvis_map_type::NauvisElevation;
 
 use super::nauvis_catalog::{
     ResourceOrder, ResourceParams, ResourcePlacement, NAUVIS_RESOURCE_CATALOG,
@@ -55,6 +56,8 @@ pub struct ResourceResolverCtx {
     pub segmentation_multiplier: f64,
     pub water_level: f64,
     pub starting_lake_positions: Option<Vec<Point>>,
+    /// Which tree the map's `elevation` property names.
+    pub elevation: NauvisElevation,
 }
 
 impl ResourceResolverCtx {
@@ -68,6 +71,7 @@ impl ResourceResolverCtx {
             segmentation_multiplier: 1.0,
             water_level: 0.0,
             starting_lake_positions: None,
+            elevation: NauvisElevation::Nauvis,
         }
     }
 }
@@ -144,6 +148,7 @@ impl ResourceResolver {
                     segmentation_multiplier: ctx.segmentation_multiplier,
                     water_level: ctx.water_level,
                     starting_lake_positions: ctx.starting_lake_positions.clone(),
+                    elevation: ctx.elevation,
                     regular_skip_span: REGULAR_SKIP_SPAN,
                     regular_skip_offset: params.patch_set_index,
                     starting_skip_span: STARTING_SKIP_SPAN,

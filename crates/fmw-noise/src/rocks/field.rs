@@ -26,6 +26,7 @@ use crate::at::At;
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
 use crate::eval::math::{clamp, f32r, max, min2, slider_rescale};
 use crate::expressions::nauvis_climate::{Aux, AuxParams, Moisture, MoistureParams};
+use crate::expressions::nauvis_map_type::NauvisOverrides;
 use crate::multioctave_noise::{MultioctaveParams, Prepared};
 
 use super::catalog::{RockControls, ROCK_SEED1};
@@ -53,6 +54,8 @@ pub struct RockFieldParams {
     pub starting_area_moisture_frequency: f64,
     /// Spawn points for `distance`.
     pub starting_positions: Vec<Point>,
+    /// The map's property overrides, for the moisture and the aux.
+    pub overrides: NauvisOverrides,
 }
 
 impl RockFieldParams {
@@ -70,6 +73,7 @@ impl RockFieldParams {
             starting_area_moisture_size: 1.0,
             starting_area_moisture_frequency: 1.0,
             starting_positions: vec![Point { x: 0.0, y: 0.0 }],
+            overrides: NauvisOverrides::default(),
         }
     }
 }
@@ -131,12 +135,14 @@ impl NauvisRockFields {
                 starting_area_moisture_size: params.starting_area_moisture_size,
                 starting_area_moisture_frequency: params.starting_area_moisture_frequency,
                 starting_positions: params.starting_positions.clone(),
+                overrides: params.overrides,
             }),
             aux: Aux::new(&AuxParams {
                 seed0,
                 segmentation_multiplier: params.segmentation_multiplier,
                 frequency: params.aux_frequency,
                 bias: params.aux_bias,
+                overrides: params.overrides,
             }),
             starting_positions: params.starting_positions.clone(),
             size,
