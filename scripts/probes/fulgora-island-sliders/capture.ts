@@ -7,7 +7,7 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { PERCENT_STEPS } from "../../../src/model/controlScale.ts";
@@ -19,12 +19,13 @@ const FIXTURE_VERSION = "2.1.28";
 const VERSION = process.env.FACTORIO_PROBE_VERSION ?? FIXTURE_VERSION;
 const ROOT = process.env.FACTORIO_PROBE_ROOT;
 if (!ROOT) throw new Error("set FACTORIO_PROBE_ROOT to an unpacked Factorio folder");
-if (VERSION !== FIXTURE_VERSION && !process.argv[2]) {
+const FIXTURE = "test/fixtures/oracle-fulgora-island-sliders.seed123456.json";
+const OUT = process.argv[2] ?? FIXTURE;
+if (VERSION !== FIXTURE_VERSION && resolve(OUT) === resolve(FIXTURE)) {
   throw new Error(
-    `give an output path: the committed fixture is ${FIXTURE_VERSION}, not ${VERSION}`,
+    `give another output path: the committed fixture is ${FIXTURE_VERSION}, not ${VERSION}`,
   );
 }
-const OUT = process.argv[2] ?? "test/fixtures/oracle-fulgora-island-sliders.seed123456.json";
 const SEED = 123456;
 
 /**
