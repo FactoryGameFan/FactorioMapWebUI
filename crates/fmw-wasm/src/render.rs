@@ -2261,7 +2261,7 @@ fn paint_nauvis_resources(
     // view stopped ignoring it in #320 (issue #326), so resources, cliffs and
     // terrain all see the same value.
     ctx.water_level = p.water_level;
-    ctx.starting_positions = vec![NauvisPoint { x: 0.0, y: 0.0 }];
+    ctx.starting_positions.clone_from(&map.starting_positions);
     ctx.starting_lake_positions = None;
     ctx.elevation = map.overrides.elevation;
     let resolver = ResourceResolver::new(&ctx);
@@ -2278,7 +2278,7 @@ fn paint_nauvis_resources(
             req.seed0,
             oil_levers,
             p.segmentation_multiplier,
-            vec![NauvisPoint { x: 0.0, y: 0.0 }],
+            map.starting_positions.clone(),
             stack,
             catalog,
         );
@@ -2367,8 +2367,7 @@ fn paint_nauvis_resources(
 /// two roll overlays use `js_round` on their SWEEP BOX instead. Different
 /// quantisations for different jobs, and mixing them shifts cliffs by a pixel.
 fn paint_nauvis_cliffs(req: &Request, p: &NauvisParams, ctx: &NauvisCtx, out: &mut [u8]) {
-    let mut params = ctx.cliff_params();
-    params.starting_positions = vec![NauvisPoint { x: 0.0, y: 0.0 }];
+    let params = ctx.cliff_params();
     // `cliff_params` leaves the lake positions `None`, which derives the game's
     // own from the seed and the spawn,
     // which is what the TypeScript does when the caller passes nothing - and

@@ -83,11 +83,12 @@ spans the Nauvis family only. **There is no TypeScript path left for either to
 take**: #227 deleted the Nauvis and Vulcanus arms and #371 the Fulgora one.
 Neither case is reachable from the app.
 
-**Nauvis's cutover has a third guard: the SPAWN.** The Nauvis block carries no
-spawn list, so the module fixes it at the origin, and `runRenderRequest` refuses
-the engine when `startingPositions` is anything else. That is a correctness
-guard rather than a missing optimisation - `startingPositions` reaches
-`elevation_nauvis`'s distance term and `moisture`'s starting-area blend.
+**Nauvis reads the map's SPAWN list, and every pass must use it.** The Nauvis
+block carries up to 8 starting points, and a longer list is refused. An empty
+list means one spawn at the origin. The spawn reaches the elevation's distance
+term, `moisture`'s starting-area blend, the starting ores and the cliffs. The
+zoomed-out resource and cliff passes once put it back at the origin, which only
+shows on a map whose spawn is somewhere else.
 
 **`view: "elevation"` is three `view` codes** - `elevationLakes`,
 `elevationNauvis`, `elevationIsland` - rather than one plus a `mapType` field,

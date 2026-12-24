@@ -251,4 +251,65 @@ describe("the zoomed-out overlays", () => {
     },
     120000,
   );
+
+  /**
+   * The 1:1 view is graded against the game above and reads the spawn from its
+   * own path, so the zoomed-out marks must sit where its marks do. The spawn is
+   * far from the origin because the island, its starting ores and its cliffs
+   * all follow it: a pass that puts the spawn back at the origin draws the
+   * wrong ones, or none.
+   */
+  it.each([
+    ["resources", 0.8],
+    ["cliffs", 0.8],
+  ] as const)(
+    "the %s pass reads the map's spawn",
+    async (view, floor) => {
+      const preset = getBuiltinPreset("Island");
+      preset.startingPoints = [{ x: 6000, y: 0 }];
+      const { ctx, ...info } = elevationCtxFromPreset(preset);
+      const step = 4;
+      const marked = async (
+        tilesPerPixel: number,
+      ): Promise<(tx: number, ty: number) => boolean> => {
+        const side = 512 / tilesPerPixel;
+        const at = async (v: View) =>
+          new Uint8ClampedArray(
+            runRenderRequest(
+              {
+                id: 1,
+                planet: "nauvis",
+                view: v,
+                seed0: SEED0,
+                width: side,
+                height: side,
+                originX: 6000 - 256,
+                originY: -256,
+                tilesPerPixel,
+                ...ctx,
+                ...info,
+              },
+              await engine(),
+            ).buffer,
+          );
+        const [plain, drawn] = [await at("terrain"), await at(view)];
+        return (tx, ty) => {
+          const o = (Math.floor(ty / tilesPerPixel) * side + Math.floor(tx / tilesPerPixel)) * 4;
+          return [0, 1, 2].some((k) => plain[o + k] !== drawn[o + k]);
+        };
+      };
+      const [fine, coarse] = [await marked(1), await marked(step)];
+      let [game, both] = [0, 0];
+      for (let ty = 0; ty < 512; ty += step) {
+        for (let tx = 0; tx < 512; tx += step) {
+          if (!fine(tx, ty)) continue;
+          game++;
+          if (coarse(tx, ty)) both++;
+        }
+      }
+      expect(game, "marks in the 1:1 view").toBeGreaterThan(50);
+      expect(both / game, `${both} of ${game}`).toBeGreaterThan(floor);
+    },
+    120000,
+  );
 });
