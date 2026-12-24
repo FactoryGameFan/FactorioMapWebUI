@@ -181,7 +181,7 @@ impl ResourcePatches {
     }
 
     /// [`Self::richness`] where the field is `field` and `size` is above 0.
-    fn richness_of(&self, field: f64, x: f64, y: f64) -> f64 {
+    pub(super) fn richness_of(&self, field: f64, x: f64, y: f64) -> f64 {
         match self {
             Self::RegularOnly(regular) => regular.richness_of(field, x, y),
             Self::Combined {
@@ -199,25 +199,20 @@ impl ResourcePatches {
         }
     }
 
-    /// Whether a real map holds this ore at `(x, y)`, as far as a view with no
-    /// roll can say: the probability is at least 0.5 and the amount, which is
-    /// `floor(richness)`, is at least 1. The game creates nothing for an
-    /// amount of 0 (#632).
-    ///
-    /// The field is evaluated once for both, and the richness is only worked
-    /// out where the probability already passed.
+    /// The field at `(x, y)` where this ore can be drawn there by a view with
+    /// no roll: where its probability, the field clamped to 0..1, is at least
+    /// 0.5. `None` elsewhere and at `size <= 0`.
     #[must_use]
-    pub fn drawn(&self, x: f64, y: f64) -> bool {
+    pub(super) fn field_if_likely(&self, x: f64, y: f64) -> Option<f64> {
         let levers = match self {
             Self::RegularOnly(regular) => regular.levers(),
             Self::Combined { levers, .. } => *levers,
         };
         if levers.size <= 0.0 {
-            return false;
+            return None;
         }
         // At 0.5 the probability's clamp changes nothing.
-        let field = self.field(x, y);
-        field >= 0.5 && self.richness_of(field, x, y) >= 1.0
+        Some(self.field(x, y)).filter(|f| *f >= 0.5)
     }
 
     /// The field over the box `[x0, x1] x [y0, y1]` (a chunk's tiles): its

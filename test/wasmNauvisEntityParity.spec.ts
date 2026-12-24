@@ -11,6 +11,7 @@ import defaultArm from "./fixtures/oracle-nauvis-real-surface-entities-default.s
 import enemiesArm from "./fixtures/oracle-nauvis-real-surface-enemies.seed123456.json";
 import resourcesArm from "./fixtures/oracle-nauvis-real-surface-resources.seed123456.json";
 import oreRichness from "./fixtures/oracle-nauvis-ore-richness.seed123456.json";
+import oreOverlap from "./fixtures/oracle-nauvis-ore-overlap.seed123456.json";
 import oilArm from "./fixtures/oracle-nauvis-real-surface-oil.seed123456.json";
 import { planTiles, stitchTiles, type ImageBox } from "../src/noise/preview/tiling";
 import {
@@ -492,104 +493,139 @@ describe("Nauvis resources against a real surface", () => {
   }, 300000);
 });
 
-/** The zoomed-out ore grade's frozen counts; see the test that reads them. */
-const ORE_TILES = {
-  // 1 extra without the rule.
-  default: [0, 0, 0, 1645],
-  // 9 extra without the rule.
-  poor: [0, 0, 0, 1637],
-  // 42 extra without the rule, and 3 poor ores over a richer one.
-  "poor-overlap": [0, 0, 903, 15372],
-  // 29 extra without the rule, and 2 poor ores over a richer one.
-  "mixed-overlap": [0, 0, 1297, 14991],
-  // 1,646 extra without the rule: every ore tile.
-  zero: [0, 0, 0, 0],
-} as const;
+/** The levers of one captured ore arm, by control name. */
+type OreLevers = (typeof oreRichness.arms)["default"]["levers"];
 
 /**
- * The zoomed-out ore pass against real surfaces at five sets of resource
- * sliders (`scripts/probes/nauvis-ore-richness`, #632): an ore whose
- * `floor(richness)` is 0 is not on the map, so it is not drawn.
- *
- * Every tile of the window is graded: at 4 tiles per pixel, one render from
- * each of the 16 origins that a pixel's tile can have.
+ * Tiles where our ore pass and the game hold the same ore; every other count is
+ * zero. Beside each, what the arm counted without a rule: "extra" is ore drawn
+ * where the game has none, without the richness rule of #632, and "wrong" is
+ * another ore than the game's, when the pass kept the first in order (#635).
  */
-describe("the zoomed-out Nauvis ores against a real surface", () => {
-  const { window, names } = oreRichness;
-  const STEP = 4;
-  type ArmName = keyof typeof oreRichness.arms;
+const ORE_ARMS = [
+  // 1 extra.
+  ["default", oreRichness.window, oreRichness.arms.default, 1645],
+  // 9 extra.
+  ["poor", oreRichness.window, oreRichness.arms.poor, 1637],
+  // 42 extra; 903 wrong.
+  ["poor-overlap", oreRichness.window, oreRichness.arms["poor-overlap"], 16275],
+  // 29 extra; 1,297 wrong.
+  ["mixed-overlap", oreRichness.window, oreRichness.arms["mixed-overlap"], 16288],
+  // 1,646 extra: every ore tile.
+  ["zero", oreRichness.window, oreRichness.arms.zero, 0],
+  // 634 wrong if uranium, the richer ore, could take a tile from the others.
+  ["uranium-rich", oreOverlap.window, oreOverlap.arms["uranium-rich"], 11213],
+] as const;
 
-  const request = (arm: ArmName, ox: number, oy: number): NauvisRenderRequest => {
-    const levers = oreRichness.arms[arm].levers;
-    return {
-      ...RESOURCES_WINDOW,
-      width: window.width / STEP,
-      height: window.height / STEP,
-      originX: window.x0 + ox,
-      originY: window.y0 + oy,
-      tilesPerPixel: STEP,
-      resourceLevers: RESOURCE_CATALOG.map((entry) => {
-        const l = levers[entry.controlName as keyof typeof levers];
-        // Oil rolls and paints a 3 by 3 mark, so it cannot be graded by tile.
-        const size = entry.name === "crude-oil" ? 0 : l.size;
-        return [l.frequency, size, l.richness] as const;
-      }),
-    };
-  };
+/**
+ * The ore passes against real surfaces at chosen resource sliders
+ * (`scripts/probes/nauvis-ore-richness`): an ore whose `floor(richness)` is 0
+ * is not on the map (#632), and where ores overlap the game's one is drawn
+ * (#635).
+ *
+ * Every tile of a window is graded: at 4 tiles per pixel, one render from each
+ * of the 16 origins that a pixel's tile can have. At one tile per pixel, which
+ * runs the game's own generator instead, one render holds every tile.
+ */
+describe("the Nauvis ores against a real surface, tile by tile", () => {
+  const { names } = oreRichness;
+  const colours = names.map((n) => RESOURCE_CATALOG.find((r) => r.name === n)!.mapColor);
+  interface Box {
+    x0: number;
+    y0: number;
+    width: number;
+    height: number;
+  }
 
   /** The ore we draw on each tile, as an index into `names`, or "." for none. */
-  async function drawn(arm: ArmName): Promise<string[][]> {
-    const colours = names.map((n) => RESOURCE_CATALOG.find((r) => r.name === n)!.mapColor);
-    const rows = Array.from({ length: window.height }, () => Array<string>(window.width).fill("."));
-    for (let oy = 0; oy < STEP; oy++) {
-      for (let ox = 0; ox < STEP; ox++) {
-        const req = request(arm, ox, oy);
+  async function drawn(levers: OreLevers, box: Box, step: number): Promise<string[][]> {
+    const rows = Array.from({ length: box.height }, () => Array<string>(box.width).fill("."));
+    for (let oy = 0; oy < step; oy++) {
+      for (let ox = 0; ox < step; ox++) {
+        const req: NauvisRenderRequest = {
+          ...RESOURCES_WINDOW,
+          width: box.width / step,
+          height: box.height / step,
+          originX: box.x0 + ox,
+          originY: box.y0 + oy,
+          tilesPerPixel: step,
+          resourceLevers: RESOURCE_CATALOG.map((entry) => {
+            const l = levers[entry.controlName as keyof OreLevers];
+            // Oil rolls and paints a 3 by 3 mark, so it cannot be graded by tile.
+            const size = entry.name === "crude-oil" ? 0 : l.size;
+            return [l.frequency, size, l.richness] as const;
+          }),
+        };
         const terrain = await render({ ...req, view: "terrain" });
         const ours = await render({ ...req, view: "resources" });
         for (let i = 0; i < ours.length; i += 4) {
           if ([0, 1, 2].every((k) => ours[i + k] === terrain[i + k])) continue;
           const c = colours.findIndex((rgb) => rgb.every((v, k) => v === ours[i + k]));
           const px = i / 4;
-          const y = Math.floor(px / req.width) * STEP + oy;
-          rows[y]![(px % req.width) * STEP + ox] = String(c);
+          const y = Math.floor(px / req.width) * step + oy;
+          rows[y]![(px % req.width) * step + ox] = String(c);
         }
       }
     }
     return rows;
   }
 
-  /**
-   * Per arm: [ore we draw where the game has none, ore we miss, tiles where the
-   * two hold different ores, tiles where both hold the same one].
-   *
-   * Each arm's comment in `ORE_TILES` says what the counts are without the
-   * richness rule. The third number is a different gap: where two ores overlap and both have an
-   * amount, this pass draws the first in order and the game keeps the richer.
-   */
-  it.each([
-    ["default", ORE_TILES.default],
-    ["poor", ORE_TILES.poor],
-    ["poor-overlap", ORE_TILES["poor-overlap"]],
-    ["mixed-overlap", ORE_TILES["mixed-overlap"]],
-    ["zero", ORE_TILES.zero],
-  ] as const)(
-    "draws no ore without an amount on the %s arm",
-    async (arm, want) => {
-      expect(oreRichness.buildLine).toContain("Version: 2.1.28 ");
-      expect(oreRichness.mapSeed).toBe(SEED0);
-      const ours = await drawn(arm);
-      const got = [0, 0, 0, 0];
-      oreRichness.arms[arm].rows.forEach((row, y) => {
-        row.split("").forEach((game, x) => {
-          const mine = ours[y]![x]!;
-          if (mine === game) got[3] += game === "." ? 0 : 1;
-          else got[game === "." ? 0 : mine === "." ? 1 : 2]! += 1;
+  for (const step of [4, 1]) {
+    it.each(ORE_ARMS)(
+      `draws the game's ore on every tile of the %s arm at ${String(step)} tiles per pixel`,
+      async (_, window, arm, same) => {
+        for (const f of [oreRichness, oreOverlap]) {
+          expect(f.buildLine).toContain("Version: 2.1.28 ");
+          expect(f.mapSeed).toBe(SEED0);
+          expect(f.names).toEqual(names);
+        }
+        const ours = await drawn(arm.levers, window, step);
+        const got = { extra: 0, missing: 0, wrong: 0, same: 0 };
+        // A short capture would leave tiles ungraded.
+        expect(arm.rows).toHaveLength(window.height);
+        for (const row of arm.rows) expect(row).toHaveLength(window.width);
+        arm.rows.forEach((row, y) => {
+          row.split("").forEach((game, x) => {
+            const mine = ours[y]![x]!;
+            if (mine === game) got.same += game === "." ? 0 : 1;
+            else got[game === "." ? "extra" : mine === "." ? "missing" : "wrong"] += 1;
+          });
         });
-      });
-      expect(got).toEqual(want);
-    },
-    120000,
-  );
+        expect(got).toEqual({ extra: 0, missing: 0, wrong: 0, same });
+      },
+      120000,
+    );
+  }
+
+  /**
+   * At the edge of a patch the probability is between 0 and 1, and the game
+   * gives the tile to the ore at 1 even where the other is far richer.
+   */
+  it("gives a tile to the higher probability before the higher richness", async () => {
+    const wrong: unknown[] = [];
+    let graded = 0;
+    for (const name of ["edge-iron", "edge-copper", "edge-coal", "edge-stone"] as const) {
+      const arm = oreOverlap.arms[name];
+      for (const [x, y, ore] of arm.tiles as [number, number, string | null, number][]) {
+        for (const step of [4, 1]) {
+          const side = step * 32;
+          // A chunk-aligned box, with the tile on a pixel of the first origin.
+          const box = {
+            x0: Math.floor(x / 32) * 32 + (((x % step) + step) % step),
+            y0: Math.floor(y / 32) * 32 + (((y % step) + step) % step),
+            width: side,
+            height: side,
+          };
+          const mine = (await drawn(arm.levers, box, step))[y - box.y0]![x - box.x0]!;
+          const got = mine === "." ? null : names[Number(mine)];
+          if (got !== ore) wrong.push([name, step, x, y, got, ore]);
+          graded += ore === null ? 0 : 1;
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(graded).toBe(2 * 20);
+  }, 120000);
 
   it("draws no ore and no well with every richness at 0, as the game places none", async () => {
     expect(oreRichness.arms.zero.census).toEqual({});

@@ -2246,7 +2246,8 @@ window of #584's six with the most oil, it places all 48,749 entities, 12,534
 resources and 26 wells among them, exactly. Before, the `resources` view
 painted every tile whose probability reached 0.5 and rolled a salted roll
 for oil that placed 1 of 87 wells. At other zooms it still does, except that
-it leaves out an ore with no amount ("Ores with no amount, zoomed out" below).
+it leaves out an ore with no amount and gives a shared tile to the game's ore
+(the two sections on ores zoomed out, below).
 
 **The fixtures** are `oracle-nauvis-real-surface-resources.seed123456.json`
 (`FMW_ARM=resources`: every control at its default but the cliffs) and
@@ -2283,8 +2284,9 @@ which a resource removes trees). Each resource carries its `amount`.
   places a resource only where its richness is at least 1.
 - **A tie inside a resource group goes to the higher richness**, read only
   for a tie above 0 (a tie at or below 0 never places), and the incumbent's
-  only then. No two ores reach 1 on one tile in either window, so it decides
-  nothing there: a gap in the grade.
+  only then. No two ores reach 1 on one tile in either window. The captures of
+  "Overlapping ores, zoomed out" below have thousands of such tiles, and this
+  view draws the game's ore on every one.
 - **Apply.** A resource's mask is the `resource` layer alone, so it never
   meets a rock, tree, spawner or worm; resources meet resources, touching
   included, held at their collision box (an ore's +-0.1, a well's +-1.4).
@@ -2424,12 +2426,7 @@ The amount of an ore is `floor(richness)`, and the game creates nothing for an
 amount of 0. The view at one tile per pixel had this rule from the start. The
 zoomed-out pass (`ResourceResolver`) painted wherever the probability reached
 0.5, so it drew ore the game leaves out. Now it also asks for a richness of at
-least 1 (`ResourcePatches::drawn`), and crude oil's roll does the same.
-
-**What the game does with the tile.** Of the ores at the highest probability it
-keeps the richest one, and places it if its amount is at least 1. So an ore with
-no amount gives way to one that has some, and the tile is empty only when none
-does. The pass gets the same result by trying the next ore in order.
+least 1 (`ResourceResolver::resolve`), and crude oil's roll does the same.
 
 Graded on real surfaces at 2.1.28 (`scripts/probes/nauvis-ore-richness`), every
 tile of -512..511, each drawn as a zoomed-out pixel. The counts are the same at
@@ -2446,11 +2443,6 @@ tile of -512..511, each drawn as a zoomed-out pixel. The counts are the same at
 No ore of the game is missing on any row, before or after. The 23 left are
 shore tiles that tile correction turns to water, which no zoomed-out view runs.
 
-**Still open: two ores that both have an amount.** The game keeps the richer;
-this pass keeps the first in autoplace order. That is 0 tiles on the default
-patches, and 2,231 and 2,870 tiles on the two overlap rows (about 2% of the
-ore). The view at one tile per pixel has the game's tie-break.
-
 **Other planets.** Gleba's stone has the rule inside its probability. By the
 Lua's formulas, Aquilo's wells and Fulgora's scrap can only fall below a richness
 of 1 where their probability is about 1% or less, while the richness slider is
@@ -2460,9 +2452,59 @@ fields and the Lua's formula, not from a capture: 0 of 11,548 ore tiles over
 -512..511 at the defaults, 1 at richness 1/6, and 41 of 75,744 at frequency 6,
 size 6 and richness 1/6, all in the starting area.
 
-`test/wasmNauvisEntityParity.spec.ts` ("the zoomed-out Nauvis ores against a
-real surface") grades the 256 window -128..127 at 4 tiles per pixel. With the
-module from before the rule, all six of its tests fail.
+`test/wasmNauvisEntityParity.spec.ts` ("the Nauvis ores against a real surface,
+tile by tile") grades the 256 window -128..127 at 4 tiles per pixel and at 1.
+
+### Overlapping ores, zoomed out (#635)
+
+Where two ores share a tile, the zoomed-out pass used to keep the first in
+order. It now follows the generator (`placement::generate`), with a probability
+of 0.5 standing in for the roll:
+
+1. The ores come in two groups by autoplace `order`: coal, copper, iron and
+   stone (`b`), then uranium (`c`).
+2. Inside a group the tile goes to the highest probability, and a tie to the
+   higher richness. The winner is drawn if its amount is at least 1.
+3. Uranium gets the tile only if no ore of the first group is there, however
+   rich it is.
+
+Tiles of -512..511 where the pass held another ore than the game. The counts
+are the same at 2, 4 and 8 tiles per pixel:
+
+| sliders (frequency, size, richness)        | ore tiles in the game | before | after | 1 tile per pixel |
+| ------------------------------------------ | --------------------: | -----: | ----: | ---------------: |
+| default                                    |                 9,204 |      0 |     0 |                0 |
+| richness 1/6                               |                 9,185 |      0 |     0 |                0 |
+| 6, 6, 1/6                                  |               120,491 |  2,231 |     0 |                0 |
+| 6, 6, 6, but iron and coal at richness 1/6 |               120,532 |  2,870 |     0 |                0 |
+| richness 0                                 |                     0 |      0 |     0 |                0 |
+
+At one tile per pixel no ore is missing or extra on any row either.
+
+**Those five surfaces cannot see parts 1 and 3 of the rule**, nor that the
+probability comes before the richness. No tile there has uranium over another
+ore, or two ores that could both be drawn at different probabilities. A plain
+"richest ore wins" scores the same. So `oracle-nauvis-ore-overlap` holds two
+more kinds of tile:
+
+- 637 tiles with uranium over another ore (in 768..1023 by -512..-257, with
+  uranium's richness at 6 and the rest at 1/6). Uranium is the richer on 634,
+  and the game keeps the other ore on all 637.
+- 24 tiles at the thin edge of one ore's patch, where its probability is between
+  0 and 1, inside another's, which is at 1. The edge ore's slider is set so high
+  that it is the richer. The game keeps the ore at 1 on 20 of them. The other 4
+  hold no ore, and we draw none there.
+
+An exact tie in both numbers has not been seen. There the pass takes the first
+by name, as the generator does.
+
+**Crude oil still differs.** In three windows of 1024 by 1024 tiles at frequency
+and size 6 (richness 1), none of the game's 529 wells stands on or next to an
+ore: an ore placed first blocks a well. The zoomed-out pass rolls its wells
+without looking at the ores, and 69 of its 661 stand on or next to one. The ores
+paint over the marks, which hides most of it, but 2% to 4% of the oil pixels
+that still show belong to such a well. No well of either kind came near uranium,
+so the pass's rule for that pair, that oil's mark stays on top, is not graded.
 
 ### Nauvis cliffs against a real surface (#16, slice 4)
 

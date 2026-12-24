@@ -1,25 +1,23 @@
-//! The order-priority overlay resolver, ported from
-//! `src/noise/resources/resolveResource.ts`.
+//! Which ore the zoomed-out resource overlay draws at a world tile, if any.
+//! Ported from `src/noise/resources/resolveResource.ts`; since #635 it picks
+//! the winner as the game does, not the first in order.
 //!
-//! At a world tile, which resource patch (if any) is drawn. The game places
-//! resources in autoplace `order` sequence and a later patch overwrites an
-//! earlier one where they overlap; the preview mirrors that by letting the
-//! FIRST resource in order priority that a real map would hold there win:
-//! `probability >= 0.5` and an amount, `floor(richness)`, of at least 1
-//! ([`ResourcePatches::drawn`]).
+//! The game's generator ([`crate::placement::generate`], which the view at one
+//! tile per pixel runs) serves the ores in two groups by autoplace `order`:
+//! `"b"` is coal, copper, iron and stone, and `"c"` is uranium. This resolver
+//! has no roll, so an ore takes part where its probability is at least 0.5.
 //!
-//! **An ore with no amount gives the tile to the next one** (#632). The game
-//! creates nothing for an amount of 0. Where two ores saturate on one tile it
-//! breaks the tie by the higher richness, so an ore with less than 1 loses to
-//! any that has more, and the tile is empty only when none of them has 1.
-//! Measured on a real surface (`scripts/probes/nauvis-ore-richness`).
+//! 1. **Inside a group, the tile goes to the highest probability**, a tie to
+//!    the higher richness, and a full tie to the first by name.
+//! 2. **The group's winner is drawn if its amount, `floor(richness)`, is at
+//!    least 1** (#632). The game creates nothing for an amount of 0.
+//! 3. **Uranium gets the tile only if no ore of the first group is there**,
+//!    however rich it is. An ore already on the tile blocks it.
 //!
-//! **Where both ores have an amount, this resolver still differs from the
-//! game**: it keeps the first in order, and the game keeps the richer one. The
-//! view at one tile per pixel ([`crate::placement::nauvis`]) follows the game.
+//! Measured on real surfaces (`scripts/probes/nauvis-ore-richness`), all but
+//! the full tie, which no captured tile has and which follows the generator.
 //!
-//! Priority is autoplace `order` (`"b"` before `"c"`), then `patch_set_index`
-//! within an order. All six resources share one candidate stream partitioned by
+//! All six resources share one candidate stream partitioned by
 //! `skip_span = 6` / `skip_offset = patch_set_index` for the regular set, and
 //! the four solids share another partitioned by `skip_span = 4` / the same
 //! offset - the solids register first, so their starting-set index equals their
@@ -33,16 +31,14 @@
 //! to paint its whole patch extent as solid ore** - 1,234 tiles against the
 //! game's 8 entities in `[0,0]-[512,512]`.
 //!
-//! [`pick_winner`] still ranks oil correctly; it is a pure priority function
-//! over whatever it is handed. [`compare_priority`] is public for the same
-//! reason the TypeScript exports it: the renderer needs the same rule for a
-//! resource this resolver does not hold, and two copies of the rule is how the
-//! oil-versus-uranium inversion of #22 item 3 got in.
+//! [`compare_priority`] is only for oil's mark: the renderer asks it which
+//! ores the mark is drawn over.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use crate::distance_from_nearest_point::Point;
+use crate::eval::math::min2;
 use crate::expressions::nauvis_map_type::NauvisElevation;
 
 use super::nauvis_catalog::{
@@ -108,27 +104,10 @@ pub fn compare_priority(a: &ResourceParams, b: &ResourceParams) -> Ordering {
         .then(a.patch_set_index.cmp(&b.patch_set_index))
 }
 
-/// The order-priority winner among the resources present at a tile, or `None`.
-///
-/// Pure - the field evaluation lives in [`ResourceResolver`]. Ties keep the
-/// EARLIER element, because the TypeScript replaces `best` only on a strict
-/// `< 0`.
-#[must_use]
-pub fn pick_winner<'a>(present: &[&'a ResourceParams]) -> Option<&'a ResourceParams> {
-    let mut best: Option<&'a ResourceParams> = None;
-    for p in present {
-        if best.is_none_or(|b| compare_priority(p, b) == Ordering::Less) {
-            best = Some(p);
-        }
-    }
-    best
-}
-
 /// The compiled resolver over the THRESHOLD catalog resources whose `size`
 /// control is above 0.
 pub struct ResourceResolver {
-    /// Pre-sorted by [`compare_priority`], so the first present resource is the
-    /// winner and no per-tile `present` list has to be built.
+    /// Sorted as the generator serves them: by autoplace `order`, then by name.
     fields: Vec<(&'static ResourceParams, ResourcePatches)>,
 }
 
@@ -169,22 +148,41 @@ impl ResourceResolver {
             );
             fields.push((params, patches));
         }
-        fields.sort_by(|a, b| compare_priority(a.0, b.0));
+        fields.sort_by_key(|(p, _)| (order_rank(p.order), p.name));
         Self { fields }
     }
 
-    /// The resource drawn at `(x, y)`, or `None`.
+    /// The resource drawn at `(x, y)`, or `None`, by the module header's rule.
     #[must_use]
     pub fn resolve(&self, x: f64, y: f64) -> Option<&'static ResourceParams> {
-        for (params, patches) in &self.fields {
-            if patches.drawn(x, y) {
-                return Some(params);
+        for group in self.fields.chunk_by(|a, b| a.0.order == b.0.order) {
+            let mut best: Option<(&(&'static ResourceParams, ResourcePatches), f64)> = None;
+            for ore in group {
+                let Some(field) = ore.1.field_if_likely(x, y) else {
+                    continue;
+                };
+                // The probability is the field clamped to 1. The richness is
+                // read only for a tie, and for the winner.
+                let wins = best.is_none_or(|(b, b_field)| {
+                    let (p, b_p) = (min2(field, 1.0), min2(b_field, 1.0));
+                    p > b_p
+                        || p == b_p
+                            && ore.1.richness_of(field, x, y) > b.1.richness_of(b_field, x, y)
+                });
+                if wins {
+                    best = Some((ore, field));
+                }
+            }
+            if let Some((ore, field)) = best {
+                if ore.1.richness_of(field, x, y) >= 1.0 {
+                    return Some(ore.0);
+                }
             }
         }
         None
     }
 
-    /// The resources this resolver holds, in priority order.
+    /// The resources this resolver holds, in the order the game serves them.
     #[must_use]
     pub fn resources(&self) -> Vec<&'static ResourceParams> {
         self.fields.iter().map(|(p, _)| *p).collect()
@@ -238,33 +236,12 @@ mod tests {
     }
 
     #[test]
-    fn pick_winner_keeps_the_earlier_element_on_a_tie_and_ignores_input_order() {
-        // The TypeScript replaces `best` only on a strict `< 0`. A `<=` would
-        // keep the LAST of a tie instead, which no ordering test would catch
-        // because ties are between a resource and itself.
-        assert_eq!(pick_winner(&[]), None);
-        assert_eq!(
-            pick_winner(&[p("uranium-ore"), p("stone"), p("crude-oil")]).map(|r| r.name),
-            Some("stone")
-        );
-        assert_eq!(
-            pick_winner(&[p("stone"), p("uranium-ore"), p("crude-oil")]).map(|r| r.name),
-            Some("stone")
-        );
-        // Oil still ranks correctly even though the resolver never holds it.
-        assert_eq!(
-            pick_winner(&[p("uranium-ore"), p("crude-oil")]).map(|r| r.name),
-            Some("crude-oil")
-        );
-    }
-
-    #[test]
-    fn the_resolver_holds_five_resources_in_priority_order_and_never_oil() {
+    fn the_resolver_holds_five_resources_in_the_games_order_and_never_oil() {
         let r = ResourceResolver::new(&ResourceResolverCtx::defaults(123_456));
         let names: Vec<&str> = r.resources().iter().map(|p| p.name).collect();
         assert_eq!(
             names,
-            vec!["iron-ore", "copper-ore", "coal", "stone", "uranium-ore"]
+            vec!["coal", "copper-ore", "iron-ore", "stone", "uranium-ore"]
         );
         assert!(
             r.patches("crude-oil").is_none(),
@@ -289,7 +266,7 @@ mod tests {
         let names: Vec<&str> = r.resources().iter().map(|p| p.name).collect();
         assert_eq!(
             names,
-            vec!["iron-ore", "copper-ore", "stone", "uranium-ore"]
+            vec!["copper-ore", "iron-ore", "stone", "uranium-ore"]
         );
     }
 
@@ -344,34 +321,75 @@ mod tests {
         );
     }
 
+    /// A resolver with every ore at frequency and size 6, and `richness` for
+    /// the ores it names. The rest have a richness slider of `others`.
+    fn overlapping(richness: &[(&str, f64)], others: f64) -> ResourceResolver {
+        let mut ctx = ResourceResolverCtx::defaults(123_456);
+        for params in NAUVIS_RESOURCE_CATALOG.iter() {
+            let named = richness.iter().find(|(n, _)| *n == params.name);
+            ctx.controls.insert(
+                params.control_name.to_string(),
+                ResourceControlLevers {
+                    frequency: 6.0,
+                    size: 6.0,
+                    richness: named.map_or(others, |(_, r)| *r),
+                },
+            );
+        }
+        ResourceResolver::new(&ctx)
+    }
+
+    /// [`ResourceResolver::resolve`] beside the rule written out over the
+    /// public probability and richness, on every fourth tile of a window whose
+    /// ores overlap. The counts are frozen: a window with no overlap would
+    /// grade nothing.
     #[test]
-    fn resolve_returns_the_first_present_resource_in_priority_order() {
-        // Equivalence between the short-circuit loop and the explicit
-        // `pick_winner` over everything present. They are two statements of one
-        // rule, and the fast one is the one that ships.
-        let r = ResourceResolver::new(&ResourceResolverCtx::defaults(123_456));
-        let mut found = 0;
-        for i in 0..500 {
-            let x = f64::from(i) * 7.5 - 800.0;
-            let y = f64::from(i) * 3.25 - 300.0;
-            let present: Vec<&ResourceParams> = r
+    fn resolve_is_the_games_rule_over_every_ore() {
+        let r = overlapping(&[("uranium-ore", 6.0)], 1.0 / 6.0);
+        let (mut shared, mut uranium_blocked, mut not_first) = (0, 0, 0);
+        for i in 0..64 * 64 {
+            let (x, y) = (
+                f64::from(i % 64) * 4.0 - 2816.0,
+                f64::from(i / 64) * 4.0 + 256.0,
+            );
+            let at: Vec<(&str, f64, f64)> = r
                 .fields
                 .iter()
-                .filter(|(_, patches)| {
-                    patches.probability(x, y) >= 0.5 && patches.richness(x, y) >= 1.0
-                })
-                .map(|(p, _)| *p)
+                .map(|(p, f)| (p.name, f.probability(x, y), f.richness(x, y)))
+                .filter(|(_, p, _)| *p >= 0.5)
                 .collect();
-            let expected = pick_winner(&present).map(|p| p.name);
-            assert_eq!(r.resolve(x, y).map(|p| p.name), expected, "at ({x}, {y})");
-            if expected.is_some() {
-                found += 1;
-            }
+            let best = |uranium: bool| {
+                at.iter()
+                    .filter(|(n, _, _)| (*n == "uranium-ore") == uranium)
+                    .reduce(|a, b| if (b.1, b.2) > (a.1, a.2) { b } else { a })
+                    .filter(|(_, _, rich)| *rich >= 1.0)
+                    .map(|(n, _, _)| *n)
+            };
+            let want = best(false).or_else(|| best(true));
+            assert_eq!(r.resolve(x, y).map(|p| p.name), want, "at ({x}, {y})");
+            shared += usize::from(at.len() > 1);
+            uranium_blocked += usize::from(best(true).is_some() && want != Some("uranium-ore"));
+            not_first += usize::from(want.is_some() && want != at.first().map(|(n, _, _)| *n));
         }
-        assert!(
-            found > 0,
-            "no resource was resolved anywhere, so this is vacuous"
-        );
+        assert_eq!((shared, uranium_blocked, not_first), (122, 48, 36));
+    }
+
+    /// Three tiles whose ore a real surface settles (`oracle-nauvis-ore-overlap`
+    /// and `oracle-nauvis-ore-richness`), one for each part of the rule.
+    #[test]
+    fn an_overlap_goes_to_the_ore_the_game_keeps() {
+        let ore = |r: &ResourceResolver, x, y| r.resolve(x, y).map(|p| p.name);
+        // The highest probability first: copper is at 0.74 and far richer, and
+        // the game keeps coal, at 1.
+        let r = overlapping(&[("copper-ore", 10_000.0)], 0.01);
+        assert_eq!(ore(&r, 1191.0, 264.0), Some("coal"));
+        // Then the richness: coal and stone are both at 1, coal is first in
+        // either order, and stone is the richer.
+        let r = overlapping(&[], 1.0 / 6.0);
+        assert_eq!(ore(&r, 35.0, 61.0), Some("stone"));
+        // Not across the groups: uranium is 140 times richer than the coal.
+        let r = overlapping(&[("uranium-ore", 6.0)], 1.0 / 6.0);
+        assert_eq!(ore(&r, 772.0, -274.0), Some("coal"));
     }
 
     /// The game creates no ore whose `floor(richness)` is 0 (#632). At

@@ -749,6 +749,10 @@
       "factorioVersion": "2.1.28",
       "evidence": "captured 2026-12-23 by `FMW_ARM=ribbon node --experimental-strip-types scripts/probes/nauvis-map-types/capture.ts`: a fresh Nauvis surface at map seed 123456 with Ribbon world's two property overrides, `elevation = elevation_lakes` and `trees_forest_path_cutout = 1` (#486). It holds every tile, fish, rock, tree, resource, spawner, worm and cliff of a 512 by 512 window, and eight noise fields at 1,024 positions as f32 bits. Re-running it wrote a byte-identical file (sha256 b7c26c7d4753742b10e31526f532aaa7442907bb3b4eebe98bd473c323e8e3d8)."
     },
+    "oracle-nauvis-ore-overlap.seed123456.json": {
+      "factorioVersion": "2.1.28",
+      "evidence": "captured 2026-12-24 by `FMW_SET=overlap node --experimental-strip-types scripts/probes/nauvis-ore-richness/capture.ts` through factorio-oracle with a 2.1.28 headless install and --version 2.1.28; the script refuses to write unless the run's buildLine contains 'Version: 2.1.28 '. Five fresh Nauvis surfaces at map seed 123456, one per set of resource sliders (read back), with the cliffs, trees, rocks, enemies and oil off: the ore on every tile of the 256 by 256 window at (768, -512), and on 24 single tiles (#635). Re-running it wrote a byte-identical file (sha256 1b7813e422b6cb6d78c24113e70a999f37c27552745c0bd673b2bcebf4090c26)."
+    },
     "oracle-nauvis-ore-richness.seed123456.json": {
       "factorioVersion": "2.1.28",
       "evidence": "captured 2026-12-24 by `node --experimental-strip-types scripts/probes/nauvis-ore-richness/capture.ts` through factorio-oracle with a 2.1.28 headless install and --version 2.1.28; the script refuses to write unless the run's buildLine contains 'Version: 2.1.28 '. Five fresh Nauvis surfaces at map seed 123456, one per set of resource sliders (read back), with the cliffs, trees, rocks and enemies off, and the resource on every tile of the 256 by 256 window -128..127 (#632). Re-running it wrote a byte-identical file (sha256 6a5dff9be620dc48c7992eb20c2e094819e550d677a4cd30150793a5c4db7d72)."

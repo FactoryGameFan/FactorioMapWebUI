@@ -31,8 +31,8 @@
 //! 0, and the group still draws one roll per land tile. A resource draws no
 //! jitter, so the spawners and worms after the ores read the stream where
 //! the ores' rolls end. A tie inside a group goes to the higher richness,
-//! which would decide a tile two saturated ore patches share (no such tile
-//! is in the graded windows). A resource is created only where its richness
+//! which decides a tile two saturated ore patches share (graded by
+//! `oracle-nauvis-ore-richness`). A resource is created only where its richness
 //! truncates to an amount of at least 1 (measured: iron at (107, -17) rolls
 //! a success with richness 0.38 and the game has no ore there).
 //!
