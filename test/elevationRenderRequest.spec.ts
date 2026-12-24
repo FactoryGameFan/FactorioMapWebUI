@@ -642,7 +642,7 @@ describe("fulgora scrap is gated on the view", () => {
    * panel test asserting `view: "all"` was asserting a bare string with
    * nothing behind it. These rows are what give that string its meaning.
    */
-  function fulgoraImage(view: string): Uint8ClampedArray {
+  function fulgoraImage(view: string, extra: object = {}): Uint8ClampedArray {
     const r = runRenderRequest(
       {
         id: 1,
@@ -654,6 +654,7 @@ describe("fulgora scrap is gated on the view", () => {
         originX: -128,
         originY: -128,
         tilesPerPixel: 1,
+        ...extra,
       } as unknown as ElevationRenderRequest,
       engine,
     );
@@ -675,15 +676,19 @@ describe("fulgora scrap is gated on the view", () => {
   }
 
   it("paints scrap for the 'all' composite and for 'resources'", () => {
-    // 177 at this window/seed. Asserted as a floor rather than an equality so
-    // an unrelated terrain change cannot redden it - the discrimination that
-    // matters is "some" against "none", which the next row supplies.
-    //
-    // Confirmed to discriminate by planting the break: dropping `"all"` from
-    // the gate in `runRenderRequest`'s Fulgora branch fails this at
-    // "expected 0 to be greater than 100".
-    expect(scrapPixels("all")).toBeGreaterThan(100);
-    expect(scrapPixels("resources")).toBeGreaterThan(100);
+    // 185 is the game's own count here (a real 2.1.28 surface at surface seed
+    // 123456). The salted roll this replaced drew 177, 75 of them in the right
+    // place (#400).
+    expect(scrapPixels("resources")).toBe(185);
+    // In `all`, half-transparent ruins lie over 126 of those 185, so count the
+    // pixels scrap changes. Confirmed to discriminate by planting the break:
+    // comparing the image with itself fails at "expected 0 to be greater".
+    const all = fulgoraImage("all");
+    const none = fulgoraImage("all", { fulgoraScrapControls: { frequency: 1, size: 0 } });
+    let changed = 0;
+    for (let i = 0; i < all.length; i += 4) changed += Number(all[i] !== none[i]);
+    expect(changed).toBeGreaterThan(100);
+    expect(scrapPixels("all")).toBeGreaterThan(0);
   }, 120000);
 
   it("paints NO scrap for 'terrain'", () => {
