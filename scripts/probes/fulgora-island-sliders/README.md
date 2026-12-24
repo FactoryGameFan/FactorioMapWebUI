@@ -13,9 +13,9 @@ an unpacked Factorio 2.1.28. It takes about 2 seconds. It writes
 `test/fixtures/oracle-fulgora-island-sliders.seed123456.json`, or the path you
 give as the first argument.
 
-`FACTORIO_PROBE_VERSION` names another version. Then give another output
-path, because the committed fixture and its `PROVENANCE.json` entry are
-2.1.28.
+`FACTORIO_PROBE_VERSION` names another version. Then give an output
+path that does not exist yet: only a 2.1.28 capture may replace a file, because the
+committed fixture and its `PROVENANCE.json` entry are 2.1.28.
 
 ## What it does
 

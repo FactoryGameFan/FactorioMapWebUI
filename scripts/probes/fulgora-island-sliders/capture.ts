@@ -5,9 +5,10 @@
  * README beside this file.
  */
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { PERCENT_STEPS } from "../../../src/model/controlScale.ts";
@@ -21,10 +22,9 @@ const ROOT = process.env.FACTORIO_PROBE_ROOT;
 if (!ROOT) throw new Error("set FACTORIO_PROBE_ROOT to an unpacked Factorio folder");
 const FIXTURE = "test/fixtures/oracle-fulgora-island-sliders.seed123456.json";
 const OUT = process.argv[2] ?? FIXTURE;
-if (VERSION !== FIXTURE_VERSION && resolve(OUT) === resolve(FIXTURE)) {
-  throw new Error(
-    `give another output path: the committed fixture is ${FIXTURE_VERSION}, not ${VERSION}`,
-  );
+// Only the fixtures' own version may replace a file. This also covers a link to one.
+if (VERSION !== FIXTURE_VERSION && existsSync(OUT)) {
+  throw new Error(`${OUT} exists, and only a ${FIXTURE_VERSION} capture may replace a file`);
 }
 const SEED = 123456;
 
@@ -121,6 +121,7 @@ async function capture(): Promise<{ dump: CaseDump[]; buildLine: string }> {
     } catch (e) {
       // `error("DUMPED-OK")` exits non-zero on success; the report is on stdout.
       stdout = (e as { stdout?: string }).stdout ?? "";
+      if (!stdout) throw e;
     }
     const report = JSON.parse(stdout) as { provenance?: { buildLine?: string } };
     const buildLine = report.provenance?.buildLine ?? "";
@@ -156,5 +157,7 @@ const fixture = {
   positions,
   cases,
 };
-await writeFile(OUT, `${JSON.stringify(fixture)}\n`);
+await writeFile(OUT, `${JSON.stringify(fixture)}\n`, {
+  flag: VERSION === FIXTURE_VERSION ? "w" : "wx",
+});
 console.log(`${buildLine}\nwrote ${OUT}`);
