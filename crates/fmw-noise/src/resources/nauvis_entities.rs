@@ -39,6 +39,7 @@
 
 use crate::distance_from_nearest_point::Point;
 use crate::eval::math::f32r;
+use crate::expressions::nauvis_map_type::NauvisElevation;
 use crate::random_penalty::{random_penalty_batch, RandomPenaltyParams, RandomPenaltyPosition};
 
 use super::nauvis_catalog::NAUVIS_RESOURCE_CATALOG;
@@ -94,6 +95,8 @@ pub struct NauvisResourceInputs {
     pub starting_positions: Vec<Point>,
     pub segmentation_multiplier: f64,
     pub water_level: f64,
+    /// Which tree the map's `elevation` property names.
+    pub elevation: NauvisElevation,
 }
 
 impl NauvisResourceFields {
@@ -116,6 +119,7 @@ impl NauvisResourceFields {
                         segmentation_multiplier: inputs.segmentation_multiplier,
                         water_level: inputs.water_level,
                         starting_lake_positions: None,
+                        elevation: inputs.elevation,
                         regular_skip_span: REGULAR_SKIP_SPAN,
                         regular_skip_offset: params.patch_set_index,
                         starting_skip_span: STARTING_SKIP_SPAN,
@@ -275,6 +279,7 @@ mod tests {
             starting_positions: vec![Point { x: 0.0, y: 0.0 }],
             segmentation_multiplier: 1.0,
             water_level: 0.0,
+            elevation: crate::expressions::nauvis_map_type::NauvisElevation::Nauvis,
         });
         // Iron's edge at (107, -17); spawn; stone, copper, coal, oil and
         // uranium patches of the 1024 window at seed 123456.

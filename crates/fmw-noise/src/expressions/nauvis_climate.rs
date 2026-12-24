@@ -35,6 +35,7 @@
 use crate::at::At;
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
 use crate::eval::math::{clamp, f32r, lerp_f32, max2, min, min2, slider_to_linear};
+use crate::expressions::nauvis_map_type::NauvisOverrides;
 use crate::expressions::nauvis_shared::{NauvisShared, NauvisSharedParams};
 use crate::quick_multioctave_noise::{
     octave_terms as quick_octave_terms, sum_octaves_at as quick_sum_octaves_at,
@@ -59,6 +60,8 @@ pub struct AuxParams {
     pub frequency: f64,
     /// `control:aux:bias`.
     pub bias: f64,
+    /// The map's property overrides; `aux_basic` is read here.
+    pub overrides: NauvisOverrides,
 }
 
 impl AuxParams {
@@ -70,13 +73,16 @@ impl AuxParams {
             segmentation_multiplier: 1.0,
             frequency: 1.0,
             bias: 0.0,
+            overrides: NauvisOverrides::default(),
         }
     }
 }
 
-/// `clamp(0.5 + bias + 0.06 * (plateaus - 0.4) + noise, 0, 1)`.
+/// `clamp(0.5 + bias + 0.06 * (plateaus - 0.4) + noise, 0, 1)`, or
+/// `aux_basic`, which is the same without the plateau term.
 pub struct Aux {
     bias: f64,
+    basic: bool,
     shared: NauvisShared,
     noise: QuickOctaves,
 }
@@ -86,6 +92,7 @@ impl Aux {
     pub fn new(params: &AuxParams) -> Self {
         Self {
             bias: params.bias,
+            basic: params.overrides.aux_basic,
             shared: NauvisShared::new(&NauvisSharedParams {
                 seed0: params.seed0,
                 segmentation_multiplier: params.segmentation_multiplier,
@@ -119,9 +126,13 @@ impl Aux {
     #[must_use]
     pub fn eval_at(&self, at: At) -> f64 {
         let base = f32r(0.5 + f32r(self.bias));
-        let plateaus = f32r(f32r(0.06) * f32r(self.shared.plateaus_at(at) - f32r(0.4)));
+        let base = if self.basic {
+            base
+        } else {
+            f32r(base + f32r(f32r(0.06) * f32r(self.shared.plateaus_at(at) - f32r(0.4))))
+        };
         clamp(
-            f32r(f32r(base + plateaus) + f64::from(quick_sum_octaves_at(at, &self.noise))),
+            f32r(base + f64::from(quick_sum_octaves_at(at, &self.noise))),
             0.0,
             1.0,
         )
@@ -151,6 +162,9 @@ pub struct MoistureParams {
     /// Spawn points for the starting-area region distance (UNCAPPED, unlike the
     /// elevation tree's `starting_lake_distance`).
     pub starting_positions: Vec<Point>,
+    /// The map's property overrides; `moisture_basic` and `no_forest_paths`
+    /// are read here.
+    pub overrides: NauvisOverrides,
 }
 
 impl MoistureParams {
@@ -165,14 +179,18 @@ impl MoistureParams {
             starting_area_moisture_size: 1.0,
             starting_area_moisture_frequency: 1.0,
             starting_positions: vec![Point { x: 0.0, y: 0.0 }],
+            overrides: NauvisOverrides::default(),
         }
     }
 }
 
 /// The most composed of the three: a base noise term, a starting-area bias
 /// blend, and a cutout that pulls moisture down near cliffs and forest paths so
-/// they are not swallowed by high-moisture biomes.
+/// they are not swallowed by high-moisture biomes. `moisture_basic` keeps the
+/// first two and drops the plateau term and the cutout.
 pub struct Moisture {
+    basic: bool,
+    no_forest_paths: bool,
     base_bias: f64,
     starting_bias: f64,
     /// `control:starting_area_moisture:frequency / 400`, folded in f32.
@@ -196,6 +214,8 @@ impl Moisture {
         ));
         let starting_bias_magnitude = f32r(2.0 * starting_bias_change).abs();
         Self {
+            basic: params.overrides.moisture_basic,
+            no_forest_paths: params.overrides.no_forest_paths,
             base_bias,
             starting_bias: lerp_f32(
                 base_bias,
@@ -245,6 +265,14 @@ impl Moisture {
             lerp_f32(self.base_bias, self.starting_bias, starting_bias_region);
 
         let noise = f64::from(quick_sum_octaves_at(at, &self.noise));
+        if self.basic {
+            // `clamp(0.45 + moisture_adjusted_bias + moisture_noise, 0, 1)`.
+            return clamp(
+                f32r(f32r(f32r(0.45) + moisture_adjusted_bias) + noise),
+                0.0,
+                1.0,
+            );
+        }
         let plateau_term = f32r(f32r(0.08) * f32r(self.shared.plateaus_at(at) - f32r(0.6)));
         let moisture_main = clamp(
             f32r(f32r(f32r(f32r(0.4) + moisture_adjusted_bias) + noise) - plateau_term),
@@ -254,11 +282,15 @@ impl Moisture {
 
         // Three different fields, three different knees and three different
         // gains. The smallest wins, so any one of them can open the cutout.
-        let trees_forest_path_cutout = min(&[
-            f32r(f32r(self.shared.bridge_billows_at(at) - f32r(0.07)) * 5.0),
-            f32r(f32r(self.shared.hills_at(at) - f32r(0.1)) * 3.0),
-            f32r(f32r(self.shared.forest_path_billows_at(at) - f32r(0.07)) * 3.0),
-        ]);
+        let trees_forest_path_cutout = if self.no_forest_paths {
+            1.0
+        } else {
+            min(&[
+                f32r(f32r(self.shared.bridge_billows_at(at) - f32r(0.07)) * 5.0),
+                f32r(f32r(self.shared.hills_at(at) - f32r(0.1)) * 3.0),
+                f32r(f32r(self.shared.forest_path_billows_at(at) - f32r(0.07)) * 3.0),
+            ])
+        };
 
         max2(
             min2(moisture_main, f32r(0.45)),

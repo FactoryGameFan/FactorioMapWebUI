@@ -65,6 +65,7 @@ when this file does not. Get it with `shasum -a 256 src/noise/wasm/engine.wasm`.
 | 18 (#16, #584) | Nauvis slices 2 and 3 - the spawners and worms, then the six resources with crude oil's chunk penalty and the ores' tree removal, placed as a REAL surface places them; only the cliffs still drew by their old rule | resources and enemies done |
 | 19 (#16) | Nauvis slice 4 - the cliffs, placed as a REAL surface places them, with the cascade and the entities' blocking; #16 closed. The ores' tree-removal roll is the one thing a preview cannot reproduce (75 px in `all` at High) | done |
 | 20 (#586) | Aquilo's well tile rewrite in `all`, `resources` and `rocks`, drawn as its expected outcome (each well's 3 x 3 to `snow-lumpy`, a ring to `ice-rough`), calibrated on four seeds; tile errors against the map a player gets fall from 2,756 to 1,493 at seed 123456 | done |
+| 21 (#486) | Nauvis's Lakes and Island map types, the property overrides of the game's own Lakes, Island and Ribbon world presets, in every view | done |
 
 **Every planet, every view the panel offers, renders through the engine.** Gleba
 offers terrain, trees, cliffs, resources, enemies and all, and since 2026-11-28 it is open to every visitor. The
@@ -82,11 +83,12 @@ spans the Nauvis family only. **There is no TypeScript path left for either to
 take**: #227 deleted the Nauvis and Vulcanus arms and #371 the Fulgora one.
 Neither case is reachable from the app.
 
-**Nauvis's cutover has a third guard: the SPAWN.** The Nauvis block carries no
-spawn list, so the module fixes it at the origin, and `runRenderRequest` refuses
-the engine when `startingPositions` is anything else. That is a correctness
-guard rather than a missing optimisation - `startingPositions` reaches
-`elevation_nauvis`'s distance term and `moisture`'s starting-area blend.
+**Nauvis reads the map's SPAWN list, and every pass must use it.** The Nauvis
+block carries up to 8 starting points, and a longer list is refused. An empty
+list means one spawn at the origin. The spawn reaches the elevation's distance
+term, `moisture`'s starting-area blend, the starting ores and the cliffs. The
+zoomed-out resource and cliff passes once put it back at the origin, which only
+shows on a map whose spawn is somewhere else.
 
 **`view: "elevation"` is three `view` codes** - `elevationLakes`,
 `elevationNauvis`, `elevationIsland` - rather than one plus a `mapType` field,
@@ -95,11 +97,11 @@ v1. Adding codes is free; adding a field is a layout change. `render_nauvis`
 takes them before it builds a tile catalog, since the view is a sign test on one
 tree with no argmax and no overlay.
 
-It was never a dev-mode curiosity, which is why it was worth porting.
-`"elevation"` is the request DEFAULT, and `ElevationPreviewPanel`'s
-`effectiveView` returns it unconditionally for any Nauvis preset whose map type
-is not "nauvis" - **outside** the `devMode` branch - so it is what an ordinary
-user sees on every Lakes or Island preset, two of the three map types.
+`"elevation"` is the request DEFAULT. Until #486 it was also what an ordinary
+user saw on every Lakes or Island map, because those had no terrain. Now it is
+a dev-mode view only, and `mapType` picks nothing but which of the three trees
+it draws. The other views read the map type from the Nauvis block's override
+slots (see "Nauvis map types" below).
 
 `test/wasmElevationRenderParity.spec.ts` grades those three codes, and **its
 windows are MEASURED rather than chosen**: two obvious far-field windows turned
@@ -2579,6 +2581,56 @@ roll, which draws from a random generator the whole surface shares and so
 cannot be reproduced by a preview, and what it moves: 75 px in `all` at
 High.
 
+### Nauvis map types against a real surface (#486)
+
+Lakes and Island are not separate planets. Each is Nauvis with some named
+properties pointed at another expression, so the engine takes them as switches
+(`NauvisOverrides` in `expressions/nauvis_map_type.rs`) and every other rule in
+the Nauvis sections above holds unchanged. With no switch set the render is the
+old Nauvis render, byte for byte.
+
+| override                        | read by                                    | dropdown Lakes / Island | Lakes / Island preset | Ribbon world |
+| ------------------------------- | ------------------------------------------ | ----------------------- | --------------------- | ------------ |
+| `elevation`                     | the two water tiles, the starting ores     | yes                     | yes                   | lakes        |
+| `moisture_basic`                | the land tiles, trees and rocks            | no                      | yes                   | no           |
+| `aux_basic`                     | the land tiles, trees and rocks            | no                      | yes                   | no           |
+| `cliffiness_basic`              | the cliffs                                 | no                      | yes                   | no           |
+| `cliff_elevation_from_elevation` | the cliffs                                | no                      | yes                   | no           |
+| `trees_forest_path_cutout` = 1  | the trees                                  | no                      | yes                   | yes          |
+
+The presets also ask for a cliff smoothing of 1, which the Nauvis planet sets
+back to 0, so a real game has none. `src/model/nauvisOverrides.ts` reads the
+switches off the preset. Any other expression name is ignored, as before.
+
+Graded over 512 x 512 windows at map seed 123456 on Factorio 2.1.28
+(`scripts/probes/nauvis-map-types/`):
+
+| arm           | tiles              | cliffs         | all entities (matched / ours / game) | `all` view, pixels off |
+| ------------- | ------------------ | -------------- | ------------------------------------ | ---------------------: |
+| lakes         | 262,144 of 262,144 | 114 of 114     | 8,193 / 8,193 / 8,195                |                      3 |
+| island        | 262,144 of 262,144 | 228 of 228     | 11,202 / 11,205 / 11,210             |                     51 |
+| lakes-preset  | 262,144 of 262,144 | 1,186 of 1,186 | 12,630 / 12,630 / 12,634             |                      5 |
+| island-preset | 262,144 of 262,144 | 828 of 828     | 14,515 / 14,517 / 14,529             |                     65 |
+| ribbon        | 262,144 of 262,144 | 114 of 114     | 15,748 / 15,748 / 15,749             |                      0 |
+
+**Every miss is the ores' tree-removal roll**, the one thing a preview cannot
+reproduce ("Nauvis resources" above). Hand the replay the trees the game kept
+(`FMW_KEEP=1`) and all five arms place every entity exactly. On the two Island
+arms one kept tree also moves a spawner and its worms near (-358, 325), which
+is most of their pixels.
+
+`fixtures/nauvis_map_types.rs` replays the captures on the Rust side: 128
+windows in the gate, the whole window in the ignored
+`nauvis_map_types_whole_window`. `test/wasmNauvisMapTypeParity.spec.ts` freezes
+the pixel counts from a preset to the picture. At other zooms no capture grades
+the overlays; the spec only shows that the cliff, resource, tree and rock
+passes read the overrides.
+
+The cost is no higher than plain Nauvis. Node on hammond, one 512 x 512 tile at
+the origin, Fast, median of five: `all` 1,106 ms for the default map, 986 for
+Lakes, 1,068 for Island, 933 and 980 for the two presets; `terrain` 859, 768,
+788, 643 and 687.
+
 ### Fulgora: the terrain view, graded against a real surface
 
 Fulgora's terrain now matches `get_tile` on a REAL surface at every one of
@@ -3571,7 +3623,7 @@ declares `params_bytes`, then a per-planet block follows:
 | Aquilo   | 128   | 192     |
 | Gleba    | 88    | 152     |
 | Fulgora  | 64    | 128     |
-| Nauvis   | 520   | 584     |
+| Nauvis   | 536   | 600     |
 | Vulcanus | 312   | 376     |
 
 **v3 added one word to the prefix: `u32 accuracy` at offset 56** (0 = High,
@@ -3583,7 +3635,7 @@ block growing at its end does not. Any other value is `BadAccuracy` (status
 that builds its own request grades the High render; the app always sends its
 setting.
 
-**Nauvis is the largest, so `REQUEST_BYTES` is 584.** Do not quote that table
+**Nauvis is the largest, so `REQUEST_BYTES` is 600.** Do not quote that table
 from here - it has gone stale once already, because a block grows whenever an
 overlay lands. The constants are declared in three places that must agree, and
 reading all three at once is both the current answer and the check that they
@@ -3597,9 +3649,10 @@ grep -n '_BYTES' crates/fmw-wasm/src/abi.rs src/noise/wasm/request.ts \
 **A planet block can grow with NO version bump, and that is the split working.**
 Vulcanus's has grown twice (248 -> 280 for the cliff view, 280 -> 312 for the
 overlays), Fulgora's once (#363, 48 -> 64, for `control:scrap:frequency` and
-`:size`), and Nauvis's seven times (64 -> 96 -> 144 -> 160 -> 232 -> 376 -> 512
--> 520, #339 appending the spawn list and then the starting-area radius, the
-enemy field's `20 / radius` term).
+`:size`), and Nauvis's eight times (64 -> 96 -> 144 -> 160 -> 232 -> 376 -> 512
+-> 520 -> 536, #339 appending the spawn list and then the starting-area radius,
+the enemy field's `20 / radius` term, and #486 the elevation and the override
+bits).
 `BadParamsLength` refuses a writer whose declared length disagrees. **A version
 bump is for a change to the COMMON prefix**, which every planet reads.
 

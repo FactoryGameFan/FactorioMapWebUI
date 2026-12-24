@@ -125,33 +125,21 @@ const unsupportedMessage = computed(() => {
 });
 
 // Which toggles a planet offers comes from PLANET_CAPABILITIES, the one table
-// `runRenderRequest` also reads. Nauvis is the exception: its tile views read
-// the Nauvis climate, so they are only faithful for the "nauvis" map type, and
-// a Lakes or Island preset gets elevation only. See `viewAvailable` and
-// `effectiveView` below.
+// `runRenderRequest` also reads. The Nauvis map type does not change it: Lakes
+// and Island draw every view the default map does (#486).
 
 // The user's desired view. Defaults to the full composite, which is the closest
 // thing to the game's own map preview - and with dev mode off (the default) it
 // is the only view a user ever gets, since the toggles are hidden.
 const view = ref<PreviewView>("all");
-const nauvisMapType = computed(() => preview.value?.mapType === "nauvis");
-// Lakes and Island render elevation only; say so once a render is asked for.
-const elevationOnlyNote = computed(() => {
-  const info = preview.value;
-  if (planet.value !== "nauvis" || !info?.supported || nauvisMapType.value) return null;
-  if (seed.value === null && !hasRendered.value) return null;
-  return `Full terrain is not available for the ${info.mapTypeLabel} map type yet; showing elevation.`;
-});
-// Nauvis gates every overlay on the preset's map type. Any other planet offers a
-// toggle for each view in its PLANET_CAPABILITIES `views`, so turning a planet's
-// toggles on is a table edit (the render path still needs a branch for it, and
-// throws without one). A view in neither `views` nor `fallToTerrain` gets a
-// disabled toggle, and the render path may refuse it - though Fulgora still
-// renders `landmask` and `resources` internally.
+// A planet offers a toggle for each view in its PLANET_CAPABILITIES `views`, so
+// turning a planet's toggles on is a table edit (the render path still needs a
+// branch for it, and throws without one). A view in neither `views` nor
+// `fallToTerrain` gets a disabled toggle, and the render path may refuse it -
+// though Fulgora still renders `landmask` and `resources` internally.
 const viewAvailable = (v: PreviewView): boolean =>
-  planet.value === "nauvis"
-    ? nauvisMapType.value
-    : PLANET_CAPABILITIES[planet.value].views.includes(v);
+  PLANET_CAPABILITIES[planet.value].views.includes(v);
+const elevationAvailable = computed(() => viewAvailable("elevation"));
 const terrainAvailable = computed(() => viewAvailable("terrain"));
 const resourcesAvailable = computed(() => viewAvailable("resources"));
 const cliffsAvailable = computed(() => viewAvailable("cliffs"));
@@ -159,34 +147,18 @@ const rocksAvailable = computed(() => viewAvailable("rocks"));
 const enemiesAvailable = computed(() => viewAvailable("enemies"));
 const treesAvailable = computed(() => viewAvailable("trees"));
 const allAvailable = computed(() => viewAvailable("all"));
-// Nauvis renders elevation for every map type (Lakes and Island show nothing
-// else), so the toggle stays on there even when the map type is not "nauvis".
-const elevationAvailable = computed(() => viewAvailable("elevation") || planet.value === "nauvis");
-// What actually renders:
-//   - Any planet but Nauvis: in dev mode, the user's pick when it is one of the
-//     planet's `views` in PLANET_CAPABILITIES; otherwise "all". This returns
-//     before the map-type check, which is about the Nauvis climate and must not
-//     turn another planet's render into "elevation".
-//   - Nauvis with a Lakes or Island preset: always "elevation". The tile views
-//     read the Nauvis climate and tile catalog whatever the map type, so they
-//     would be unfaithful there.
-//   - Nauvis with the "nauvis" map type: the user's pick in dev mode, "all"
-//     otherwise. `view` outlives the hidden toggles, so without this a stale
-//     pick from an earlier dev-mode session could get stuck with no way back.
-// Deriving this (instead of the old watch that reset `view`) means a round trip
-// through a Lakes preset no longer destroys the chosen view.
-const effectiveView = computed<PreviewView>(() => {
-  if (planet.value !== "nauvis") {
-    // Only views in the planet's table row have a toggle; anything else the
-    // user last picked (on Nauvis, say) falls back to the composite.
-    if (ui.devMode && PLANET_CAPABILITIES[planet.value].views.includes(view.value)) {
-      return view.value;
-    }
-    return "all";
-  }
-  if (!nauvisMapType.value) return "elevation";
-  return ui.devMode ? view.value : "all";
-});
+/** Why a toggle is off, or nothing when it is on. */
+const viewTitle = (v: PreviewView, name: string): string | undefined =>
+  viewAvailable(v)
+    ? undefined
+    : `${name} view is not available for ${PLANET_LABELS[planet.value]} yet`;
+// What actually renders: in dev mode, the user's pick when it is one of the
+// planet's `views` in PLANET_CAPABILITIES; otherwise "all". `view` outlives the
+// hidden toggles, so without the dev-mode test a stale pick from an earlier
+// session could get stuck with no way back.
+const effectiveView = computed<PreviewView>(() =>
+  ui.devMode && viewAvailable(view.value) ? view.value : "all",
+);
 
 // Whether the picture being asked for depends on the accuracy setting. The
 // engine reads it only for the entity views of Aquilo, Gleba and Nauvis (see
@@ -251,6 +223,7 @@ async function generate(reroll = false) {
         seed0,
         planet: planet.value,
         mapType: info.mapType,
+        nauvisOverrides: info.nauvisOverrides,
         view: effectiveView.value,
         width: PREVIEW_PX,
         height: PREVIEW_PX,
@@ -406,11 +379,7 @@ function setAccuracy(value: string) {
           data-test="view-elevation"
           :variant="effectiveView === 'elevation' ? 'tool' : 'default'"
           :disabled="!elevationAvailable"
-          :title="
-            elevationAvailable
-              ? undefined
-              : `Elevation view is not available for ${PLANET_LABELS[planet]} yet`
-          "
+          :title="viewTitle('elevation', 'Elevation')"
           @click="view = 'elevation'"
         >
           Elevation
@@ -419,9 +388,7 @@ function setAccuracy(value: string) {
           data-test="view-terrain"
           :variant="effectiveView === 'terrain' ? 'tool' : 'default'"
           :disabled="!terrainAvailable"
-          :title="
-            terrainAvailable ? undefined : 'Terrain view is only available for the Nauvis map type'
-          "
+          :title="viewTitle('terrain', 'Terrain')"
           @click="view = 'terrain'"
         >
           Terrain
@@ -430,11 +397,7 @@ function setAccuracy(value: string) {
           data-test="view-resources"
           :variant="effectiveView === 'resources' ? 'tool' : 'default'"
           :disabled="!resourcesAvailable"
-          :title="
-            resourcesAvailable
-              ? undefined
-              : 'Resources view is only available for the Nauvis map type'
-          "
+          :title="viewTitle('resources', 'Resources')"
           @click="view = 'resources'"
         >
           Resources
@@ -443,9 +406,7 @@ function setAccuracy(value: string) {
           data-test="view-enemies"
           :variant="effectiveView === 'enemies' ? 'tool' : 'default'"
           :disabled="!enemiesAvailable"
-          :title="
-            enemiesAvailable ? undefined : 'Enemies view is only available for the Nauvis map type'
-          "
+          :title="viewTitle('enemies', 'Enemies')"
           @click="view = 'enemies'"
         >
           Enemies
@@ -454,9 +415,7 @@ function setAccuracy(value: string) {
           data-test="view-cliffs"
           :variant="effectiveView === 'cliffs' ? 'tool' : 'default'"
           :disabled="!cliffsAvailable"
-          :title="
-            cliffsAvailable ? undefined : 'Cliffs view is only available for the Nauvis map type'
-          "
+          :title="viewTitle('cliffs', 'Cliffs')"
           @click="view = 'cliffs'"
         >
           Cliffs
@@ -465,9 +424,7 @@ function setAccuracy(value: string) {
           data-test="view-trees"
           :variant="effectiveView === 'trees' ? 'tool' : 'default'"
           :disabled="!treesAvailable"
-          :title="
-            treesAvailable ? undefined : 'Trees view is only available for the Nauvis map type'
-          "
+          :title="viewTitle('trees', 'Trees')"
           @click="view = 'trees'"
         >
           Trees
@@ -476,9 +433,7 @@ function setAccuracy(value: string) {
           data-test="view-rocks"
           :variant="effectiveView === 'rocks' ? 'tool' : 'default'"
           :disabled="!rocksAvailable"
-          :title="
-            rocksAvailable ? undefined : 'Rocks view is only available for the Nauvis map type'
-          "
+          :title="viewTitle('rocks', 'Rocks')"
           @click="view = 'rocks'"
         >
           Rocks
@@ -487,9 +442,7 @@ function setAccuracy(value: string) {
           data-test="view-all"
           :variant="effectiveView === 'all' ? 'tool' : 'default'"
           :disabled="!allAvailable"
-          :title="
-            allAvailable ? undefined : 'All-layers view is only available for the Nauvis map type'
-          "
+          :title="viewTitle('all', 'All-layers')"
           @click="view = 'all'"
         >
           All
@@ -532,9 +485,6 @@ function setAccuracy(value: string) {
         {{ loading ? "Rendering..." : "Generate" }}
       </FButton>
     </div>
-    <p v-if="elevationOnlyNote" class="dim note" data-test="elevation-only-note">
-      {{ elevationOnlyNote }}
-    </p>
     <div class="preview-stage f-bevel-in">
       <div v-show="supported && hasRendered && !error" class="preview-frame f-preview-media">
         <canvas

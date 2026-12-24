@@ -25,6 +25,7 @@ use super::nauvis_catalog::ResourceParams;
 use super::regular_patches::{richness_distance_factor, RegularPatches, RegularPatchesCtx};
 use super::resource_math::ResourceControlLevers;
 use super::starting_patches::{StartingPatches, StartingPatchesCtx};
+use crate::expressions::nauvis_map_type::NauvisElevation;
 use crate::spot_selection::SelectedSpot;
 
 /// Everything one `all_patches` field needs.
@@ -37,6 +38,8 @@ pub struct ResourcePatchesCtx {
     pub segmentation_multiplier: f64,
     pub water_level: f64,
     pub starting_lake_positions: Option<Vec<Point>>,
+    /// Which tree the map's `elevation` property names.
+    pub elevation: NauvisElevation,
     /// Regular set skip params. 1/0 for the isolated oracle; 6/index in the app.
     pub regular_skip_span: usize,
     pub regular_skip_offset: usize,
@@ -57,6 +60,7 @@ impl ResourcePatchesCtx {
             segmentation_multiplier: 1.0,
             water_level: 0.0,
             starting_lake_positions: None,
+            elevation: NauvisElevation::Nauvis,
             regular_skip_span: 1,
             regular_skip_offset: 0,
             starting_skip_span: 1,
@@ -112,6 +116,7 @@ impl ResourcePatches {
                 segmentation_multiplier: ctx.segmentation_multiplier,
                 water_level: ctx.water_level,
                 starting_lake_positions: ctx.starting_lake_positions.clone(),
+                elevation: ctx.elevation,
                 skip_span: ctx.starting_skip_span,
                 skip_offset: ctx.starting_skip_offset,
             },

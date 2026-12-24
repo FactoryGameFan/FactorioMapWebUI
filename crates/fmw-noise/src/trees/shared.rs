@@ -34,6 +34,7 @@ use super::catalog::TREE_SMALL_NOISE_SEED1;
 /// `(seed0, segmentation)`.
 pub struct TreeShared<'a> {
     shared: &'a NauvisShared,
+    no_forest_paths: bool,
     small_noise: Prepared,
 }
 
@@ -42,6 +43,7 @@ impl<'a> TreeShared<'a> {
     pub fn new(seed0: u32, shared: &'a NauvisShared) -> Self {
         Self {
             shared,
+            no_forest_paths: false,
             small_noise: Prepared::new(&MultioctaveParams {
                 seed0,
                 seed1: TREE_SMALL_NOISE_SEED1,
@@ -52,6 +54,14 @@ impl<'a> TreeShared<'a> {
                 output_scale: 0.5,
             }),
         }
+    }
+
+    /// With `trees_forest_path_cutout` set to 1 on the map when `on`, as the
+    /// Lakes, Island and Ribbon world presets do.
+    #[must_use]
+    pub fn without_forest_paths(mut self, on: bool) -> Self {
+        self.no_forest_paths = on;
+        self
     }
 
     /// `tree_small_noise`.
@@ -78,6 +88,9 @@ impl<'a> TreeShared<'a> {
     /// [`Self::forest_path_cutout`] at an [`At`]; on a tile the grid path.
     #[must_use]
     pub fn forest_path_cutout_at(&self, at: At) -> f64 {
+        if self.no_forest_paths {
+            return 1.0;
+        }
         min(&[
             f32r(f32r(self.shared.bridge_billows_at(at) - f32r(0.07)) * 5.0),
             f32r(f32r(self.shared.hills_at(at) - f32r(0.1)) * 3.0),

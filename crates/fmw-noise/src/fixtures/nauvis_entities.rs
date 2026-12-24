@@ -14,13 +14,14 @@
 use super::{count_exact_bits, load_captured_at};
 use crate::at::At;
 use crate::cliffs::catalog::{CliffControls, CliffSettings};
-use crate::cliffs::fields::{CliffFieldParams, NauvisCliffFields};
+use crate::cliffs::fields::NauvisCliffFields;
 use crate::cliffs::standing::StandingCliff;
 use crate::distance_from_nearest_point::Point;
 use crate::enemies::autoplace::NauvisEnemyFields;
 use crate::enemies::catalog::DEFAULT_STARTING_AREA_RADIUS;
 use crate::enemies::field::{EnemyBaseField, EnemyFieldParams};
 use crate::expressions::nauvis_climate::{Aux, AuxParams};
+use crate::expressions::nauvis_map_type::{NauvisElevation, NauvisOverrides};
 use crate::expressions::nauvis_stack::{NauvisCtx, NauvisStack};
 use crate::placement::generate::{Positioning, FIXED_ONE};
 use crate::placement::nauvis::{
@@ -31,7 +32,6 @@ use crate::placement::nauvis::{
 };
 use crate::placement::nauvis_cliffs::{nauvis_cliffs, NauvisCliffRules, ResourceTiles};
 use crate::resources::nauvis_entities::{NauvisResourceFields, NauvisResourceInputs};
-use crate::resources::resource_math::ResourceControlLevers;
 use crate::rocks::field::{NauvisRockFields, RockFieldParams};
 use crate::test_json::Json;
 use crate::tiles::nauvis_catalog::{NauvisTile, NauvisTileCatalog, TILE_ORDER};
@@ -50,7 +50,7 @@ pub(super) const DEFAULT_FIXTURE: &str =
     "test/fixtures/oracle-nauvis-real-surface-entities-default.seed123456.json";
 
 /// Nauvis's surface seed is the map seed.
-const SEED: u32 = 123_456;
+pub(super) const SEED: u32 = 123_456;
 
 /// The tree and rock fields against `calculate_tile_properties` on the real
 /// surface: an exact f32 count per field over every position.
@@ -82,6 +82,7 @@ fn nauvis_tree_and_rock_fields_match_the_game() {
         segmentation_multiplier: 1.0,
         frequency: 1.0,
         bias: 0.0,
+        overrides: NauvisOverrides::default(),
     });
     let terms: Vec<_> = positions.iter().map(|&at| trees.terms_at(at)).collect();
     let tree_p: Vec<[f64; 20]> = positions
@@ -412,24 +413,53 @@ pub(super) struct Replay {
 
 impl Replay {
     pub(super) fn new() -> Self {
+        Self::with_ctx(NauvisCtx::defaults(SEED))
+    }
+
+    /// Everything a replay of the map `ctx` describes needs.
+    pub(super) fn with_ctx(ctx: NauvisCtx) -> Self {
         Self {
-            stack: NauvisStack::new(&NauvisCtx::defaults(SEED)),
+            stack: NauvisStack::new(&ctx),
             catalog: NauvisTileCatalog::new(SEED),
-            base: TreeBase::new(&TreeFieldParams::defaults(SEED)),
-            rocks: NauvisRockFields::new(&RockFieldParams::defaults(SEED)),
+            base: TreeBase::new(&ctx.tree_params()),
+            rocks: NauvisRockFields::new(&ctx.rock_params()),
             enemy: EnemyBaseField::new(&EnemyFieldParams::defaults(SEED)),
-            resources: NauvisResourceFields::new(&NauvisResourceInputs {
-                seed0: SEED,
-                controls: [ResourceControlLevers::defaults(); 6],
-                starting_positions: vec![Point { x: 0.0, y: 0.0 }],
-                segmentation_multiplier: 1.0,
-                water_level: 0.0,
-            }),
-            cliffs: NauvisCliffFields::new(&CliffFieldParams::defaults(SEED)),
+            resources: NauvisResourceFields::new(&ctx.resource_inputs()),
+            cliffs: NauvisCliffFields::new(&ctx.cliff_params()),
         }
     }
 
-    /// The cliff fields, the default map's.
+    /// This replay with its ore patches reading `elevation` instead, whatever
+    /// the tiles read.
+    pub(super) fn with_resource_elevation(mut self, ctx: &NauvisCtx, e: NauvisElevation) -> Self {
+        self.resources = NauvisResourceFields::new(&NauvisResourceInputs {
+            elevation: e,
+            ..ctx.resource_inputs()
+        });
+        self
+    }
+
+    /// The tile stack.
+    pub(super) fn stack(&self) -> &NauvisStack {
+        &self.stack
+    }
+
+    /// The tile catalog.
+    pub(super) fn catalog(&self) -> &NauvisTileCatalog {
+        &self.catalog
+    }
+
+    /// The tree layer's inputs.
+    pub(super) fn tree_base(&self) -> &TreeBase {
+        &self.base
+    }
+
+    /// The rock fields.
+    pub(super) fn rocks(&self) -> &NauvisRockFields {
+        &self.rocks
+    }
+
+    /// The cliff fields.
     pub(super) fn cliff_fields(&self) -> &NauvisCliffFields {
         &self.cliffs
     }

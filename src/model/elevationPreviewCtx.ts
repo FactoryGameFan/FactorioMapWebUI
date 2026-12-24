@@ -1,7 +1,8 @@
 import { readClimateControls } from "./climateReads";
 import type { Point, VulcanusResourceControls } from "../noise/eval/ctx";
 import { readMapType } from "./mapType";
-import type { AquiloResourceControls, GlebaControls } from "../noise/wasm/request";
+import { nauvisOverridesFromPen } from "./nauvisOverrides";
+import type { AquiloResourceControls, GlebaControls, NauvisOverrides } from "../noise/wasm/request";
 import {
   readAquiloResourceControls,
   readGlebaControls,
@@ -20,15 +21,16 @@ import {
 export interface ElevationPreviewCtx {
   /** false => the active map type has no client renderer (unknown/modded map type). */
   supported: boolean;
-  /** Which client renderer to use when supported. */
+  /** Which elevation tree the "elevation" view draws when supported. */
   mapType: "lakes" | "nauvis" | "island";
+  /** The map type's property overrides, for every other Nauvis view (#486). */
+  nauvisOverrides: Required<NauvisOverrides>;
   /** Resolved map-type label, for the "not available for <label>" message. */
   mapTypeLabel: string;
   /**
    * Per-resource control levers (control:<res>:frequency|size|richness), keyed by
    * controlName - consumed only by the `view: "resources"` overlay (renderResources).
-   * Absent resources default to 1/1/1. Faithful only on the Nauvis map type, same as
-   * the terrain view.
+   * Absent resources default to 1/1/1.
    */
   resourceControls: Record<string, ResourceControlLevers>;
   /**
@@ -54,16 +56,13 @@ export interface ElevationPreviewCtx {
   /**
    * The enemy-base autoplace control's frequency/size (control:enemy-base:*) -
    * consumed only by the `view: "enemies"` overlay (renderEnemies). Absent
-   * defaults to `{ frequency: 1, size: 1 }`. Faithful only on the Nauvis map
-   * type, same as the terrain/resources views.
+   * defaults to `{ frequency: 1, size: 1 }`.
    */
   enemyControls: EnemyControls;
   /**
    * The `nauvis_cliff` autoplace control's frequency/size (control:nauvis_cliff:*,
    * size doubles as continuity) - consumed only by the `view: "cliffs"` overlay
    * (renderCliffs). Absent defaults to `{ frequency: 1, continuity: 1 }`.
-   * Faithful only on the Nauvis map type, same as the terrain/resources/enemies
-   * views.
    */
   cliffControls: CliffControls;
   /**
@@ -75,8 +74,7 @@ export interface ElevationPreviewCtx {
   /**
    * The `trees` autoplace control's frequency/size (control:trees:*) - consumed
    * only by the `view: "trees"` overlay (renderTrees). Absent defaults to
-   * `{ frequency: 1, size: 1 }`. Faithful only on the Nauvis map type, same as
-   * the terrain/resources/enemies/cliffs views.
+   * `{ frequency: 1, size: 1 }`.
    */
   treeControls: { readonly frequency: number; readonly size: number };
   /**
@@ -184,6 +182,7 @@ export function elevationCtxFromPreset(preset: Preset): ElevationPreviewCtx {
     supported,
     mapType,
     mapTypeLabel: mt.label,
+    nauvisOverrides: nauvisOverridesFromPen(preset.propertyExpressionNames),
     resourceControls: readResourceControls(preset),
     vulcanusResourceControls: readVulcanusResourceControls(preset),
     aquiloResourceControls: readAquiloResourceControls(preset),

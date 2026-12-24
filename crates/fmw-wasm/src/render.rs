@@ -12,7 +12,7 @@ use core::cell::RefCell;
 use fmw_noise::at::At;
 use fmw_noise::cliffs::catalog::{modified_elevation_interval, CliffControls, CliffSettings};
 use fmw_noise::cliffs::catalog::{CLIFF_MAP_COLOR, CLIFF_MARK_BACK_PX, CLIFF_MARK_SIZE_PX};
-use fmw_noise::cliffs::fields::{CliffFieldParams, NauvisCliffFields};
+use fmw_noise::cliffs::fields::NauvisCliffFields;
 use fmw_noise::cliffs::placement::{CliffBands, CliffPlacement};
 use fmw_noise::cliffs::standing::StandingCliff;
 use fmw_noise::cliffs::vulcanus_fields::{
@@ -69,9 +69,7 @@ use fmw_noise::placement::roll::PLACEMENT_MARK_RADIUS_PX;
 use fmw_noise::resources::aquilo_wells::AquiloWell;
 use fmw_noise::resources::fulgora_catalog::{FulgoraScrapPlacement, SCRAP_MAP_COLOR};
 use fmw_noise::resources::nauvis_catalog::NAUVIS_RESOURCE_CATALOG;
-use fmw_noise::resources::nauvis_entities::{
-    NauvisResourceFields, NauvisResourceInputs, STREAM_TO_CATALOG,
-};
+use fmw_noise::resources::nauvis_entities::{NauvisResourceFields, STREAM_TO_CATALOG};
 use fmw_noise::resources::nauvis_oil::{crude_oil, NauvisOilPlacement};
 use fmw_noise::resources::resolve_resource::{
     compare_priority, ResourceResolver, ResourceResolverCtx,
@@ -86,7 +84,7 @@ use fmw_noise::resources::vulcanus_ore_roll::{ore_probability, VulcanusOreRoll};
 use fmw_noise::rocks::aquilo_icebergs::{iceberg_probabilities, iceberg_tile_allowed};
 use fmw_noise::rocks::catalog::{RockControls, NAUVIS_ROCK_MARK_RADIUS_PX};
 use fmw_noise::rocks::catalog::{ROCK_MAP_COLOR, VULCANUS_ROCK_MARK_RADIUS_PX};
-use fmw_noise::rocks::field::{NauvisRockFields, RockFieldParams};
+use fmw_noise::rocks::field::NauvisRockFields;
 use fmw_noise::rocks::nauvis_placement::NauvisRockPlacement;
 use fmw_noise::rocks::vulcanus_field::VulcanusRockFields;
 use fmw_noise::rocks::vulcanus_placement::VulcanusRockPlacement;
@@ -101,7 +99,7 @@ use fmw_noise::tiles::vulcanus_catalog::VulcanusTile;
 use fmw_noise::tiles::vulcanus_correction;
 use fmw_noise::trees::catalog::{TREE_MAP_COLOR, TREE_MAX_ALPHA};
 use fmw_noise::trees::entities::NauvisTreeProbabilities;
-use fmw_noise::trees::field::{TreeBase, TreeFieldParams, TreeFields};
+use fmw_noise::trees::field::{TreeBase, TreeFields};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -1358,6 +1356,7 @@ pub fn nauvis_ctx(seed0: u32, p: &NauvisParams) -> NauvisCtx {
         // Gleba's are constants in the Lua. See `settings/REVIEW.md` N5.
         starting_area_radius: p.starting_area_radius,
         resource_controls,
+        overrides: p.overrides(),
     }
 }
 
@@ -1577,36 +1576,11 @@ impl NauvisRealSurface {
             kept.as_mut(),
         );
 
-        let mut tree_params = TreeFieldParams::defaults(ctx.seed0);
-        tree_params.trees_frequency = ctx.trees_frequency;
-        tree_params.trees_size = ctx.trees_size;
-        tree_params.segmentation_multiplier = ctx.segmentation_multiplier;
-        tree_params.moisture_frequency = ctx.moisture_frequency;
-        tree_params.moisture_bias = ctx.moisture_bias;
-        tree_params.temperature_frequency = ctx.temperature_frequency;
-        tree_params.temperature_bias = ctx.temperature_bias;
-        tree_params.starting_area_moisture_size = ctx.starting_area_moisture_size;
-        tree_params.starting_area_moisture_frequency = ctx.starting_area_moisture_frequency;
-        tree_params
-            .starting_positions
-            .clone_from(&ctx.starting_positions);
-        let base = TreeBase::new(&tree_params);
+        let base = TreeBase::new(&ctx.tree_params());
         let fields = TreeFields::new(&base);
         let trees = NauvisTreeProbabilities::new(&fields);
 
-        let mut rock_params = RockFieldParams::defaults(ctx.seed0);
-        rock_params.controls = ctx.rock_controls;
-        rock_params.segmentation_multiplier = ctx.segmentation_multiplier;
-        rock_params.moisture_frequency = ctx.moisture_frequency;
-        rock_params.moisture_bias = ctx.moisture_bias;
-        rock_params.aux_frequency = ctx.aux_frequency;
-        rock_params.aux_bias = ctx.aux_bias;
-        rock_params.starting_area_moisture_size = ctx.starting_area_moisture_size;
-        rock_params.starting_area_moisture_frequency = ctx.starting_area_moisture_frequency;
-        rock_params
-            .starting_positions
-            .clone_from(&ctx.starting_positions);
-        let rocks = NauvisRockFields::new(&rock_params);
+        let rocks = NauvisRockFields::new(&ctx.rock_params());
 
         // The spawners and worms come last in each chunk's stream, but a
         // spawner of one chunk can block a tree of the next, so every entity
@@ -1627,13 +1601,7 @@ impl NauvisRealSurface {
         // place in the stream; but each removes trees near it, which frees
         // the ground for a later spawner, worm or rock. So every entity view
         // places them.
-        let resources = NauvisResourceFields::new(&NauvisResourceInputs {
-            seed0: ctx.seed0,
-            controls: ctx.resource_controls,
-            starting_positions: ctx.starting_positions.clone(),
-            segmentation_multiplier: ctx.segmentation_multiplier,
-            water_level: ctx.water_level,
-        });
+        let resources = NauvisResourceFields::new(&ctx.resource_inputs());
 
         let sources = NauvisEntityFields {
             trees: &trees,
@@ -1662,15 +1630,7 @@ impl NauvisRealSurface {
         // The cliffs stand before each chunk's entities, so every entity
         // view places them; and the entities remove some, so the cliffs view
         // places every entity.
-        let fields = NauvisCliffFields::new(&CliffFieldParams {
-            seed0: ctx.seed0,
-            controls: ctx.cliff_controls,
-            settings: ctx.cliff_settings,
-            segmentation_multiplier: ctx.segmentation_multiplier,
-            water_level: ctx.water_level,
-            starting_positions: ctx.starting_positions.clone(),
-            starting_lake_positions: None,
-        });
+        let fields = NauvisCliffFields::new(&ctx.cliff_params());
         let queued = nauvis_cliffs(
             &fields,
             &ctx.cliff_controls,
@@ -1860,7 +1820,7 @@ fn render_nauvis(req: &Request, p: &NauvisParams, out: &mut [u8]) {
     // before the solid entities, as Gleba's do: a tree's footprint can share a
     // tile with a cliff's box AABB, and the cliff covers it.
     if matches!(req.view, VIEW_CLIFFS | VIEW_ALL) && real.is_none() {
-        paint_nauvis_cliffs(req, p, out);
+        paint_nauvis_cliffs(req, p, &ctx, out);
     }
     if matches!(req.view, VIEW_TREES | VIEW_ALL) {
         match &real {
@@ -1874,7 +1834,7 @@ fn render_nauvis(req: &Request, p: &NauvisParams, out: &mut [u8]) {
     if matches!(req.view, VIEW_RESOURCES | VIEW_ALL) {
         match &real {
             Some(r) => r.paint(req, out, NauvisPlaced::is_resource),
-            None => paint_nauvis_resources(req, p, &stack, &catalog, out),
+            None => paint_nauvis_resources(req, p, &ctx, &stack, &catalog, out),
         }
     }
     // An empty window has no terrain grid to read, so it paints no rocks.
@@ -2012,20 +1972,7 @@ const TREE_KERNEL_WEIGHT: [f64; 3] = [0.5, 1.0, 0.5];
 /// rounding instead would differ by a unit on some pixels, and tier 3 compares
 /// bytes.
 fn paint_nauvis_trees(req: &Request, ctx: &NauvisCtx, out: &mut [u8]) {
-    let mut params = TreeFieldParams::defaults(ctx.seed0);
-    params.trees_frequency = ctx.trees_frequency;
-    params.trees_size = ctx.trees_size;
-    params.segmentation_multiplier = ctx.segmentation_multiplier;
-    params.moisture_frequency = ctx.moisture_frequency;
-    params.moisture_bias = ctx.moisture_bias;
-    params.temperature_frequency = ctx.temperature_frequency;
-    params.temperature_bias = ctx.temperature_bias;
-    params.starting_area_moisture_size = ctx.starting_area_moisture_size;
-    params.starting_area_moisture_frequency = ctx.starting_area_moisture_frequency;
-    params
-        .starting_positions
-        .clone_from(&ctx.starting_positions);
-    let base = TreeBase::new(&params);
+    let base = TreeBase::new(&ctx.tree_params());
     let fields = TreeFields::new(&base);
 
     let width = req.width as usize;
@@ -2190,19 +2137,7 @@ fn paint_nauvis_rocks(
     terrain: &NauvisTerrainGrid,
     out: &mut [u8],
 ) {
-    let mut params = RockFieldParams::defaults(req.seed0);
-    params.controls = ctx.rock_controls;
-    params.segmentation_multiplier = ctx.segmentation_multiplier;
-    params.moisture_frequency = ctx.moisture_frequency;
-    params.moisture_bias = ctx.moisture_bias;
-    params.aux_frequency = ctx.aux_frequency;
-    params.aux_bias = ctx.aux_bias;
-    params.starting_area_moisture_size = ctx.starting_area_moisture_size;
-    params.starting_area_moisture_frequency = ctx.starting_area_moisture_frequency;
-    params
-        .starting_positions
-        .clone_from(&ctx.starting_positions);
-    let fields = NauvisRockFields::new(&params);
+    let fields = NauvisRockFields::new(&ctx.rock_params());
     let placement = NauvisRockPlacement::new(&fields, stack, catalog);
     let set = placement.placement_set();
 
@@ -2298,6 +2233,7 @@ fn paint_mark_recording(
 fn paint_nauvis_resources(
     req: &Request,
     p: &NauvisParams,
+    map: &NauvisCtx,
     stack: &NauvisStack,
     catalog: &NauvisTileCatalog,
     out: &mut [u8],
@@ -2325,8 +2261,9 @@ fn paint_nauvis_resources(
     // view stopped ignoring it in #320 (issue #326), so resources, cliffs and
     // terrain all see the same value.
     ctx.water_level = p.water_level;
-    ctx.starting_positions = vec![NauvisPoint { x: 0.0, y: 0.0 }];
+    ctx.starting_positions.clone_from(&map.starting_positions);
     ctx.starting_lake_positions = None;
+    ctx.elevation = map.overrides.elevation;
     let resolver = ResourceResolver::new(&ctx);
 
     // Pass 1: crude oil.
@@ -2341,7 +2278,7 @@ fn paint_nauvis_resources(
             req.seed0,
             oil_levers,
             p.segmentation_multiplier,
-            vec![NauvisPoint { x: 0.0, y: 0.0 }],
+            map.starting_positions.clone(),
             stack,
             catalog,
         );
@@ -2429,24 +2366,12 @@ fn paint_nauvis_resources(
 /// A cell's centre is converted with `floor`, matching `paintCliffCells`. The
 /// two roll overlays use `js_round` on their SWEEP BOX instead. Different
 /// quantisations for different jobs, and mixing them shifts cliffs by a pixel.
-fn paint_nauvis_cliffs(req: &Request, p: &NauvisParams, out: &mut [u8]) {
-    let mut params = CliffFieldParams::defaults(req.seed0);
-    params.controls = CliffControls {
-        frequency: p.cliff_frequency,
-        continuity: p.cliff_continuity,
-    };
-    params.settings = CliffSettings {
-        cliff_elevation_0: p.cliff_elevation_0,
-        cliff_elevation_interval: p.cliff_elevation_interval,
-        richness: p.cliff_richness,
-    };
-    params.segmentation_multiplier = p.segmentation_multiplier;
-    params.water_level = p.water_level;
-    params.starting_positions = vec![NauvisPoint { x: 0.0, y: 0.0 }];
-    // `None` derives the game's own lake positions from the seed and the spawn,
+fn paint_nauvis_cliffs(req: &Request, p: &NauvisParams, ctx: &NauvisCtx, out: &mut [u8]) {
+    let params = ctx.cliff_params();
+    // `cliff_params` leaves the lake positions `None`, which derives the game's
+    // own from the seed and the spawn,
     // which is what the TypeScript does when the caller passes nothing - and
     // `runRenderRequest` refuses the engine for a caller that passes some.
-    params.starting_lake_positions = None;
     let fields = NauvisCliffFields::new(&params);
 
     let placement = CliffPlacement::new(
@@ -3408,7 +3333,7 @@ mod tests {
                 out[o + 3] = 255;
             }
         }
-        paint_nauvis_resources(&req, &p, &stack, &catalog, &mut out);
+        paint_nauvis_resources(&req, &p, &ctx, &stack, &catalog, &mut out);
         (0..9)
             .map(|i| [out[i * 4], out[i * 4 + 1], out[i * 4 + 2]])
             .collect()

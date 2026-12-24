@@ -33,14 +33,14 @@
 //! 6. The blob has no `basis_noise{1/64, 1.5}` octave and subtracts `1/4`, not
 //!    `1/3`.
 //!
-//! ## The lake mask reads `elevation_nauvis`, not `elevation_lakes`
+//! ## The lake mask reads the map's `elevation` PROPERTY
 //!
 //! `starting_resources_lake_mask = clamp((elevation - 1)/10, 0, 1)` couples to
 //! the map's `elevation` PROPERTY, which on the default Nauvis map is
 //! `elevation_nauvis`. An earlier draft read the literal `elevation_lakes`;
 //! the game oracle refutes it - the `has_starting = 1` fixture keeps
-//! `elevation_nauvis`'s favorability picks. A non-default map type would feed
-//! its own elevation here; that generalisation is deferred with the TypeScript's.
+//! `elevation_nauvis`'s favorability picks. A Lakes or Island map feeds its own
+//! tree here (#486): `MapElevation` holds whichever one the property names.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -48,7 +48,7 @@ use std::collections::BTreeMap;
 use crate::basis_noise::{basis_noise, tables_from_seed, BasisNoiseTables};
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
 use crate::eval::math::{f32r, PI};
-use crate::expressions::elevation_nauvis::{ElevationNauvis, ElevationNauvisParams};
+use crate::expressions::nauvis_map_type::{MapElevation, NauvisElevation};
 use crate::fast_approx::fast_cbrt;
 use crate::spot_candidates::SpotRegionKey;
 use crate::spot_selection::{select_spots, SelectedSpot, SpotSelectParams};
@@ -88,6 +88,8 @@ pub struct StartingPatchesCtx {
     pub water_level: f64,
     /// Lake points. `None` derives the game's real positions.
     pub starting_lake_positions: Option<Vec<Point>>,
+    /// Which tree the map's `elevation` property names.
+    pub elevation: NauvisElevation,
     /// `starting_patch_set_count` (`skip_span`). 1 for the isolated oracle; 4
     /// in the app.
     pub skip_span: usize,
@@ -107,6 +109,7 @@ impl StartingPatchesCtx {
             segmentation_multiplier: 1.0,
             water_level: 0.0,
             starting_lake_positions: None,
+            elevation: NauvisElevation::Nauvis,
             skip_span: 1,
             skip_offset: 0,
         }
@@ -120,7 +123,7 @@ pub struct StartingPatches {
     spawn: Vec<Point>,
     /// The heaviest construction in the layer, and the reason a
     /// `StartingPatches` is expensive to build.
-    elevation: ElevationNauvis,
+    elevation: MapElevation,
     tables: BasisNoiseTables,
     basement: f64,
     skip_span: usize,
@@ -152,14 +155,14 @@ impl StartingPatches {
             params: *params,
             controls,
             spawn: ctx.starting_positions.clone(),
-            elevation: ElevationNauvis::new(&ElevationNauvisParams {
-                seed0: ctx.seed0,
-                water_level: ctx.water_level,
-                segmentation_multiplier: ctx.segmentation_multiplier,
-                starting_positions: ctx.starting_positions.clone(),
-                starting_lake_positions: ctx.starting_lake_positions.clone(),
-                with_cliff_elevation: true,
-            }),
+            elevation: MapElevation::new(
+                ctx.elevation,
+                ctx.seed0,
+                ctx.water_level,
+                ctx.segmentation_multiplier,
+                &ctx.starting_positions,
+                ctx.starting_lake_positions.as_deref(),
+            ),
             // The bare `seed1`, NOT `seed1 + 1` - that offset is
             // candidate-stream only.
             tables: tables_from_seed(ctx.seed0, params.seed1),
@@ -540,6 +543,7 @@ mod tests {
         // used it. The two disagree at almost every point, so a swap would be a
         // different set of favourite spots - and nothing else would look wrong.
         use crate::expressions::elevation_lakes::{ElevationLakes, ElevationLakesParams};
+        use crate::expressions::elevation_nauvis::{ElevationNauvis, ElevationNauvisParams};
         let p = built(123_456);
         let lakes = ElevationLakes::new(&ElevationLakesParams {
             seed0: 123_456,

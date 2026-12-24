@@ -28,7 +28,7 @@ pub(super) const CLIFFS_FIXTURE: &str =
 pub(super) const FAR_FIXTURE: &str = "test/fixtures/oracle-nauvis-real-surface-far.seed123456.json";
 
 /// The game's cliff rules.
-const RULES: NauvisCliffRules = NauvisCliffRules {
+pub(super) const RULES: NauvisCliffRules = NauvisCliffRules {
     tile_half: true,
     fold_removal: false,
 };
@@ -40,7 +40,7 @@ const GAME: Case = Case {
 };
 
 /// What a real surface does with the default arm's controls.
-const DEFAULT: Case = Case {
+pub(super) const DEFAULT: Case = Case {
     groups: NauvisGroups::ALL,
     resources: true,
     ..GAME

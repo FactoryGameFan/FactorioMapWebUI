@@ -23,6 +23,7 @@ use crate::eval::math::max2;
 use crate::test_json::{load, Json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod nauvis_map_types;
 mod nauvis_real_surface;
 
 /// Load a fixture and pin the game version its ground truth was captured from.

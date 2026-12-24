@@ -319,7 +319,7 @@ describe("the request encoding is pinned on both sides", () => {
     // bytes longer than it was at v2.
     expect(COMMON_BYTES).toBe(64);
     // Aquilo's block is 128 bytes, so its request is 192 - smaller than
-    // Vulcanus's, so `REQUEST_BYTES` stays Nauvis's 584.
+    // Vulcanus's, so `REQUEST_BYTES` stays Nauvis's 600.
     expect(fixture.aquilo.totalBytes).toBe(COMMON_BYTES + AQUILO_PARAMS_BYTES);
     expect(fixture.aquilo.totalBytes).toBe(192);
     // Gleba's block is eleven levers (three terrain, the gleba_stone control
@@ -334,13 +334,14 @@ describe("the request encoding is pinned on both sides", () => {
     // a moved spawn no longer falls back to the TypeScript renderer. It has
     // been 120, 152, 200, 216, 288 and 432 as each overlay grew that block, and
     // 8 bytes more (568 -> 576) when the starting-area radius was appended,
-    // and 584 with v3's 8-byte longer prefix.
+    // 584 with v3's 8-byte longer prefix, and 600 with the map type's two
+    // slots (#486).
     //
     // So `REQUEST_BYTES` is Nauvis's, not Vulcanus's, and this is the first
     // time it has moved since the v2 split. The three assertions below say
     // that in the form that cannot go stale: the capacity is whichever block
     // is biggest, and every planet fits inside it.
-    expect(fixture.nauvis.totalBytes).toBe(584);
+    expect(fixture.nauvis.totalBytes).toBe(600);
     expect(REQUEST_BYTES).toBe(fixture.nauvis.totalBytes);
     expect(REQUEST_BYTES).toBeGreaterThan(fixture.vulcanus.totalBytes);
     expect(REQUEST_BYTES).toBeGreaterThan(fixture.aquilo.totalBytes);

@@ -1488,11 +1488,12 @@ list is a WRONG answer rather than a slow one. And a non-Nauvis `planet` with an
 elevation view throws `unsupportedPair`, because `mapType` spans the Nauvis
 family only.
 
-**Nauvis's cutover has a third guard: the SPAWN.** The Nauvis block carries no
-spawn list, so the module fixes it at the origin, and `runRenderRequest` refuses
-the engine when `startingPositions` is anything else. That is a correctness
-guard rather than a missing optimisation - `startingPositions` reaches
-`elevation_nauvis`'s distance term and `moisture`'s starting-area blend.
+**Nauvis reads the map's SPAWN list, and every pass must use it.** The Nauvis
+block carries up to 8 starting points, and a longer list is refused. An empty
+list means one spawn at the origin. The spawn reaches the elevation's distance
+term, `moisture`'s starting-area blend, the starting ores and the cliffs. The
+zoomed-out resource and cliff passes once put it back at the origin, which only
+shows on a map whose spawn is somewhere else.
 
 **A render dispatched before the engine message arrives is QUEUED, and the
 handshake must SETTLE.** With no TypeScript to fall back to, a swallowed load
