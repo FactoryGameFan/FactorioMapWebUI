@@ -6,9 +6,10 @@
  * the README beside this file.
  */
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { PERCENT_STEPS } from "../../../src/model/controlScale.ts";
@@ -87,15 +88,10 @@ const SETS: Record<string, CaptureSet> = {
 };
 const SET = SETS[process.env.FIS_SET ?? "shared"];
 if (!SET) throw new Error(`FIS_SET must be one of ${Object.keys(SETS).join(", ")}`);
-const committed = (fixture: string) => `test/fixtures/${fixture}`;
-const OUT = process.argv[2] ?? committed(SET.fixture);
-if (
-  VERSION !== FIXTURE_VERSION &&
-  Object.values(SETS).some(({ fixture }) => resolve(OUT) === resolve(committed(fixture)))
-) {
-  throw new Error(
-    `give another output path: the committed fixtures are ${FIXTURE_VERSION}, not ${VERSION}`,
-  );
+const OUT = process.argv[2] ?? `test/fixtures/${SET.fixture}`;
+// Only the fixtures' own version may replace a file. This also covers a link to one.
+if (VERSION !== FIXTURE_VERSION && existsSync(OUT)) {
+  throw new Error(`${OUT} exists, and only a ${FIXTURE_VERSION} capture may replace a file`);
 }
 const CASES = SET.cases.map((c) => ({
   frequency: Math.fround(c.frequency),
@@ -171,6 +167,7 @@ async function capture(): Promise<{ dump: CaseDump[]; buildLine: string }> {
     } catch (e) {
       // `error("DUMPED-OK")` exits non-zero on success; the report is on stdout.
       stdout = (e as { stdout?: string }).stdout ?? "";
+      if (!stdout) throw e;
     }
     const report = JSON.parse(stdout) as { provenance?: { buildLine?: string } };
     const buildLine = report.provenance?.buildLine ?? "";
@@ -211,5 +208,7 @@ const fixture = {
   positions,
   cases,
 };
-await writeFile(OUT, `${JSON.stringify(fixture)}\n`);
+await writeFile(OUT, `${JSON.stringify(fixture)}\n`, {
+  flag: VERSION === FIXTURE_VERSION ? "w" : "wx",
+});
 console.log(`${buildLine}\nwrote ${OUT}`);

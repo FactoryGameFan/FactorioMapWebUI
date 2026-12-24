@@ -18,6 +18,10 @@ pub mod gleba_towers;
 pub mod nauvis;
 pub mod nauvis_cliffs;
 pub mod roll;
+pub mod vulcanus;
+pub mod vulcanus_cliffs;
 
 #[cfg(test)]
 mod real_surface_counts;
+#[cfg(test)]
+mod vulcanus_tile_gates;

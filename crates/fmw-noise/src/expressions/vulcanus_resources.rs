@@ -16,7 +16,9 @@
 //!    itself is applied above it, by
 //!    [`VulcanusOreRoll`](crate::resources::vulcanus_ore_roll::VulcanusOreRoll):
 //!    its batch turned out to be the tile's chunk, so a per-pixel renderer CAN
-//!    reproduce it, and the solid-ore footprint and overlay both read it (#84).
+//!    reproduce it. The solid-ore footprint and overlay both read it (#84), and
+//!    so does the tile program's `vulcanus_metal_tile` on the chunk grid
+//!    (`VulcanusStack::metal_tile_at`, #22).
 //!    Keeping the fields at `rp = 1` keeps tier 2's folds a statement about the
 //!    region chain alone.
 //! 2. Richness is not ported at all - the preview renders placement, not yield.
@@ -49,7 +51,9 @@
 //!
 //! `select_spots` evaluates density and favorability at accepted candidates,
 //! and both pull a whole biome-full chain at that candidate. The TypeScript
-//! memoizes those; this recomputes them.
+//! memoizes those; this recomputes them. At the queried position itself the
+//! biomes are evaluated once and shared (`Here`, `eval_with`): evaluating them
+//! per favorability ran the chain eight more times a tile.
 //!
 //! **This layer IS on a render path now, and the recomputation was measured
 //! rather than left as a caveat.** The ore -> cliff rejection reaches it through
@@ -90,7 +94,7 @@ use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
 use crate::eval::ctx::EvalCtx;
 use crate::eval::math::{clamp, f32r, max2, min2, slider_rescale};
 use crate::expressions::starting_spot_at_angle::{starting_spot_at_angle, AngleTrig, StartingSpot};
-use crate::expressions::vulcanus_biomes::VulcanusBiomes;
+use crate::expressions::vulcanus_biomes::{BiomeFields, VulcanusBiomes};
 use crate::expressions::vulcanus_cracks::VulcanusCracks;
 use crate::expressions::vulcanus_helpers::VulcanusHelpers;
 use crate::expressions::vulcanus_spawn::{
@@ -225,6 +229,23 @@ pub struct ResourceFields {
     pub sulfuric_acid_patches: f64,
     pub sulfuric_acid_region_patchy: f64,
     pub metal_tile: f64,
+}
+
+/// The values the four regions share at one position. Evaluating the biomes
+/// for each favorability instead ran that chain eight more times a tile, for
+/// the same bits.
+struct Here {
+    at: At,
+    biomes: BiomeFields,
+    starting_area: f64,
+    /// `vulcanus_resource_wobble_x` and `_y`.
+    wobble: (f64, f64),
+}
+
+impl Here {
+    fn favor(&self, kind: Favor) -> f64 {
+        VulcanusResources::favor_of(kind, &self.biomes, self.starting_area)
+    }
 }
 
 /// The per-render constants of Vulcanus's resource system.
@@ -455,7 +476,6 @@ impl<'a> VulcanusResources<'a> {
 
     /// [`Self::favor`] at an [`At`] (#451).
     fn favor_at(&self, kind: Favor, at: At) -> f64 {
-        let b = self.biomes.eval_at(at);
         // `starting_area` comes from the spawn layer rather than from
         // `pre_volcano`'s copy of it, so this reads one field from one owner
         // rather than the same number from two.
@@ -463,6 +483,13 @@ impl<'a> VulcanusResources<'a> {
             .spawn
             .eval_at(at, WobbleSums::at_pos(self.helpers, at))
             .starting_area;
+        Self::favor_of(kind, &self.biomes.eval_at(at), starting_area)
+    }
+
+    /// [`Self::favor_at`] from the two values it reads. Every field of this
+    /// layer at one position reads the same biomes, so they share one
+    /// evaluation (`Here`).
+    fn favor_of(kind: Favor, b: &BiomeFields, starting_area: f64) -> f64 {
         match kind {
             Favor::Basalts => Self::favorability(b.basalts_biome_full, starting_area, 0.3),
             Favor::Ashlands => Self::favorability(b.ashlands_biome_full, starting_area, 0.3),
@@ -478,6 +505,16 @@ impl<'a> VulcanusResources<'a> {
                 };
                 clamp(f32r(f32r(main) - peak), 0.0, 1.0)
             }
+        }
+    }
+
+    /// What every field of this layer reads at `at`, evaluated once.
+    fn here(&self, at: At, biomes: BiomeFields, starting_area: f64) -> Here {
+        Here {
+            at,
+            biomes,
+            starting_area,
+            wobble: self.resource_wobble_at(at),
         }
     }
 
@@ -578,9 +615,9 @@ impl<'a> VulcanusResources<'a> {
     /// The region walk, cull and cone arithmetic are [`spot_cone_max`]; this
     /// supplies the wobble, the cached spots and the radius
     /// (`size_expr` at the spot).
-    fn spot_noise_at(&self, spec: SpotSpec, at: At) -> f64 {
-        let (x, y) = (at.x(), at.y());
-        let (wx, wy) = self.resource_wobble_at(at);
+    fn spot_noise_at(&self, spec: SpotSpec, here: &Here) -> f64 {
+        let (x, y) = (here.at.x(), here.at.y());
+        let (wx, wy) = here.wobble;
         spot_cone_max(
             &spec.geometry(),
             f32r(x + wx),
@@ -594,21 +631,21 @@ impl<'a> VulcanusResources<'a> {
     ///
     /// The only one with the crack term, and the only one whose ceiling is
     /// `clamp(-1 + 4 * favor, -1, 1)` rather than `2 * favor - 1`.
-    fn place_metal_spots_at(&self, at: At) -> f64 {
+    fn place_metal_spots_at(&self, here: &Here) -> f64 {
         let spec = self.tungsten_spots;
-        let favor = self.favor_at(spec.favor, at);
+        let favor = here.favor(spec.favor);
         let ceiling = clamp(f32r(-1.0 + f32r(4.0 * favor)), -1.0, 1.0);
-        let crack_term = f32r(f32r(self.cracks.eval_at(at).hairline_cracks) / 30_000.0);
-        min2(ceiling, f32r(self.spot_noise_at(spec, at) - crack_term))
+        let crack_term = f32r(f32r(self.cracks.eval_at(here.at).hairline_cracks) / 30_000.0);
+        min2(ceiling, f32r(self.spot_noise_at(spec, here) - crack_term))
     }
 
     /// `vulcanus_place_sulfur_spots` and `vulcanus_place_non_metal_spots`.
     ///
     /// The two differ only in their `region_size` base, which lives on the spec.
-    fn place_capped_spots_at(&self, spec: SpotSpec, at: At) -> f64 {
+    fn place_capped_spots_at(&self, spec: SpotSpec, here: &Here) -> f64 {
         min2(
-            f32r(f32r(2.0 * self.favor_at(spec.favor, at)) - 1.0),
-            self.spot_noise_at(spec, at),
+            f32r(f32r(2.0 * here.favor(spec.favor)) - 1.0),
+            self.spot_noise_at(spec, here),
         )
     }
 
@@ -665,8 +702,10 @@ impl<'a> VulcanusResources<'a> {
     pub fn ore_regions_at(&self, at: At) -> OreRegions {
         let (x, y) = (at.x(), at.y());
         let wobble = WobbleSums::at_pos(self.helpers, at);
-        let starting_circle = self.spawn.eval_at(at, wobble).starting_circle;
-        let (wx, wy) = self.resource_wobble_at(at);
+        let spawn = self.spawn.eval_at(at, wobble);
+        let starting_circle = spawn.starting_circle;
+        let here = self.here(at, self.biomes.eval_at(at), spawn.starting_area);
+        let (wx, wy) = here.wobble;
         let cone = |spot: &StartingSpot| {
             starting_spot_at_angle(spot, x, y, f32r(0.5 * wx), f32r(0.5 * wy))
         };
@@ -674,17 +713,17 @@ impl<'a> VulcanusResources<'a> {
             tungsten: Self::region(
                 cone(&self.spot_tungsten),
                 starting_circle,
-                self.place_metal_spots_at(at),
+                self.place_metal_spots_at(&here),
             ),
             coal: Self::region(
                 cone(&self.spot_coal),
                 starting_circle,
-                self.place_capped_spots_at(self.coal_spots, at),
+                self.place_capped_spots_at(self.coal_spots, &here),
             ),
             calcite: Self::region(
                 cone(&self.spot_calcite),
                 starting_circle,
-                self.place_capped_spots_at(self.calcite_spots, at),
+                self.place_capped_spots_at(self.calcite_spots, &here),
             ),
         }
     }
@@ -713,12 +752,14 @@ impl<'a> VulcanusResources<'a> {
     pub fn sulfuric_acid_region_patchy_at(&self, at: At) -> f64 {
         let (x, y) = (at.x(), at.y());
         let wobble = WobbleSums::at_pos(self.helpers, at);
-        let starting_circle = self.spawn.eval_at(at, wobble).starting_circle;
-        let (wx, wy) = self.resource_wobble_at(at);
+        let spawn = self.spawn.eval_at(at, wobble);
+        let starting_circle = spawn.starting_circle;
+        let here = self.here(at, self.biomes.eval_at(at), spawn.starting_area);
+        let (wx, wy) = here.wobble;
         let sulfuric_acid_region = Self::region(
             self.starting_sulfur(x, y, wx, wy),
             starting_circle,
-            self.place_capped_spots_at(self.sulfur_spots, at),
+            self.place_capped_spots_at(self.sulfur_spots, &here),
         );
         Self::patchy(sulfuric_acid_region, self.sulfuric_acid_patches_at(at))
     }
@@ -732,10 +773,18 @@ impl<'a> VulcanusResources<'a> {
     /// [`Self::eval`] at an [`At`] (#451).
     #[must_use]
     pub fn eval_at(&self, at: At) -> ResourceFields {
+        self.eval_with(at, self.biomes.eval_at(at))
+    }
+
+    /// [`Self::eval_at`] for a caller that has the biomes at `at` already, as
+    /// the tile program does. They are the costly half of this layer.
+    #[must_use]
+    pub fn eval_with(&self, at: At, biomes: BiomeFields) -> ResourceFields {
         let (x, y) = (at.x(), at.y());
         let wobble = WobbleSums::at_pos(self.helpers, at);
         let spawn = self.spawn.eval_at(at, wobble);
-        let (wx, wy) = self.resource_wobble_at(at);
+        let here = self.here(at, biomes, spawn.starting_area);
+        let (wx, wy) = here.wobble;
 
         // The four starting spots take HALF the resource wobble, except sulfur's
         // pair which take three quarters. Written out per spot rather than
@@ -751,22 +800,22 @@ impl<'a> VulcanusResources<'a> {
         let tungsten_region = Self::region(
             starting_tungsten,
             spawn.starting_circle,
-            self.place_metal_spots_at(at),
+            self.place_metal_spots_at(&here),
         );
         let coal_region = Self::region(
             starting_coal,
             spawn.starting_circle,
-            self.place_capped_spots_at(self.coal_spots, at),
+            self.place_capped_spots_at(self.coal_spots, &here),
         );
         let calcite_region = Self::region(
             starting_calcite,
             spawn.starting_circle,
-            self.place_capped_spots_at(self.calcite_spots, at),
+            self.place_capped_spots_at(self.calcite_spots, &here),
         );
         let sulfuric_acid_region = Self::region(
             starting_sulfur,
             spawn.starting_circle,
-            self.place_capped_spots_at(self.sulfur_spots, at),
+            self.place_capped_spots_at(self.sulfur_spots, &here),
         );
 
         let sulfuric_acid_patches = self.sulfuric_acid_patches_at(at);
@@ -789,10 +838,10 @@ impl<'a> VulcanusResources<'a> {
         };
 
         ResourceFields {
-            basalts_favorability: self.favor_at(Favor::Basalts, at),
-            mountains_favorability: self.favor_at(Favor::MountainsCalcite, at),
-            mountains_sulfur_favorability: self.favor_at(Favor::MountainsSulfur, at),
-            ashlands_favorability: self.favor_at(Favor::Ashlands, at),
+            basalts_favorability: here.favor(Favor::Basalts),
+            mountains_favorability: here.favor(Favor::MountainsCalcite),
+            mountains_sulfur_favorability: here.favor(Favor::MountainsSulfur),
+            ashlands_favorability: here.favor(Favor::Ashlands),
             starting_tungsten,
             starting_coal,
             starting_calcite,

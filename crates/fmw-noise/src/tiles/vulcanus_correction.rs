@@ -26,6 +26,7 @@
 
 use crate::at::At;
 use crate::expressions::vulcanus_stack::VulcanusStack;
+use crate::placement::vulcanus::{KeptInputs, TileInputs};
 #[cfg(test)]
 use crate::tiles::correction::{correct_chunks_with, TileWorld};
 use crate::tiles::correction::{correct_window, Neighbours};
@@ -126,8 +127,35 @@ pub fn corrected_tiles(
     margin_chunks: i32,
 ) -> Vec<VulcanusTile> {
     let mut raw = |x: i32, y: i32| tile_id(stack.tile_at(At::tile(x, y)));
+    corrected(&mut raw, (x0, y0), (width, height), margin_chunks)
+}
+
+/// [`corrected_tiles`], keeping what the entity generator reads at every tile
+/// the pass resolves inside `keep`'s chunks. The tiles are the same.
+#[must_use]
+pub fn corrected_tiles_keeping(
+    stack: &VulcanusStack<'_>,
+    origin: (i32, i32),
+    size: (u32, u32),
+    margin_chunks: i32,
+    keep: &mut KeptInputs,
+) -> Vec<VulcanusTile> {
+    let mut raw = |x: i32, y: i32| {
+        let (tile, inputs) = TileInputs::with_tile(stack, At::tile(x, y));
+        keep.put(x, y, inputs);
+        tile_id(tile)
+    };
+    corrected(&mut raw, origin, size, margin_chunks)
+}
+
+fn corrected(
+    raw: &mut dyn FnMut(i32, i32) -> u8,
+    (x0, y0): (i32, i32),
+    (width, height): (u32, u32),
+    margin_chunks: i32,
+) -> Vec<VulcanusTile> {
     correct_window(
-        &mut raw,
+        raw,
         &layers(),
         Some(&neighbours()),
         (x0, y0),

@@ -60,6 +60,13 @@ out entirely inside the starting-area circle.
 
 ## The two approximations
 
+> **Update 2026-12-24 (#22).** On a real surface the tile program runs one chunk
+> at a time, so the penalty batch is the tile's chunk and `vulcanus_metal_tile`
+> can be computed. At one tile per pixel the terrain now does so
+> (`VulcanusStack::metal_tile_at`). Leaving it at 1 got 535 of the default
+> window's 1,048,576 tiles wrong and 1,453 of a window with tungsten turned up;
+> it is now 3 and 2. Item 1 below still holds for a zoomed-out pixel.
+
 1. **`random_penalty_between(0.9, 1, 1)` -> `1`.** It appears in every
    `*_probability` expression (the one actually consumed by
    `entity:<x>:probability`, not the `*_region` fields the tile catalog and
