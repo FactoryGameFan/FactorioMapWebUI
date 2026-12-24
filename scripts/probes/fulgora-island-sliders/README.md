@@ -16,8 +16,8 @@ give as the first argument.
 `FIS_SET=elevation` captures the second set instead, to
 `test/fixtures/oracle-fulgora-elevation-sliders.seed123456.json`.
 
-`FACTORIO_PROBE_VERSION` names another version. Then the output path is
-required, because the committed fixtures and their `PROVENANCE.json` entries are
+`FACTORIO_PROBE_VERSION` names another version. Then give another output
+path, because the committed fixtures and their `PROVENANCE.json` entries are
 2.1.28.
 
 ## What it does

@@ -8,7 +8,7 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { PERCENT_STEPS } from "../../../src/model/controlScale.ts";
@@ -20,11 +20,6 @@ const FIXTURE_VERSION = "2.1.28";
 const VERSION = process.env.FACTORIO_PROBE_VERSION ?? FIXTURE_VERSION;
 const ROOT = process.env.FACTORIO_PROBE_ROOT;
 if (!ROOT) throw new Error("set FACTORIO_PROBE_ROOT to an unpacked Factorio folder");
-if (VERSION !== FIXTURE_VERSION && !process.argv[2]) {
-  throw new Error(
-    `give an output path: the committed fixture is ${FIXTURE_VERSION}, not ${VERSION}`,
-  );
-}
 const SEED = 123456;
 
 /**
@@ -92,7 +87,16 @@ const SETS: Record<string, CaptureSet> = {
 };
 const SET = SETS[process.env.FIS_SET ?? "shared"];
 if (!SET) throw new Error(`FIS_SET must be one of ${Object.keys(SETS).join(", ")}`);
-const OUT = process.argv[2] ?? `test/fixtures/${SET.fixture}`;
+const committed = (fixture: string) => `test/fixtures/${fixture}`;
+const OUT = process.argv[2] ?? committed(SET.fixture);
+if (
+  VERSION !== FIXTURE_VERSION &&
+  Object.values(SETS).some(({ fixture }) => resolve(OUT) === resolve(committed(fixture)))
+) {
+  throw new Error(
+    `give another output path: the committed fixtures are ${FIXTURE_VERSION}, not ${VERSION}`,
+  );
+}
 const CASES = SET.cases.map((c) => ({
   frequency: Math.fround(c.frequency),
   size: Math.fround(c.size),
