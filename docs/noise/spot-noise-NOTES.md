@@ -504,8 +504,8 @@ the case where a favorability expression DOES contain a `random_penalty` term:
 ## The shared Rust module, and Aquilo's spots (2026-10-23, #454)
 
 The Rust port keeps the region arithmetic and the cone walk in one module,
-`crates/fmw-noise/src/spot_field.rs`. Vulcanus and Aquilo both use it for their
-resource spot fields. It holds four things:
+`crates/fmw-noise/src/spot_field.rs`. Vulcanus, Aquilo and Gleba use it for
+their resource spot fields, and Nauvis for its enemy bases. It holds four things:
 
 - `SpotGeometry` - region size, the floored region index
   (`floor((x + region_size / 2) / region_size)`, as above), and the cull radius.
@@ -514,14 +514,14 @@ resource spot fields. It holds four things:
   size is kept UNFLOORED so two frequencies that floor to the same size stay
   apart.
 - `spot_cone_max` - the max-of-cones walk from "Field rendering" above.
-- Two cone arithmetics, `ConeArithmetic::PortedF32` and `GameBinary`. Selection
-  of the spots is not shared, because each planet selects differently. Two older
-  near-twins of this walk remain in `vulcanus_biomes.rs` (`raw_spots_at`) and
-  `starting_patches.rs`.
+- `game_cone_max` - one spot's cone in the game's arithmetic, which the Nauvis
+  regular ore patches (`regular_patches.rs`) share too. Selection of the spots is
+  not shared, because each planet selects differently. Two older near-twins of
+  the walk remain in `vulcanus_biomes.rs` (`raw_spots_at`, whose cone is the same
+  arithmetic) and `starting_patches.rs` (whose cone is not, yet).
 
-**The two cone arithmetics differ, and only `GameBinary` is the game's.** It was
-read from the 2.1.23 Linux binary (the disassembly of `SpotNoise::run` and the
-spot-list generator):
+**The cone is the game's own arithmetic.** It was read from the 2.1.23 Linux
+binary (the disassembly of `SpotNoise::run` and the spot-list generator):
 
 - The peak is `(f64(q) * 3.0) / ((f64(r) * PI) * f64(r))`, narrowed to f32 once.
 - `PI` here is the double `3.1416` (stored at `.rodata` `0xffc028`, bytes
@@ -536,13 +536,18 @@ spot-list generator):
   (about -0.955 at `2r`, against -1). That skirt is part of the field, and the
   cull cuts it at `2r`.
 
-`PortedF32` is what the TypeScript port did: per-op f32 with the true pi and an
-f64 distance. Each difference was planted alone into the game's form on
-Aquilo's default case (the crude, lithium and fluorine spot fields, out of 632):
-the true pi gives 568, 568 and 561; an f64 distance gives 623, 618 and 620; a
-per-op f32 peak with pi `3.1416` gives 632, 579 and 632. Only the full
-`GameBinary` form gives 632 on all three. Vulcanus keeps `PortedF32`; the
-follow-up that moves it is #491, with the measured counts.
+The TypeScript port used per-op f32 with the true pi and an f64 distance. Each
+difference was planted alone into the game's form on Aquilo's default case (the
+crude, lithium and fluorine spot fields, out of 632): the true pi gives 568, 568
+and 561; an f64 distance gives 623, 618 and 620; a per-op f32 peak with pi
+`3.1416` gives 632, 579 and 632. Only the full game form gives 632 on all three.
+
+**Vulcanus and the Nauvis regular patches moved to it on 2026-12-24 (#491).**
+Vulcanus's five region fields went from 1059, 1063, 1028, 1053 and 1054 to 1085
+of 1085. The regular patches became exact at every fixture position a cone
+reaches (125 of 125, from 1). The starting patches did not move: the game's cone
+alone makes none of their positions exact, because #261's cube root is in their
+radius and blob amplitude as well.
 
 **Aquilo's three spot fields** (`crates/fmw-noise/src/expressions/aquilo_resources.rs`,
 from `aquilo_spot_noise` in `planet-aquilo-map-gen.lua`):
@@ -572,7 +577,7 @@ from `aquilo_spot_noise` in `planet-aquilo-map-gen.lua`):
   skips any radius at or below 0, so the field is the basement -1 everywhere,
   never NaN. The game's capture reads exactly -1 across 16,384 positions, and
   the port matches it.
-- **The `GameBinary` hard-target path is not verified.** A spot whose
+- **The hard-target path of `game_cone_max` is not verified.** A spot whose
   `cone_scale` is below 1 is written from the disassembly, and no fixture
   reaches it, because Aquilo sets `hard_region_target_quantity = 0`.
 

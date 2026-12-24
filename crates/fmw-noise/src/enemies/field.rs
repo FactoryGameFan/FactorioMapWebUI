@@ -35,7 +35,7 @@ use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
 use crate::eval::math::{clamp, f32r, max2, min2};
 use crate::eval::primitives::{basis_noise_expr, BasisExprParams};
 use crate::spot_candidates::SpotRegionKey;
-use crate::spot_field::{spot_cone_max, ConeArithmetic, SpotGeometry};
+use crate::spot_field::{spot_cone_max, SpotGeometry};
 use crate::spot_selection::{select_spots, SelectedSpot, SpotSelectParams};
 
 use super::catalog::{
@@ -174,7 +174,7 @@ impl EnemyBaseField {
     /// `hard_region_target_quantity` is `false`.
     ///
     /// The cone is the GAME's arithmetic, read from the 2.1.23 binary and
-    /// shared with Aquilo ([`ConeArithmetic::GameBinary`]): the game's pi
+    /// shared with the resource spots ([`crate::spot_field`]): the game's pi
     /// `3.1416`, an f32 distance, and the peak narrowed once (#521). The port's
     /// own per-step f32 chain it replaces used the f64 pi and an f64 distance.
     #[must_use]
@@ -184,7 +184,6 @@ impl EnemyBaseField {
                 region_size: ENEMY_REGION_SIZE as f64,
                 max_basement_radius: ENEMY_MAX_SPOT_BASEMENT_RADIUS,
                 basement_value: ENEMY_BASEMENT,
-                cone: ConeArithmetic::GameBinary,
             },
             x,
             y,

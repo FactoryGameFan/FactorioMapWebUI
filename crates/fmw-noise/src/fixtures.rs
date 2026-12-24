@@ -4797,8 +4797,8 @@ fn reproduces_the_vulcanus_resource_layer_at_every_captured_position() {
     // coal (974), starting calcite (969) and `metalTile` (1077) did not move.
     // Rounding this layer alone took the favorabilities only part way (basalts
     // 1029); the rest came from the biome layer they read. The region counts
-    // stop short of a full house because the spot cone is still the
-    // TypeScript's arithmetic (#491).
+    // stopped short of a full house there because the spot cone was still the
+    // TypeScript's arithmetic (#491, below).
     //
     // **#521 follow-up: the starting-spot distances now start from the f32
     // starting-area radius** (`0.7 * 0.75` folded, then rounded), as the biome
@@ -4808,6 +4808,14 @@ fn reproduces_the_vulcanus_resource_layer_at_every_captured_position() {
     // starting tungsten, tungsten and calcite region, patches and `metalTile`
     // did not move. All four starting spots are full houses now. The
     // multioctave persistence/output_scale narrowing moved none of these.
+    //
+    // **#491: the spot cone is the game's.** Tungsten region 1059 -> 1085, coal
+    // 1063 -> 1085, calcite 1028 -> 1085, sulfuric acid region 1053 -> 1085,
+    // patchy 1054 -> 1085: every field but `metalTile` is a full house.
+    // `metalTile` is short by exactly the 8 positions with tungsten above 0.
+    // The field takes `random_penalty_between(0.9, 1, 1)` as 1, and at each of
+    // the 6 of them the game leaves above 0 its value implies a roll inside
+    // 0.9 to 1. That is the approximation, not arithmetic.
     //
     // Graded against a **2.1.12** capture while the binary is 2.1.16 (#295).
     // That used to leave "the game changed" as an open candidate for a count
@@ -4832,12 +4840,12 @@ fn reproduces_the_vulcanus_resource_layer_at_every_captured_position() {
         ("startingCoal", 1085, &|f| f.starting_coal),
         ("startingCalcite", 1085, &|f| f.starting_calcite),
         ("startingSulfur", 1085, &|f| f.starting_sulfur),
-        ("tungstenRegion", 1059, &|f| f.tungsten_region),
-        ("coalRegion", 1063, &|f| f.coal_region),
-        ("calciteRegion", 1028, &|f| f.calcite_region),
-        ("sulfuricAcidRegion", 1053, &|f| f.sulfuric_acid_region),
+        ("tungstenRegion", 1085, &|f| f.tungsten_region),
+        ("coalRegion", 1085, &|f| f.coal_region),
+        ("calciteRegion", 1085, &|f| f.calcite_region),
+        ("sulfuricAcidRegion", 1085, &|f| f.sulfuric_acid_region),
         ("sulfuricAcidPatches", 1085, &|f| f.sulfuric_acid_patches),
-        ("sulfuricAcidRegionPatchy", 1054, &|f| {
+        ("sulfuricAcidRegionPatchy", 1085, &|f| {
             f.sulfuric_acid_region_patchy
         }),
         ("metalTile", 1077, &|f| f.metal_tile),
@@ -8377,16 +8385,18 @@ use crate::resources::resource_patches::{ResourcePatches, ResourcePatchesCtx};
 /// ## Why this is not an exact f32 match count
 ///
 /// Every other tier-1 sweep in this file freezes "how many of the port's values
-/// are bit-identical to the game's". That metric DEGENERATES here: it is
-/// **0 of 16,420** on the regular fixture and **0 of 14,980** on the starting
-/// one, before or after the capture-grid snap. The fields run to ~12,300 in
-/// magnitude and the port sits a systematic ~0.61 from the game, which is ~600
-/// f32 ULPs - so the count is 0 whatever the port does, and grades nothing.
-/// See #261.
+/// are bit-identical to the game's". That metric DEGENERATES here: the
+/// port is exact at almost no position where no cone reaches, before or after
+/// the capture-grid snap, and that is about 98% of both fixtures. The basement runs
+/// to ~12,300 in magnitude and the port sits a systematic ~0.61 from the game
+/// there, ~600 f32 ULPs - so those positions grade nothing. See #261.
 ///
-/// `exact` is still recorded and asserted at 0, deliberately: when #261 is
-/// fixed it will stop being 0, and a frozen 0 turns that into a red test that
-/// names the change rather than a silent improvement nobody reads.
+/// Where a REGULAR cone reaches, the port is exact (#491), so on the regular
+/// fixture the count is every such position and none other.
+///
+/// `exact` is recorded and frozen, deliberately: when #261 is fixed it will
+/// jump to nearly every position, and a frozen count turns that into a red test
+/// that names the change rather than a silent improvement nobody reads.
 ///
 /// ## Why a frozen worst residual is not enough on its own
 ///
@@ -8409,7 +8419,7 @@ use crate::resources::resource_patches::{ResourcePatches, ResourcePatchesCtx};
 /// what catches it, and it is what lets `cargo test` catch it alone rather than
 /// waiting for the JavaScript parity spec.
 struct ResourceScore {
-    /// Exact f32 matches against the game. 0 everywhere today; see above.
+    /// Exact f32 matches against the game; see above.
     exact: usize,
     /// Worst absolute residual against the game, as an EXACT value rather than
     /// a bound. #261 owns why it is ~0.61 and not ~0.
@@ -8440,8 +8450,9 @@ struct ResourceScore {
     at_basement: usize,
     /// FNV-1a over the raw bits of every field value, in position order.
     ///
-    /// **Measured on the TYPESCRIPT side first** and frozen here, so the number
-    /// comes from the reference rather than from the port agreeing with itself.
+    /// **Measured on the TYPESCRIPT side first**, so the number came from the
+    /// reference rather than from the port agreeing with itself. Re-measured
+    /// here since, when #521 and #491 brought the arithmetic to the game's.
     /// The JavaScript half is `foldF64` in `test/wasmNauvisParity.spec.ts`.
     fold: u64,
 }
@@ -8523,34 +8534,38 @@ fn reproduces_the_games_regular_resource_patches_at_every_captured_position() {
     // that one constant went from 486 / 537 / 504 / 546 of 4105 to 4055 / 4059
     // / 4048 / 4041. Past the offset the blob term is bit-exact. `exact` stays
     // 0 (1 on iron 777771), because the offset itself is still there.
+    //
+    // #491, the game's cone: `exact` 0 / 0 / 1 / 0 -> 50 / 9 / 57 / 9, which is
+    // every position a cone reaches (asserted below). `worst` and `at_basement`
+    // did not move, and the folds did.
     let expected = [
         // iron-ore, 123456
         ResourceScore {
-            exact: 0,
+            exact: 50,
             worst: 0.613_281_25,
             at_basement: 4055,
-            fold: 0x45ec_4357_7ce9_fc9a,
+            fold: 0x230d_1c96_2a10_7093,
         },
         // uranium-ore, 123456
         ResourceScore {
-            exact: 0,
+            exact: 9,
             worst: 0.410_156_25,
             at_basement: 4096,
-            fold: 0x5220_0193_d44f_5527,
+            fold: 0xaf25_51fe_96a4_bc26,
         },
         // iron-ore, 777771
         ResourceScore {
-            exact: 1,
+            exact: 57,
             worst: 0.613_281_25,
             at_basement: 4048,
-            fold: 0x8a25_09a0_9227_4358,
+            fold: 0x821a_3aa4_aed7_cb20,
         },
         // uranium-ore, 777771
         ResourceScore {
-            exact: 0,
+            exact: 9,
             worst: 0.410_156_25,
             at_basement: 4096,
-            fold: 0x4431_3984_2739_88fa,
+            fold: 0x2759_6be8_0041_11dd,
         },
     ];
 
@@ -8566,6 +8581,11 @@ fn reproduces_the_games_regular_resource_patches_at_every_captured_position() {
             case.get("values").as_array(),
             |x, y| patches.field(x, y),
             |x, y| patches.spot_field_at(x, y) == patches.basement(),
+        );
+        assert_eq!(
+            got.exact + got.at_basement,
+            positions.len(),
+            "{name} seed {seed}: exact wherever a cone reaches, and nowhere else"
         );
         assert_resource_case(&format!("{name} seed {seed}"), &got, want);
     }
@@ -8598,34 +8618,38 @@ fn reproduces_the_games_combined_resource_patches_at_every_captured_position() {
     // still carries #261's `fast_cbrt` gap, so the residual here is spread
     // over three neighbouring ULPs instead of one constant (modal share 2176 /
     // 1945 / 2124 / 1863 of 3745, from 1583 / 1319 / 1568 / 1314).
+    //
+    // #491 gave the REGULAR branch the game's cone: `exact` 0 / 1 / 0 / 0 -> 44
+    // / 39 / 2 / 1, all of them positions where a regular cone wins. The
+    // starting branch is unchanged; see `starting_patches::raise_to_cone`.
     let expected = [
         // iron-ore, 123456
         ResourceScore {
-            exact: 0,
+            exact: 44,
             worst: 0.617_187_5,
             at_basement: 3623,
-            fold: 0xc7f3_a1bf_4a1e_658c,
+            fold: 0x1441_0c96_fd5d_a478,
         },
         // copper-ore, 123456
         ResourceScore {
-            exact: 1,
+            exact: 39,
             worst: 0.375,
             at_basement: 3663,
-            fold: 0x1b4f_8cfd_2635_f9e1,
+            fold: 0x0f9a_7f60_61ca_8d85,
         },
         // iron-ore, 777771
         ResourceScore {
-            exact: 0,
+            exact: 2,
             worst: 0.617_187_5,
             at_basement: 3664,
-            fold: 0x2440_5f5b_8736_28e3,
+            fold: 0xc1ed_0d64_9962_2bee,
         },
         // copper-ore, 777771
         ResourceScore {
-            exact: 0,
+            exact: 1,
             worst: 0.375,
             at_basement: 3700,
-            fold: 0xd6a0_592f_8aa0_1abb,
+            fold: 0xebd3_5645_45fd_62ed,
         },
     ];
 
@@ -9494,7 +9518,7 @@ fn reproduces_the_games_enemy_base_field_at_both_seeds() {
     // exact at both seeds with worst error 0:
     //
     // - the cone uses the game's own arithmetic, shared with Aquilo
-    //   (`ConeArithmetic::GameBinary`): the game's pi `3.1416`, an f32
+    //   (`spot_field::game_cone_max`): the game's pi `3.1416`, an f32
     //   distance, the peak narrowed once. Alone it took mid 0 -> 303 and 253
     //   and live 1 -> 101 and 97;
     // - the spot quantity (`pi / 90 * radius ^ 3`) and radius are f32 steps,
@@ -11613,7 +11637,7 @@ fn score_aquilo_resource_case(label: &str, positions_expected: usize) -> Vec<usi
 ///
 /// - **The spot fields are graded on their cones.** 64 positions per field were
 ///   picked where it is above the basement, and the rest are mostly at -1. The
-///   cone arithmetic is the game's ([`crate::spot_field::ConeArithmetic::GameBinary`]):
+///   cone arithmetic is the game's ([`crate::spot_field`]):
 ///   with the ported arithmetic the three spot fields scored 568, 568 and 561,
 ///   and each of its three parts was planted back alone and costs counts - the
 ///   std pi (568, 568, 561), an f64 distance (623, 618, 620) and a per-op f32

@@ -416,7 +416,7 @@ impl<'a> VulcanusBiomes<'a> {
     /// One spot's cone at `(qx, qy)`, or `None` when the spot does not reach.
     ///
     /// The game's own arithmetic, read from the 2.1.23 binary and shared with
-    /// Aquilo's spot fields (`spot_field::ConeArithmetic::GameBinary`): the
+    /// the resource spot fields (`spot_field::game_cone_max`): the
     /// distance is an f32 `sqrtss` of an f32 sum of f32 squares, the cull is
     /// `max_r < d` on that f32 distance, the peak is computed once in f64 with
     /// the game's pi (the double `3.1416`, not `PI`) and narrowed, and the cone

@@ -120,7 +120,8 @@ fn nauvis_tree_removal_odds() {
 
 /// Each game resource's amount against our richness at its tile, over a
 /// whole window (release; `FMW_OIL=1` for the oil arm). Every amount is at
-/// least 1 and nearly every one is `floor(richness)`; the rest differ by the
+/// least 1 and nearly every one is `floor(richness)` (9,193 and 12,595 before
+/// #491 gave the regular patches the game's cone); the rest differ by the
 /// field's known residual (#261). So an amount truncates the richness, and
 /// an ore whose richness is below 1 has none (iron at (107, -17)).
 #[test]
@@ -164,8 +165,10 @@ fn nauvis_resource_amounts() {
     }
     eprintln!("{floor} of {count} amounts are floor(richness); the least is {least}");
     assert!(least >= 1.0);
-    if !oil {
-        assert_eq!((floor, count), (9_193, 9_344));
+    if oil {
+        assert_eq!((floor, count), (12_822, 12_823));
+    } else {
+        assert_eq!((floor, count), (9_287, 9_344));
         // The ore the game did not create: its richness, 0.38, is below 1.
         let r = f.richness(2, 107.0, -17.0);
         assert!(r > 0.0 && r < 1.0, "{r}");

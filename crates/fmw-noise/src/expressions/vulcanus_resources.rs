@@ -98,7 +98,7 @@ use crate::expressions::vulcanus_spawn::{
 };
 use crate::multioctave_noise::{MultioctaveParams, Prepared};
 use crate::spot_candidates::SpotRegionKey;
-use crate::spot_field::{spot_cone_max, ConeArithmetic, SpotGeometry, SpotRegionCache};
+use crate::spot_field::{spot_cone_max, SpotGeometry, SpotRegionCache};
 use crate::spot_selection::{select_spots, SelectedSpot, SpotSelectParams};
 
 /// `vulcanus_ore_spacing` (`suggested_minimum_candidate_point_spacing`).
@@ -194,9 +194,6 @@ impl SpotSpec {
             region_size: self.region_size,
             max_basement_radius: MAX_SPOT_BASEMENT_RADIUS,
             basement_value: BASEMENT_VALUE,
-            // Vulcanus's frozen counts were measured with the ported
-            // arithmetic, so it stays here; see `spot_field`'s module docs.
-            cone: ConeArithmetic::PortedF32,
         }
     }
 }
@@ -921,8 +918,9 @@ mod tests {
     // before the spot query was shared. Re-frozen again in the #521 follow-up,
     // from `0x1c20_7347_5e99_2d98`: the spots now sit at distances built from
     // the f32 starting-area radius. (The multioctave narrowing moved nothing
-    // here.)
-    const FROZEN_FOLD: u64 = 0xfc11_2710_cf6d_c98e;
+    // here.) Re-frozen for #491, from `0xfc11_2710_cf6d_c98e`: the cone is now
+    // the game's, and the four fields match every fixture position.
+    const FROZEN_FOLD: u64 = 0xa22b_537a_52cf_8d4e;
 
     fn layer_at(seed0: u32) -> (EvalCtx, VulcanusHelpers) {
         let ctx = EvalCtx::new(seed0);
@@ -931,7 +929,8 @@ mod tests {
     }
 
     /// A fold of the four spot-driven region fields over a grid, frozen BEFORE
-    /// the spot query moved into `spot_field` and unchanged by the move.
+    /// the spot query moved into `spot_field` and unchanged by the move. (It
+    /// has moved since, for the reasons listed at `FROZEN_FOLD`.)
     ///
     /// Raw bits through an order-sensitive fold, so a one-ULP slip anywhere in
     /// the region walk, the cull, the cone arithmetic or the cache shows.

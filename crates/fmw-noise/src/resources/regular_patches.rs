@@ -21,12 +21,13 @@
 //! ## Precision
 //!
 //! The game's `spot_noise` op renders the cone in the f32 noise machine, with
-//! the radius cube root through its fastapprox `pow`. Matching that pins the
-//! field to the game within ~0.7 units everywhere; an exact `cbrt` in f64 left
-//! a ~3-unit / 4.8e-2-relative residual at cone edges.
+//! the radius cube root through its fastapprox `pow`. With the game's own cone
+//! ([`game_cone_max`], #491) the field is bit-exact at every fixture position a
+//! cone reaches.
 //!
-//! What is left of that ~0.7 is one term, and it is not in this file: it is the
-//! `fast_cbrt` inside `basement_value` (#261). See
+//! Where no cone reaches, the field sits up to 0.61 from the game, and that is
+//! one term outside this file: the `fast_cbrt` inside `basement_value` (#261).
+//! See
 //! [`super::resource_math::basement_value`].
 
 use std::cell::RefCell;
@@ -34,10 +35,11 @@ use std::collections::BTreeMap;
 
 use crate::basis_noise::{basis_noise, tables_from_seed, BasisNoiseTables};
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
-use crate::eval::math::{f32r, max2, min2, PI};
+use crate::eval::math::{f32r, max2, min2};
 use crate::fast_approx::fast_cbrt;
 use crate::random_penalty::{random_penalty_batch, RandomPenaltyParams, RandomPenaltyPosition};
 use crate::spot_candidates::{SpotPoint, SpotRegionKey};
+use crate::spot_field::game_cone_max;
 use crate::spot_selection::{select_spots, SelectedSpot, SpotSelectParams};
 
 use super::nauvis_catalog::ResourceParams;
@@ -254,28 +256,19 @@ impl RegularPatches {
     /// Raise `best` to spot `s`'s cone at `(x, y)` if that is higher, culling
     /// the spot past [`MAX_SPOT_BASEMENT_RADIUS`].
     fn raise_to_cone(&self, best: &mut f64, s: &SelectedSpot, x: f64, y: f64) {
-        let dx = x - s.x as f64;
-        let dy = y - s.y as f64;
-        let d2 = dx * dx + dy * dy;
-        if d2 > MAX_SPOT_BASEMENT_RADIUS * MAX_SPOT_BASEMENT_RADIUS {
-            return;
-        }
-        // The cap 32 first, as the TypeScript writes it. Regular patches have
-        // no hard-target shrink, so `cone_scale` is always 1 and is not read
-        // here.
-        let radius = min2(
-            MAX_SPOT_RADIUS,
-            f64::from(
-                (self.params.regular_rq_factor * f64::from(fast_cbrt(s.quantity as f32))) as f32,
-            ),
-        );
-        let peak = cone_peak(s.quantity, radius);
-        let cone = cone_at(peak, radius, d2);
-        // NOT `max2`: the strict `>` keeps `basement` on a NaN or a tie, and
-        // `f64::max` would not.
-        if cone > *best {
-            *best = cone;
-        }
+        // The game's own cone (#491): with it, every fixture position a cone
+        // reaches is bit-exact. Regular patches have no hard-target shrink, so
+        // `cone_scale` is always 1.
+        *best = game_cone_max(*best, MAX_SPOT_BASEMENT_RADIUS, x, y, s, || {
+            // The cap 32 first, as the TypeScript writes it.
+            min2(
+                MAX_SPOT_RADIUS,
+                f64::from(
+                    (self.params.regular_rq_factor * f64::from(fast_cbrt(s.quantity as f32)))
+                        as f32,
+                ),
+            )
+        });
     }
 
     /// Every spot whose cone [`Self::spot_field_at`] reads anywhere in the box
@@ -437,25 +430,6 @@ pub(crate) fn spots_within(
         }
     }
     out
-}
-
-/// `3q / (pi r^2)`, per operation in f32.
-///
-/// **`PI * radius` is narrowed as a PRODUCT, and `PI` is not pre-narrowed.**
-/// Those are different computations, and the difference is invisible to every
-/// residual this layer is graded by - measured: pre-narrowing `PI` here changes
-/// field values (an order-sensitive fold of all 31,400 fixture values moves) and
-/// shifts the worst absolute residual in 0 of 8 cases.
-fn cone_peak(quantity: f64, radius: f64) -> f64 {
-    let numerator = f64::from((3.0 * quantity) as f32);
-    let area = f64::from((f64::from((PI * radius) as f32) * radius) as f32);
-    f64::from((numerator / area) as f32)
-}
-
-/// `peak - sqrt(d2) * (peak / radius)`, per operation in f32.
-fn cone_at(peak: f64, radius: f64, d2: f64) -> f64 {
-    let slope = f64::from((peak / radius) as f32);
-    f64::from((peak - f64::from((f64::from(d2.sqrt() as f32) * slope) as f32)) as f32)
 }
 
 /// `max((double_density_distance - fade_in + distance) / (double_density_distance * 2), 1)`.
@@ -652,57 +626,6 @@ mod tests {
         assert!(
             (0..tail.len()).any(|i| tail[i] != all[i + 1]),
             "the batch is behaving per-spot"
-        );
-    }
-
-    #[test]
-    fn the_cone_is_a_linear_ramp_from_the_peak_down_to_zero_at_the_radius() {
-        // The geometry, independent of any seed: peak at the centre, zero at
-        // the radius, negative past it. A sign slip in the slope term is
-        // otherwise absorbed by the `max` against the basement.
-        let radius = 12.0;
-        let peak = cone_peak(500.0, radius);
-        assert_eq!(cone_at(peak, radius, 0.0), peak);
-        let at_edge = cone_at(peak, radius, radius * radius);
-        assert!(at_edge.abs() < peak * 1e-6, "at the radius: {at_edge}");
-        assert!(cone_at(peak, radius, (radius * 2.0).powi(2)) < 0.0);
-    }
-
-    #[test]
-    fn pre_narrowing_pi_in_the_cone_is_a_different_computation() {
-        // The narrow-the-product versus narrow-the-constant rule, pinned where
-        // it applies. A residual against the game cannot see this (measured: 0
-        // of 8 fixture cases move), so it needs its own assertion or nothing
-        // guards it.
-        //
-        // Swept rather than asserted at one point, and that is not caution: the
-        // two forms AGREE on about three quarters of the inputs, so a single
-        // hand-picked pair is likely to be vacuous - the first pair tried here
-        // was. The counts are frozen so this cannot decay into a sweep that
-        // discriminates nowhere.
-        let pre_narrow_pi = |quantity: f64, radius: f64| {
-            let numerator = f64::from((3.0 * quantity) as f32);
-            let area =
-                f64::from((f64::from((f64::from(PI as f32) * radius) as f32) * radius) as f32);
-            f64::from((numerator / area) as f32)
-        };
-        let mut differ = 0;
-        let mut total = 0;
-        for i in 1..400 {
-            let radius = f64::from(i) * 0.0817 + 0.5;
-            for j in 1..40 {
-                let quantity = f64::from(j) * 137.75 + 3.5;
-                total += 1;
-                if cone_peak(quantity, radius) != pre_narrow_pi(quantity, radius) {
-                    differ += 1;
-                }
-            }
-        }
-        assert_eq!((differ, total), (4031, 15561));
-        // And one named pair, so a reader can reproduce it by hand.
-        assert_ne!(
-            cone_peak(141.25, 1.0718999999999999),
-            pre_narrow_pi(141.25, 1.0718999999999999)
         );
     }
 

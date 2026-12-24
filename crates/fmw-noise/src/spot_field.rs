@@ -1,37 +1,33 @@
-//! The spot-noise query shared by the resource spot fields of Vulcanus and
-//! Aquilo.
+//! The spot-noise query shared by the spot fields of Vulcanus, Aquilo and
+//! Gleba and by the Nauvis enemy bases.
 //!
 //! Lifted out of `expressions/vulcanus_resources.rs` so Aquilo's three spot
 //! fields can reuse it. Vulcanus is bit-identical across the move, graded by
 //! `the_shared_spot_query_is_the_vulcanus_one_bit_for_bit` there, which was
 //! frozen against the old code first.
 //!
-//! Not every `spot_noise` caller uses it. Two near-twins carry their own copy
-//! of the region walk and cone: `raw_spots_at` in `expressions/vulcanus_biomes.rs`
-//! and the spot loop in `resources/starting_patches.rs`.
+//! Not every `spot_noise` caller uses the whole query. The regular ore patches
+//! (`resources/regular_patches.rs`) walk their own regions and share only the
+//! cone, [`game_cone_max`]. Two more carry their own copy of both: `raw_spots_at`
+//! in `expressions/vulcanus_biomes.rs`, whose cone is the same arithmetic, and
+//! `resources/starting_patches.rs`, whose cone is still the TypeScript port's
+//! (see there for why it waits for #261).
 //!
-//! ## Two cone arithmetics, and only one is the game's
+//! ## The cone is the game's own arithmetic
 //!
-//! [`ConeArithmetic::GameBinary`] is read from the 2.1.23 Linux binary
-//! (`NoiseOperations::SpotNoise::run` and the `placeSpots` code inlined into
-//! the spot-list generator). The peak is computed ONCE in f64 and narrowed:
-//! `f32((q * 3.0) / ((r * 3.1416) * r))`. **The game's pi is the double
-//! `3.1416`** (`0x400921FF2E48E8A7`), not `std::f64::consts::PI`, a relative
-//! difference of 2.3e-6. The slope is `f32(peak / r)`, the distance is an f32
-//! `sqrtss` of an f32 sum of f32 squares, the cull is `max_r < d` on that f32
-//! distance, and the cone is `max(out, peak - d * slope)` in f32. Aquilo's
-//! fields are bit-exact with it (`aquilo_resource_fields_match_the_game_default`,
-//! `_size0` and `_moved` in `fixtures.rs`).
+//! Read from the 2.1.23 Linux binary (`NoiseOperations::SpotNoise::run` and the
+//! `placeSpots` code inlined into the spot-list generator). The peak is computed
+//! ONCE in f64 and narrowed: `f32((q * 3.0) / ((r * 3.1416) * r))`. **The
+//! game's pi is the double `3.1416`** (`0x400921FF2E48E8A7`), not
+//! `std::f64::consts::PI`, a relative difference of 2.3e-6. The slope is
+//! `f32(peak / r)`, the distance is an f32 `sqrtss` of an f32 sum of f32
+//! squares, the cull is `max_r < d` on that f32 distance, and the cone is
+//! `max(out, peak - d * slope)` in f32.
 //!
-//! [`ConeArithmetic::PortedF32`] is what the TypeScript port did and what
-//! Vulcanus's frozen counts were measured with: per-op f32, `PI * r` with the
-//! f64 pi, an f64 distance. Vulcanus keeps it so its frozen counts do not move
-//! here. Moving Vulcanus to the game's arithmetic is a separate, graded change
-//! (#491), and it looks worth making: measured 2026-10-23 by switching Vulcanus to
-//! `GameBinary` (not committed), its tier-1 region counts rise from 1033, 1026,
-//! 999, 1020 and 1020 to 1058, 1048, 1056, 1052 and 1043 of 1085 (tungsten,
-//! coal, calcite, sulfuric acid, sulfuric acid patchy), and no other count in
-//! that test moves.
+//! The TypeScript port used the f64 pi, a peak rounded at every step and an f64
+//! distance. Vulcanus kept that form until #491, where the game's took its five
+//! region fields from 1059, 1063, 1028, 1053 and 1054 to 1085 of 1085, and took
+//! the regular ore patches to an exact match wherever a cone reaches.
 //!
 //! ## What is shared, and what is not
 //!
@@ -72,24 +68,6 @@ pub struct SpotGeometry {
     pub max_basement_radius: f64,
     /// `basement_value`, the field's value where no cone reaches.
     pub basement_value: f64,
-    /// Which cone arithmetic [`spot_cone_max`] runs. See the module docs.
-    pub cone: ConeArithmetic,
-}
-
-/// How [`spot_cone_max`] turns a spot into a cone. See the module docs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConeArithmetic {
-    /// The TypeScript port's arithmetic. **It is known to differ from the
-    /// game.** Vulcanus keeps it only so its frozen counts do not move until a
-    /// separate, graded fix (#491); new callers use [`ConeArithmetic::GameBinary`].
-    PortedF32,
-    /// The game's own arithmetic, read from the binary.
-    ///
-    /// Its hard-target path (a spot whose `cone_scale` is below 1) is
-    /// written from the disassembly and is NOT verified against the game: the
-    /// only caller, Aquilo, sets `hard_region_target_quantity = 0`, so no
-    /// fixture reaches it.
-    GameBinary,
 }
 
 /// The game's pi in the spot cone's peak: the double `3.1416`, read from the
@@ -174,12 +152,9 @@ impl<K: Ord + Copy> SpotRegionCache<K> {
 /// stays faithful if that ever changes.
 ///
 /// The game's effective radius is `min(maximum_spot_basement_radius,
-/// radius_expression)`. [`ConeArithmetic::PortedF32`] omits that cap: it is
-/// unreachable from every reachable Vulcanus UI state (the radius is at most
-/// `2 * 1.2 * 25 = 60`, under 128), and the TypeScript omits it for the same
-/// reason. [`ConeArithmetic::GameBinary`] applies it, as the binary does. For
-/// Aquilo it is inert by construction, since `maximum_spot_basement_radius =
-/// radius * 2` there.
+/// radius_expression)`, and [`game_cone_max`] applies that cap. It is inert for
+/// Vulcanus, whose radius is at most `2 * 1.2 * 25 = 60` against a cull of 128,
+/// and for Aquilo, where `maximum_spot_basement_radius = radius * 2`.
 pub fn spot_cone_max(
     geometry: &SpotGeometry,
     sx: f64,
@@ -193,36 +168,8 @@ pub fn spot_cone_max(
     for region_x in r_x {
         let r_y = geometry.region_index(sy - max_r)..=geometry.region_index(sy + max_r);
         for region_y in r_y {
-            if geometry.cone == ConeArithmetic::GameBinary {
-                for s in spots_in(region_x, region_y) {
-                    best = game_cone_max(best, max_r, sx, sy, &s, radius_at(&s));
-                }
-                continue;
-            }
             for s in spots_in(region_x, region_y) {
-                let dx = sx - s.x as f64;
-                let dy = sy - s.y as f64;
-                let d2 = dx * dx + dy * dy;
-                if d2 > max_r * max_r {
-                    continue;
-                }
-                let radius = f64::from((radius_at(&s) * s.cone_scale) as f32);
-                if radius <= 0.0 {
-                    continue;
-                }
-                // Same f32 cone arithmetic as the Nauvis regular patches:
-                // the game renders the cone in the f32 noise machine.
-                let numerator = f64::from((3.0 * s.quantity) as f32);
-                let area =
-                    f64::from((f64::from((std::f64::consts::PI * radius) as f32) * radius) as f32);
-                let peak = f64::from((numerator / area) as f32);
-                let slope = f64::from((peak / radius) as f32);
-                let cone = f64::from(
-                    (peak - f64::from((f64::from(d2.sqrt() as f32) * slope) as f32)) as f32,
-                );
-                if cone > best {
-                    best = cone;
-                }
+                best = game_cone_max(best, max_r, sx, sy, &s, || radius_at(&s));
             }
         }
     }
@@ -231,27 +178,39 @@ pub fn spot_cone_max(
     poison::f64_result(best)
 }
 
-/// One spot's cone against the running maximum, in the game's arithmetic
-/// ([`ConeArithmetic::GameBinary`]).
+/// One spot's cone against the running maximum, in the game's arithmetic. See
+/// the module docs.
 ///
-/// `radius` is the spot's radius before the `min` with the cull radius and
-/// before `cone_scale`.
-fn game_cone_max(best: f64, max_r: f64, sx: f64, sy: f64, s: &SelectedSpot, radius: f64) -> f64 {
-    // `placeSpots`: radius = min(maximum_spot_basement_radius, radius), then
-    // the hard-target shrink. A spot at or below 0 is never emitted.
-    let max_r32 = max_r as f32;
-    let radius = radius as f32;
-    // `minss`, written out: the cull radius wins only when strictly smaller.
-    let capped = if max_r32 < radius { max_r32 } else { radius };
-    let radius = (f64::from(capped) * s.cone_scale) as f32;
-    if radius <= 0.0 || s.quantity <= 0.0 {
-        return best;
-    }
+/// `radius` gives the spot's radius before the `min` with the cull radius and
+/// before `cone_scale`. It is a closure so a culled spot never pays for it, as
+/// most spots of a region are culled and some callers' radius reads a distance.
+///
+/// The hard-target path (a spot whose `cone_scale` is below 1) is written from
+/// the disassembly and no fixture grades it: every caller sets
+/// `hard_region_target_quantity = 0`.
+pub(crate) fn game_cone_max(
+    best: f64,
+    max_r: f64,
+    sx: f64,
+    sy: f64,
+    s: &SelectedSpot,
+    radius: impl FnOnce() -> f64,
+) -> f64 {
     // `SpotNoise::run`: an f32 distance, culled when `max_r < d`.
+    let max_r32 = max_r as f32;
     let dx = sx as f32 - s.x as f32;
     let dy = sy as f32 - s.y as f32;
     let d = (dx * dx + dy * dy).sqrt();
     if max_r32 < d {
+        return best;
+    }
+    // `placeSpots`: radius = min(maximum_spot_basement_radius, radius), then
+    // the hard-target shrink. A spot at or below 0 is never emitted.
+    let radius = radius() as f32;
+    // `minss`, written out: the cull radius wins only when strictly smaller.
+    let capped = if max_r32 < radius { max_r32 } else { radius };
+    let radius = (f64::from(capped) * s.cone_scale) as f32;
+    if radius <= 0.0 || s.quantity <= 0.0 {
         return best;
     }
     // The peak in f64, narrowed once, with the game's pi; the slope in f32.
@@ -273,7 +232,6 @@ mod tests {
             region_size,
             max_basement_radius: 128.0,
             basement_value: -1.0,
-            cone: ConeArithmetic::PortedF32,
         }
     }
 
@@ -331,6 +289,31 @@ mod tests {
     fn the_game_spot_pi_is_the_four_digit_decimal() {
         assert_eq!(GAME_SPOT_PI.to_string(), "3.1416");
         assert_ne!(GAME_SPOT_PI, std::f64::consts::PI);
+    }
+
+    #[test]
+    fn the_cone_is_a_linear_ramp_from_the_peak_down_to_zero_at_the_radius() {
+        // The geometry, independent of any seed: peak at the centre, zero at
+        // the radius, negative past it, nothing past the cull. A sign slip in
+        // the slope term is otherwise absorbed by the `max` against the
+        // basement.
+        let spot = SelectedSpot {
+            x: 0,
+            y: 0,
+            quantity: 500.0,
+            cone_scale: 1.0,
+        };
+        let cone = |x: f64| game_cone_max(-1000.0, 128.0, x, 0.0, &spot, || 12.0);
+        let peak = cone(0.0);
+        assert!((peak - 1500.0 / (std::f64::consts::PI * 144.0)).abs() < peak * 1e-5);
+        assert!(
+            cone(12.0).abs() < peak * 1e-6,
+            "at the radius: {}",
+            cone(12.0)
+        );
+        assert!((cone(24.0) + peak).abs() < peak * 1e-6);
+        assert!(cone(128.0) > -1000.0, "the cull keeps its own radius");
+        assert_eq!(cone(128.5), -1000.0);
     }
 
     #[test]
