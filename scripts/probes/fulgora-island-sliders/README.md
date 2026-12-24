@@ -9,15 +9,20 @@ FACTORIO_PROBE_ROOT=/path/to/factorio \
 ```
 
 Run it from the repository root. It needs `factorio-oracle` in `~/.cargo/bin` and
-an unpacked Factorio 2.1.28 (`FACTORIO_PROBE_VERSION` names another version). It
-takes about 2 seconds. It writes
+an unpacked Factorio 2.1.28. It takes about 2 seconds. It writes
 `test/fixtures/oracle-fulgora-island-sliders.seed123456.json`, or the path you
 give as the first argument.
 
+`FACTORIO_PROBE_VERSION` names another version. Then the output path is
+required, because the committed fixture and its `PROVENANCE.json` entry are
+2.1.28.
+
 ## What it does
 
-It makes one surface per frequency, all with seed 123456, and reads eleven
-fields at the same 400 positions on each. The frequencies are the app's twelve
+It makes one surface per frequency, all with seed 123456, and reads twelve
+fields at the same 400 positions on each. `fulgora_grid` is constant over a
+surface, so the fixture stores it once per frequency. The other eleven are stored
+per position. The frequencies are the app's twelve
 notches and 2.76.
 
 - **Why the slider has to move.** The other Fulgora fixtures hold it at 1. There
