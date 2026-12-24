@@ -1938,13 +1938,11 @@ fn reproduces_every_game_captured_candidate_set() {
 // ---------------------------------------------------------------------------
 
 use crate::spot_selection::{select_spots, SelectedSpot, SpotSelectParams};
-use std::f64::consts::PI;
 
 /// The probes fixed `spot_radius_expression = 20` and read the cone peak at the
-/// apex, so the fixture's third column is `3q / (pi * (20*coneScale)^2)`.
+/// apex, so the fixture's third column is the game's cone at the spot itself.
 fn peak_of(s: &SelectedSpot) -> f64 {
-    let r = 20.0 * s.cone_scale;
-    (3.0 * s.quantity) / (PI * r * r)
+    crate::spot_field::game_cone_max(0.0, 128.0, s.x as f64, s.y as f64, s, || 20.0)
 }
 
 /// Decode one of the fixture's expression descriptors. The same seven kinds
@@ -1998,8 +1996,7 @@ fn reproduces_every_game_captured_spot_selection_probe() {
     let mut peaks_that_are_f32 = 0usize;
     let mut worst_peak = 0.0f64;
     let mut worst_label = String::new();
-    // The two rows #257 records as contradicting the fixture's own other 404.
-    let mut over_half_a_milli = Vec::<String>::new();
+    let mut peaks_as_recorded = 0usize;
 
     for case in cases {
         let name = case.get("name").as_str();
@@ -2048,8 +2045,8 @@ fn reproduces_every_game_captured_spot_selection_probe() {
                 worst_peak = err;
                 worst_label = format!("{name}[{i}]");
             }
-            if err >= 5e-4 {
-                over_half_a_milli.push(format!("{name}[{i}] err {err:e}"));
+            if (peak_of(&got[i]) * 1000.0).round() / 1000.0 == want_peak {
+                peaks_as_recorded += 1;
             }
         }
     }
@@ -2071,27 +2068,16 @@ fn reproduces_every_game_captured_spot_selection_probe() {
     // this exactly, not to keep the tolerance.
     assert_eq!(peaks_that_are_f32, 0, "f32-representable fixture peaks");
 
-    // 5e-4 is half of the last recorded digit - the largest error a correctly
-    // rounded 3-decimal capture can produce - so it is the capture's own
-    // resolution rather than a number chosen to fit. 411 of 413 rows sit under
-    // it, at worst 4.488e-4.
+    // So it is scored through the capture's own rounding instead: every peak
+    // the port computes rounds to the recorded 3 decimals.
     //
-    // The two that do not are `hard1[0]` and `hard1[2]`, both at 1.2415e-3, and
-    // they are a contradiction INSIDE the fixture rather than a port error:
-    // both compute 23.8732414637843, which 404 other rows record as `23.873`
-    // and these two record as `23.872`. That is #257. Pinned by name and by
-    // value so it cannot spread.
+    // Two rows, `hard1[0]` and `hard1[2]`, missed until #261 (23.8732 against a
+    // recorded 23.872, #257). They are UNCUT spots of a hard-target set, and
+    // the game puts those through the shrink's fastapprox cube root too, which
+    // is not quite 1 for 1. That gives 23.8725.
     assert_eq!(
-        over_half_a_milli,
-        vec![
-            "hard1[0] err 1.241463784300123e-3".to_string(),
-            "hard1[2] err 1.241463784300123e-3".to_string(),
-        ],
-        "rows outside the capture's own 3-decimal resolution"
-    );
-    assert!(
-        worst_peak < 1.25e-3,
-        "worst peak error {worst_peak:e} at {worst_label}"
+        peaks_as_recorded, 413,
+        "peaks that round to the recorded value; worst error {worst_peak:e} at {worst_label}"
     );
 }
 
@@ -2425,7 +2411,7 @@ fn reproduces_the_voronoi_search_range_fixture_and_rejects_the_wrong_ring() {
 use crate::eval::math::{slider_rescale, slider_rescale_rounded_once, slider_to_linear};
 use crate::eval::multisample::multisample;
 use crate::expressions::vulcanus_seed::{seed_normalized, seed_small};
-use crate::fast_approx::{fast_cbrt, fast_pow, noise_machine_pow};
+use crate::fast_approx::{fast_cbrt, fast_pow, folded_cbrt, noise_machine_pow};
 
 /// Look up one exponent series in the `^` fixture.
 fn pow_series<'a>(fixture: &'a Json, exponent: &str) -> &'a [Json] {
@@ -8382,47 +8368,20 @@ use crate::resources::resource_patches::{ResourcePatches, ResourcePatchesCtx};
 
 /// What one resource case is graded on.
 ///
-/// ## Why this is not an exact f32 match count
+/// Every field here is bit-exact against the game since #261, so `exact` is
+/// every position and `worst` is 0. Until then the basement sat a constant 0.61
+/// / 0.41 / 0.375 (iron / uranium / copper) above the game's, because the port
+/// took the running fastapprox cube root of a constant the compiler folds
+/// exactly. #491 had already made every position a regular cone reaches exact.
 ///
-/// Every other tier-1 sweep in this file freezes "how many of the port's values
-/// are bit-identical to the game's". That metric DEGENERATES here: the
-/// port is exact at almost no position where no cone reaches, before or after
-/// the capture-grid snap, and that is about 98% of both fixtures. The basement runs
-/// to ~12,300 in magnitude and the port sits a systematic ~0.61 from the game
-/// there, ~600 f32 ULPs - so those positions grade nothing. See #261.
-///
-/// Where a REGULAR cone reaches, the port is exact (#491), so on the regular
-/// fixture the count is every such position and none other.
-///
-/// `exact` is recorded and frozen, deliberately: when #261 is fixed it will
-/// jump to nearly every position, and a frozen count turns that into a red test
-/// that names the change rather than a silent improvement nobody reads.
-///
-/// ## Why a frozen worst residual is not enough on its own
-///
-/// Because it was measured not to be. Nine breaks were planted in the
-/// TypeScript and each was checked against an order-sensitive fold of all
-/// 31,400 field values, to tell a real change from a no-op:
-///
-/// - Two real breaks moved `worst` loudly - the starting cone radius reading
-///   `s.quantity` (delta 7,887) and the starting stream losing its `seed1 + 1`
-///   (delta 13,230).
-/// - **Two real breaks moved `worst` in 0 of 8 cases**: dropping the `f32()` on
-///   `3 * quantity` in the cone, and pre-narrowing `Math.PI` there. Both change
-///   values; the 0.61 offset swamps them.
-/// - Five more looked like breaks and were genuine no-ops - the regular cull
-///   radius 128 -> 120, the cone's `>` -> `>=`, `min(atMax, atD)` argument
-///   order, `REGULAR_SPACING`'s last digit, and `1/3` written as a decimal.
-///
-/// So an f32 narrowing slip - the class this port is most likely to introduce,
-/// and the class of #273 and #309 - is invisible to a residual here. `fold` is
-/// what catches it, and it is what lets `cargo test` catch it alone rather than
-/// waiting for the JavaScript parity spec.
+/// `at_basement` and `fold` were the metrics while that offset hid everything
+/// else, and they stay: `fold` ties the port's own values to the JavaScript
+/// half, and `at_basement` says how much of a fixture is only the basement.
 struct ResourceScore {
     /// Exact f32 matches against the game; see above.
     exact: usize,
     /// Worst absolute residual against the game, as an EXACT value rather than
-    /// a bound. #261 owns why it is ~0.61 and not ~0.
+    /// a bound.
     worst: f64,
     /// Positions where the port's spot field is exactly its basement, i.e. no
     /// cone reached them. A discrete structural fact about spot selection, the
@@ -8452,7 +8411,8 @@ struct ResourceScore {
     ///
     /// **Measured on the TYPESCRIPT side first**, so the number came from the
     /// reference rather than from the port agreeing with itself. Re-measured
-    /// here since, when #521 and #491 brought the arithmetic to the game's.
+    /// here since, when #521, #491 and #261 brought the arithmetic to the
+    /// game's.
     /// The JavaScript half is `foldF64` in `test/wasmNauvisParity.spec.ts`.
     fold: u64,
 }
@@ -8522,50 +8482,39 @@ fn reproduces_the_games_regular_resource_patches_at_every_captured_position() {
     // pure, unpartitioned regular field, routed onto elevation.
     //
     // Two seeds and two resources, so a constant that happened to suit one
-    // cannot pass. Every number below was measured on the TypeScript side
-    // against this same fixture with the same snap.
+    // cannot pass.
     //
-    // #521 (every step of the catalog, the scalars, the blob term and the
-    // field sum rounded to f32; the blob noise sampled at `f32(x) * f32(scale)`
-    // rather than `x / 24`): `worst` 0.6665 / 0.4459 / 0.6811 / 0.4725 ->
-    // 0.6133 / 0.4102 / 0.6133 / 0.4102. Those are now exactly the basement's
-    // constant offset (#261), 628 and 420 ULPs, and the REAL measure of the
-    // change is the mode of the residual: the share of positions sitting at
-    // that one constant went from 486 / 537 / 504 / 546 of 4105 to 4055 / 4059
-    // / 4048 / 4041. Past the offset the blob term is bit-exact. `exact` stays
-    // 0 (1 on iron 777771), because the offset itself is still there.
-    //
-    // #491, the game's cone: `exact` 0 / 0 / 1 / 0 -> 50 / 9 / 57 / 9, which is
-    // every position a cone reaches (asserted below). `worst` and `at_basement`
-    // did not move, and the folds did.
+    // `exact` before and after #261, which folded the basement's cube root:
+    // 50 -> 4105, 9 -> 4105, 57 -> 4105, 9 -> 4105. `worst` went from 0.6133 /
+    // 0.4102 / 0.6133 / 0.4102 to 0. `at_basement` did not move.
     let expected = [
         // iron-ore, 123456
         ResourceScore {
-            exact: 50,
-            worst: 0.613_281_25,
+            exact: 4105,
+            worst: 0.0,
             at_basement: 4055,
-            fold: 0x230d_1c96_2a10_7093,
+            fold: 0x81e6_b8c2_083c_9507,
         },
         // uranium-ore, 123456
         ResourceScore {
-            exact: 9,
-            worst: 0.410_156_25,
+            exact: 4105,
+            worst: 0.0,
             at_basement: 4096,
-            fold: 0xaf25_51fe_96a4_bc26,
+            fold: 0x737e_17aa_94da_3ecc,
         },
         // iron-ore, 777771
         ResourceScore {
-            exact: 57,
-            worst: 0.613_281_25,
+            exact: 4105,
+            worst: 0.0,
             at_basement: 4048,
-            fold: 0x821a_3aa4_aed7_cb20,
+            fold: 0xe015_5ee1_8913_666b,
         },
         // uranium-ore, 777771
         ResourceScore {
-            exact: 9,
-            worst: 0.410_156_25,
+            exact: 4105,
+            worst: 0.0,
             at_basement: 4096,
-            fold: 0x2759_6be8_0041_11dd,
+            fold: 0x4afd_3c20_d375_1dfd,
         },
     ];
 
@@ -8581,11 +8530,6 @@ fn reproduces_the_games_regular_resource_patches_at_every_captured_position() {
             case.get("values").as_array(),
             |x, y| patches.field(x, y),
             |x, y| patches.spot_field_at(x, y) == patches.basement(),
-        );
-        assert_eq!(
-            got.exact + got.at_basement,
-            positions.len(),
-            "{name} seed {seed}: exact wherever a cone reaches, and nowhere else"
         );
         assert_resource_case(&format!("{name} seed {seed}"), &got, want);
     }
@@ -8613,43 +8557,39 @@ fn reproduces_the_games_combined_resource_patches_at_every_captured_position() {
     // than elevation - overriding elevation with this expression makes the
     // engine's spawn-lake resolution recurse into itself and SIGSEGV headless.
     //
-    // #521: `worst` 0.6211 / 0.3752 / 0.6386 / 0.3760 -> 0.6172 / 0.3750 /
-    // 0.6172 / 0.3750, all on the f32 grid now. The starting blob amplitude
-    // still carries #261's `fast_cbrt` gap, so the residual here is spread
-    // over three neighbouring ULPs instead of one constant (modal share 2176 /
-    // 1945 / 2124 / 1863 of 3745, from 1583 / 1319 / 1568 / 1314).
-    //
-    // #491 gave the REGULAR branch the game's cone: `exact` 0 / 1 / 0 / 0 -> 44
-    // / 39 / 2 / 1, all of them positions where a regular cone wins. The
-    // starting branch is unchanged; see `starting_patches::raise_to_cone`.
+    // `exact` before and after #261: 44 -> 3745, 39 -> 3745, 2 -> 3745,
+    // 1 -> 3745, and `worst` from 0.6172 / 0.375 / 0.6172 / 0.375 to 0. Three
+    // things carried it: the folded cube root in the basement, the blob height
+    // and the spot radius, with the game's cone (3687 / 3719 / 3745 / 3709),
+    // then the f32 sum of the region's density in `spot_selection` (the rest).
     let expected = [
         // iron-ore, 123456
         ResourceScore {
-            exact: 44,
-            worst: 0.617_187_5,
+            exact: 3745,
+            worst: 0.0,
             at_basement: 3623,
-            fold: 0x1441_0c96_fd5d_a478,
+            fold: 0xa52c_d85e_a440_29ca,
         },
         // copper-ore, 123456
         ResourceScore {
-            exact: 39,
-            worst: 0.375,
+            exact: 3745,
+            worst: 0.0,
             at_basement: 3663,
-            fold: 0x0f9a_7f60_61ca_8d85,
+            fold: 0x4bd1_69ef_32a1_67c8,
         },
         // iron-ore, 777771
         ResourceScore {
-            exact: 2,
-            worst: 0.617_187_5,
+            exact: 3745,
+            worst: 0.0,
             at_basement: 3664,
-            fold: 0xc1ed_0d64_9962_2bee,
+            fold: 0x5c24_72de_9781_9af8,
         },
         // copper-ore, 777771
         ResourceScore {
-            exact: 1,
-            worst: 0.375,
+            exact: 3745,
+            worst: 0.0,
             at_basement: 3700,
-            fold: 0xebd3_5645_45fd_62ed,
+            fold: 0xd80b_7dfd_5384_48c8,
         },
     ];
 
@@ -8676,6 +8616,89 @@ fn reproduces_the_games_combined_resource_patches_at_every_captured_position() {
             },
         );
         assert_resource_case(&format!("{name} seed {seed}"), &got, want);
+    }
+}
+
+const RESOURCE_CONTROLS_FIXTURE: &str = "test/fixtures/oracle-resource-controls.seed123456.json";
+
+/// All six resources with their sliders moved, partitioned as on a real map.
+///
+/// The two fixtures above hold every slider at 1. This one reads the game's own
+/// `default-<resource>-patches`, whose multipliers are `control:` variables, so
+/// it also shows that the compiler folds an expression of those (#261). Its
+/// frequencies give the starting set spots the hard target does not cut, which
+/// the default sliders never do near spawn.
+#[test]
+fn reproduces_the_games_resource_patches_at_moved_controls_bit_for_bit() {
+    let fixture = load_captured_at(RESOURCE_CONTROLS_FIXTURE, "2.1.28");
+    let positions = fixture_positions(&fixture, "positions");
+    assert_eq!(positions.len(), 2041, "a regen cannot empty the loop");
+    assert_eq!(count_off_grid(&positions), 0, "off-grid positions");
+    let seed0 = fixture.get("seed0").as_f64() as u32;
+
+    // (resource, positions no cone reaches). All 2041 are exact in every case.
+    let expected = [
+        ("iron-ore", 1878),
+        ("copper-ore", 2002),
+        ("coal", 1983),
+        ("stone", 1975),
+        ("crude-oil", 2036),
+        ("uranium-ore", 2037),
+    ];
+    let cases = fixture.get("cases").as_array();
+    assert_eq!(cases.len(), expected.len(), "case count");
+    for (case, (name, at_basement)) in cases.iter().zip(expected) {
+        assert_eq!(case.get("resource").as_str(), name);
+        let params = resource_by_name(name).expect("a catalog resource");
+        let mut ctx = ResourcePatchesCtx::defaults(seed0);
+        ctx.controls.frequency = case.get("frequency").as_f64();
+        ctx.controls.size = case.get("size").as_f64();
+        assert_ne!(ctx.controls.frequency, 1.0, "{name} moved its frequency");
+        assert_ne!(ctx.controls.size, 1.0, "{name} moved its size");
+        ctx.regular_skip_span = 6;
+        ctx.regular_skip_offset = params.patch_set_index;
+        ctx.starting_skip_span = 4;
+        ctx.starting_skip_offset = params.patch_set_index;
+        let patches = ResourcePatches::new(params, &ctx);
+        let regular = patches.regular();
+        let got = score_resource(
+            &positions,
+            case.get("values").as_array(),
+            |x, y| patches.field(x, y),
+            |x, y| {
+                regular.spot_field_at(x, y) == regular.basement()
+                    && patches
+                        .starting()
+                        .is_none_or(|s| s.spot_field_at(x, y) == s.basement())
+            },
+        );
+        assert_eq!(got.exact, positions.len(), "{name} exact");
+        assert_eq!(got.worst, 0.0, "{name} worst");
+        assert_eq!(got.at_basement, at_basement, "{name} at-basement count");
+    }
+}
+
+/// The two cube roots of one constant, against the game's own (#261): written
+/// as a constant, which the compiler folds, and as `(x + q) ^ (1/3)`, which it
+/// cannot.
+///
+/// The quantities are every constant the slider notches can put under the
+/// `^ (1/3)` of a Nauvis resource. The game's two forms differ at all of them,
+/// so neither root can pass for the other.
+#[test]
+fn the_folded_and_the_running_cube_root_each_reproduce_the_games_own() {
+    let fixture = load_captured_at(RESOURCE_CONTROLS_FIXTURE, "2.1.28");
+    let roots = fixture.get("cubeRoots");
+    let folded = roots.get("folded").as_array();
+    let running = roots.get("running").as_array();
+    let quantities = roots.get("q").as_array();
+    assert_eq!(quantities.len(), 399, "a regen cannot empty the loop");
+    for (i, q) in quantities.iter().enumerate() {
+        let q = q.as_f64() as f32;
+        let (folded, running) = (folded[i].as_f64(), running[i].as_f64());
+        assert_ne!(folded, running, "the game's own two forms at {q}");
+        assert_eq!(f64::from(folded_cbrt(q)), folded, "folded at {q}");
+        assert_eq!(f64::from(fast_cbrt(q)), running, "running at {q}");
     }
 }
 
@@ -8713,17 +8736,8 @@ fn the_capture_grid_snap_is_load_bearing_on_the_starting_fixture_and_inert_on_th
     let starting = "test/fixtures/oracle-resource-starting.seed123456.json";
     let snapped = raw_worst(starting, "2.1.11", 0, true);
     let unsnapped = raw_worst(starting, "2.1.11", 0, false);
-    assert_eq!(snapped, 0.617_187_5, "snapped");
-    // The TypeScript records this one to three decimals (`test/captureGrid.ts`
-    // and `test/resourcePatches.spec.ts` both say 4.899), so the exact value
-    // below is measured here rather than there. It agrees to every digit they
-    // print, and `fold` in the test above is what establishes that the two
-    // ports produce the same values at these positions in the first place.
-    assert_eq!(unsnapped, 4.875, "unsnapped");
-    assert!(
-        unsnapped > snapped * 7.0,
-        "the snap is worth 7.9x here, not a rounding difference"
-    );
+    assert_eq!(snapped, 0.0, "snapped, every position is exact");
+    assert_eq!(unsnapped, 4.261_718_75, "unsnapped");
 
     // And the other way on the regular fixture, whose positions are all on the
     // grid: applying the snap changes nothing at all.

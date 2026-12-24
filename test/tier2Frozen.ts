@@ -31,7 +31,7 @@ import { makeFrozenTable } from "./frozenTable";
  * catches the port moving, including underneath it in the toolchain.
  *
  * **Read a moved number, do not adjust it**, the same rule every frozen count
- * in this repo carries. A legitimate change (fixing #261, say) re-freezes
+ * in this repo carries. A legitimate change (#261 was one) re-freezes
  * deliberately and says so; anything else is a regression.
  *
  * **The table plumbing lives in `frozenTable.ts`**, shared with the tier-3

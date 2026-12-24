@@ -342,6 +342,10 @@
       "factorioVersion": "2.1.11",
       "evidence": "stated in the fixture's own _comment"
     },
+    "oracle-resource-controls.seed123456.json": {
+      "factorioVersion": "2.1.28",
+      "evidence": "captured 2026-12-24 from the 2.1.28 headless build (88205, linux64) by scripts/probes/nauvis-patch-folding, which checks the run's build line before it writes"
+    },
     "oracle-resource-regular.seed123456.json": {
       "factorioVersion": "2.1.11",
       "evidence": "stated in the fixture's own _comment"

@@ -27,7 +27,7 @@
 //! machine folds them at.
 
 use crate::eval::math::{f32r, max2, min2, PI};
-use crate::fast_approx::fast_cbrt;
+use crate::fast_approx::{fast_cbrt, folded_cbrt};
 
 use super::nauvis_catalog::ResourceParams;
 
@@ -177,19 +177,25 @@ pub fn regular_spot_quantity_base_at(
 
 /// `regular_spot_height_typical_at(distance)`: the typical cone peak there.
 ///
-/// The game's noise machine evaluates this cube root through its fastapprox
-/// `pow`, so [`fast_cbrt`] is required and not an approximation of convenience:
-/// an exact `cbrt` leaves a ~7e-5 relative error that dominates the blob term.
-/// See `docs/noise/random-penalty-NOTES.md`.
-#[must_use]
-pub fn regular_spot_height_typical_at(
+/// `cube_root` is the one thing the Lua does not say, because it depends on
+/// the call (#261):
+///
+/// - Called with the map's `distance`, the `^ (1/3)` is left for run time, and
+///   the noise machine evaluates it through its fastapprox `pow`:
+///   [`fast_cbrt`]. An exact root there leaves a ~7e-5 relative error that
+///   dominates the blob term. See `docs/noise/random-penalty-NOTES.md`.
+/// - Called with the constant `regular_blob_amplitude_maximum_distance`,
+///   everything under the `^` is a constant, and the compiler folds it exactly:
+///   [`folded_cbrt`].
+fn regular_spot_height_typical_at(
     distance: f64,
     params: &ResourceParams,
     controls: &ResourceControls,
+    cube_root: fn(f32) -> f32,
 ) -> f64 {
     let mean_size = f32r(f32r(params.random_spot_size_min + params.random_spot_size_max) / 2.0);
     let q = f32r(mean_size * regular_spot_quantity_base_at(distance, params, controls));
-    f32r(f64::from(fast_cbrt(q as f32)) / rq_disc_area(params.regular_rq_factor))
+    f32r(f64::from(cube_root(q as f32)) / rq_disc_area(params.regular_rq_factor))
 }
 
 /// `pi/3 * rq ^ 2`, the Lua's grouping: `(pi/3) * (rq * rq)`.
@@ -209,21 +215,49 @@ pub fn regular_blob_amplitude_maximum_distance(params: &ResourceParams) -> f64 {
     }
 }
 
-/// `regular_blob_amplitude_at(distance)`.
+/// `regular_spot_height_typical_at(regular_blob_amplitude_maximum_distance)`,
+/// the constant half of the `min` in [`regular_blob_amplitude_at`].
+///
+/// A position-independent scalar, so a field works it out once.
 #[must_use]
-pub fn regular_blob_amplitude_at(
-    distance: f64,
+pub fn regular_spot_height_at_maximum_distance(
     params: &ResourceParams,
     controls: &ResourceControls,
 ) -> f64 {
-    let at_max = regular_spot_height_typical_at(
+    regular_spot_height_typical_at(
         regular_blob_amplitude_maximum_distance(params),
         params,
         controls,
-    );
-    let at_d = regular_spot_height_typical_at(distance, params, controls);
+        folded_cbrt,
+    )
+}
+
+/// `regular_blob_amplitude_at(distance)` at the map's own `distance`, given
+/// [`regular_spot_height_at_maximum_distance`].
+#[must_use]
+pub fn regular_blob_amplitude_at(
+    distance: f64,
+    height_at_maximum: f64,
+    params: &ResourceParams,
+    controls: &ResourceControls,
+) -> f64 {
+    let at_d = regular_spot_height_typical_at(distance, params, controls, fast_cbrt);
     // Max-distance value first, as the TypeScript writes it.
-    f32r(REGULAR_BLOB_AMPLITUDE_MULTIPLIER * min2(at_max, at_d))
+    f32r(REGULAR_BLOB_AMPLITUDE_MULTIPLIER * min2(height_at_maximum, at_d))
+}
+
+/// `regular_blob_amplitude_at(regular_blob_amplitude_maximum_distance)`, the
+/// call `basement_value` makes: a constant, and at least the amplitude at any
+/// distance.
+///
+/// Both sides of the `min` are the same folded height here, so it is that
+/// height alone.
+#[must_use]
+pub fn regular_blob_amplitude_maximum(params: &ResourceParams, controls: &ResourceControls) -> f64 {
+    f32r(
+        REGULAR_BLOB_AMPLITUDE_MULTIPLIER
+            * regular_spot_height_at_maximum_distance(params, controls),
+    )
 }
 
 /// `starting_amount`: total resource "stuff" allotted to the starting area,
@@ -268,17 +302,28 @@ pub fn starting_density_at(
     f32r(f32r(starting_amount(params, controls) / disc) * starting_modulation(distance))
 }
 
-/// `starting_spot_radius`: the typical starting-area spot radius.
-///
-/// Exported and read by NOTHING in this layer - `starting_patches` recomputes
-/// the same product inline and narrowed to f32, because the cone it feeds is
-/// rendered in the f32 noise machine. It is kept because the TypeScript exports
-/// it and `test/resourceMath.spec.ts` grades it.
+/// `starting_rq_factor * starting_area_spot_quantity ^ (1/3)`: the starting
+/// set's `spot_radius_expression`, a constant the compiler folds (#261).
 #[must_use]
 pub fn starting_spot_radius(params: &ResourceParams, controls: &ResourceControls) -> f64 {
     f32r(
         params.starting_rq_factor
-            * f64::from(fast_cbrt(
+            * f64::from(folded_cbrt(
+                starting_area_spot_quantity(params, controls) as f32
+            )),
+    )
+}
+
+/// `2 * starting_rq_factor * starting_area_spot_quantity ^ (1/3)`: the starting
+/// set's `maximum_spot_basement_radius`, folded like the radius.
+#[must_use]
+pub fn starting_maximum_basement_radius(
+    params: &ResourceParams,
+    controls: &ResourceControls,
+) -> f64 {
+    f32r(
+        f32r(2.0 * params.starting_rq_factor)
+            * f64::from(folded_cbrt(
                 starting_area_spot_quantity(params, controls) as f32
             )),
     )
@@ -316,12 +361,13 @@ pub fn starting_favorability_base_at(
 }
 
 /// `starting_blob_amplitude` - a scalar, referenced by `basement_value` even
-/// for a regular-only resource.
+/// for a regular-only resource. Every operand is a constant, so its cube root
+/// is folded (#261).
 #[must_use]
 pub fn starting_blob_amplitude(params: &ResourceParams, controls: &ResourceControls) -> f64 {
     f32r(
         f32r(STARTING_BLOB_AMPLITUDE_MULTIPLIER / rq_disc_area(params.starting_rq_factor))
-            * f64::from(fast_cbrt(
+            * f64::from(folded_cbrt(
                 starting_area_spot_quantity(params, controls) as f32
             )),
     )
@@ -333,20 +379,13 @@ pub fn starting_blob_amplitude(params: &ResourceParams, controls: &ResourceContr
 /// `spot_noise` calls in the expression share it, which is why it references
 /// the starting term even for oil and uranium.
 ///
-/// **This scalar is where the port's whole measured distance from the game
-/// lives** (#261). Substituting an exact cube root for [`fast_cbrt`] in the two
-/// amplitudes above moves it by -0.6118 / -0.4069 / -0.3599 for iron / uranium
-/// / copper, against measured offsets of +0.6143 / +0.4081 / +0.3616 - three
-/// resources within half a percent each. It is NOT changed here: a finding in
-/// the shipped TypeScript gets its own graded change, or a unilateral fix on
-/// this side reads as a port bug in tier 2.
+/// `spot_noise` takes it as a constant, so both amplitudes are folded, cube
+/// roots included. Until #261 they went through [`fast_cbrt`], and every
+/// position no cone reaches sat 0.61 / 0.41 / 0.375 (iron / uranium / copper)
+/// above the game.
 #[must_use]
 pub fn basement_value(params: &ResourceParams, controls: &ResourceControls) -> f64 {
-    let regular = regular_blob_amplitude_at(
-        regular_blob_amplitude_maximum_distance(params),
-        params,
-        controls,
-    );
+    let regular = regular_blob_amplitude_maximum(params, controls);
     // Regular first, as the TypeScript writes it.
     f32r(-6.0 * max2(regular, starting_blob_amplitude(params, controls)))
 }
@@ -453,7 +492,7 @@ mod tests {
         // port that took the starting term would be 8.5x too shallow and every
         // patch edge would sit in the wrong place.
         let p = iron();
-        let regular = regular_blob_amplitude_at(1600.0, p, &DEFAULTS);
+        let regular = regular_blob_amplitude_maximum(p, &DEFAULTS);
         let starting = starting_blob_amplitude(p, &DEFAULTS);
         assert!(regular > starting, "{regular} vs {starting}");
         assert_eq!(basement_value(p, &DEFAULTS), f32r(-6.0 * regular));
@@ -471,21 +510,6 @@ mod tests {
             assert!(!p.has_starting_area_placement);
             assert!(starting_blob_amplitude(p, &DEFAULTS) > 0.0, "{name}");
         }
-    }
-
-    #[test]
-    fn starting_spot_radius_is_the_unnarrowed_twin_of_the_cone_radius_base() {
-        // `starting_patches` recomputes this product in f32. The two are the
-        // same number widened differently, and this pins that they agree to
-        // f32 - if they ever stop, one of the two moved.
-        let p = iron();
-        let here = starting_spot_radius(p, &DEFAULTS);
-        let narrowed = f64::from(
-            (p.starting_rq_factor
-                * f64::from(fast_cbrt(starting_area_spot_quantity(p, &DEFAULTS) as f32)))
-                as f32,
-        );
-        assert_eq!(here as f32, narrowed as f32);
     }
 
     #[test]
@@ -576,22 +600,35 @@ mod tests {
     }
 
     #[test]
-    fn the_cube_roots_go_through_fastapprox_and_not_through_an_exact_cbrt() {
-        // The single most consequential line in the layer: an exact cbrt here
-        // moves `basement_value` by ~0.61 on iron (#261). Pinned as a
-        // DISAGREEMENT so that swapping in `f64::cbrt` turns this red rather
-        // than quietly re-baselining every frozen residual.
+    fn a_constant_cube_root_is_folded_exactly_and_a_running_one_is_not() {
+        // #261. The two roots differ by ~5e-5, and which one the game uses
+        // depends on whether the compiler can fold it. Pinned as values on both
+        // sides, so swapping either root turns this red.
         let p = iron();
-        let q = starting_area_spot_quantity(p, &DEFAULTS);
-        assert_ne!(f64::from(fast_cbrt(q as f32)), q.cbrt());
-        let amp = starting_blob_amplitude(p, &DEFAULTS);
-        let exact = (STARTING_BLOB_AMPLITUDE_MULTIPLIER
-            / ((PI / 3.0) * p.starting_rq_factor * p.starting_rq_factor))
-            * q.cbrt();
-        assert_ne!(amp, exact);
-        assert!(
-            (amp - exact).abs() / exact < 1e-4,
-            "and it is a small gap, not a wrong formula"
+        let max_distance = regular_blob_amplitude_maximum_distance(p);
+        let folded = regular_spot_height_at_maximum_distance(p, &DEFAULTS);
+        let running = regular_spot_height_typical_at(max_distance, p, &DEFAULTS, fast_cbrt);
+        assert!(running < folded, "{running} vs {folded}");
+        assert!((folded - running) / folded < 1e-4, "a small gap");
+        // Past the maximum distance the density is flat, so the `min` meets the
+        // same quantity on both sides and picks between the two ROOTS.
+        assert_eq!(
+            regular_blob_amplitude_at(5000.0, folded, p, &DEFAULTS),
+            f32r(running / 8.0)
+        );
+        assert_eq!(
+            regular_blob_amplitude_maximum(p, &DEFAULTS),
+            f32r(folded / 8.0)
+        );
+
+        let root = f64::from(folded_cbrt(starting_area_spot_quantity(p, &DEFAULTS) as f32));
+        assert_eq!(
+            starting_spot_radius(p, &DEFAULTS),
+            f32r(p.starting_rq_factor * root)
+        );
+        assert_eq!(
+            starting_blob_amplitude(p, &DEFAULTS),
+            f32r(f32r(0.125 / rq_disc_area(p.starting_rq_factor)) * root)
         );
     }
 }

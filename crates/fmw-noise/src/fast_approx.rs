@@ -101,6 +101,43 @@ pub fn fast_cbrt(x: f32) -> f32 {
     fast_pow(x, ONE_THIRD_F32)
 }
 
+/// `x^(1/3)` as the game folds it when `x` is a CONSTANT, in f32. `x` must be
+/// at least 0.
+///
+/// The noise compiler folds a `^` whose two operands are both constants. The
+/// fold (`BinaryExpression<..., Folding::pow>::computeConstant`, 2.1.28 at
+/// `0x1584770`) narrows both operands to f32, calls the exact f64
+/// `Math::powPrecise`, and narrows the result. Only a `^` left for run time
+/// goes through [`fast_cbrt`]. A map's `control:` sliders are constants to the
+/// compiler, so an expression of those alone folds too (#261).
+///
+/// **The exponent is [`ONE_THIRD_F32`] here as well**, not 1/3, so this is not
+/// `cbrt`: at 1e6 the two are 1.4e-7 apart, more than an f32 step.
+///
+/// **It is written as square roots so that no libm is involved.** `powf`
+/// differs between hosts, and the module's copy is a third one (#327).
+/// `f32(1/3)` is `0xaaaaab / 2^25`, so walking those bits from the lowest, with
+/// one `sqrt` per bit, gives the power. IEEE 754 fixes the result of `sqrt` and
+/// `*`, so the answer has the same bits everywhere. Each step halves the error
+/// it was handed, so the f64 result is within a few units in its last place,
+/// 29 bits below the f32 it is narrowed to.
+#[must_use]
+pub fn folded_cbrt(x: f32) -> f32 {
+    /// The significand of [`ONE_THIRD_F32`], with its implicit top bit.
+    const SIGNIFICAND: u32 = (ONE_THIRD_F32.to_bits() & 0x007f_ffff) | 0x0080_0000;
+    /// `ONE_THIRD_F32 = SIGNIFICAND / 2^BITS`.
+    const BITS: u32 = 25;
+    let x = f64::from(x);
+    let mut r = 1.0f64;
+    for bit in 0..BITS {
+        if (SIGNIFICAND >> bit) & 1 == 1 {
+            r *= x;
+        }
+        r = r.sqrt();
+    }
+    crate::poison::f32_result(r as f32)
+}
+
 /// The noise machine's `^`, in f32.
 ///
 /// It is **three different functions**, dispatched on the exponent: exact

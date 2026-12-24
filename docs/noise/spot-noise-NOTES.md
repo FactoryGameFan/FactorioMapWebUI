@@ -377,8 +377,14 @@ phase and match `src/noise/spotSelection.ts` instruction-for-instruction:
   `acc < target`; with `hard_region_target_quantity` the last spot's quantity is
   cut to `target - acc` and its cone shrinks self-similarly: `ratio = q'/q`, then
   `exp2(log2(ratio) * 0.33333334)` = **`cbrt(q'/q)`** scales the radius, and
-  `peak = 3*q' / (pi * r'^2)` (constants `3.0` and `pi` are right there). Exactly
-  `coneScale = Math.cbrt(q2 / q)`.
+  `peak = 3*q' / (pi * r'^2)` (constants `3.0` and `pi` are right there). The
+  cube root is the fastapprox one.
+- **Two details of that trim, added 2026-12-24 (#261, 2.1.28).** The density sum,
+  the target and the running total are all f32. And with a hard target the shrink
+  runs for EVERY kept spot, with `ratio = 1` when nothing is cut. The fast cube
+  root of 1 is about 1.00002, so an uncut spot peaks a little below
+  `3q / (pi r^2)`. That is what the two 23.872 rows of `spot-selection.game.json`
+  are (#257).
 
 Two rendering-side details the *selection* function deliberately does not model,
 now pinned for whoever wires up the renderer:
@@ -518,7 +524,7 @@ their resource spot fields, and Nauvis for its enemy bases. It holds four things
   regular ore patches (`regular_patches.rs`) share too. Selection of the spots is
   not shared, because each planet selects differently. Two older near-twins of
   the walk remain in `vulcanus_biomes.rs` (`raw_spots_at`, whose cone is the same
-  arithmetic) and `starting_patches.rs` (whose cone is not, yet).
+  arithmetic) and `starting_patches.rs` (which shares only the cone).
 
 **The cone is the game's own arithmetic.** It was read from the 2.1.23 Linux
 binary (the disassembly of `SpotNoise::run` and the spot-list generator):
@@ -545,9 +551,8 @@ and 561; an f64 distance gives 623, 618 and 620; a per-op f32 peak with pi
 **Vulcanus and the Nauvis regular patches moved to it on 2026-12-24 (#491).**
 Vulcanus's five region fields went from 1059, 1063, 1028, 1053 and 1054 to 1085
 of 1085. The regular patches became exact at every fixture position a cone
-reaches (125 of 125, from 1). The starting patches did not move: the game's cone
-alone makes none of their positions exact, because #261's cube root is in their
-radius and blob amplitude as well.
+reaches (125 of 125, from 1). The starting patches followed the same day with
+#261, whose cube root was in their radius and blob amplitude as well.
 
 **Aquilo's three spot fields** (`crates/fmw-noise/src/expressions/aquilo_resources.rs`,
 from `aquilo_spot_noise` in `planet-aquilo-map-gen.lua`):

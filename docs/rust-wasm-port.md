@@ -452,31 +452,47 @@ result:
 
 ### When the exact-match count degenerates - the resource layer
 
-**On `resources/` the exact f32 match count grades nothing where no cone
-reaches, and that is about 98% of both fixtures.** There the fields run to
-~12,300 in magnitude and the port sits a systematic ~0.61 from the game - about
-600 f32 ULPs - so those positions miss whatever the port does. That offset is
-#261's.
+**A constant offset can hide everything else.** Until #261 the exact f32 count
+graded almost nothing on `resources/`. The fields run to ~12,300 in magnitude,
+and wherever no cone reached (about 98% of both fixtures) the port sat 0.61 from
+the game, about 600 f32 steps. So the tests froze four numbers per case instead
+of one: the exact count, the worst residual, the count of positions no cone
+reached, and **an FNV-1a fold of the port's own values**.
 
-**Where a regular cone reaches, the field is exact (#491).** With the game's
-own cone the regular fixture scores 50, 9, 57 and 9 of 4,105, which is every
-position a cone reaches and no other; the test asserts that. The combined
-fixture scores 44, 39, 2 and 1 of 3,745, all where a regular cone wins. The
-counts are frozen, so fixing #261 turns them into a red test rather than a
-silent improvement.
+**A frozen worst residual does not cover such a gap on its own.** Of nine breaks
+planted in the TypeScript, two real ones moved it in 0 of 8 cases: the offset
+swamped them. The fold is what caught those. (The full table is in the history
+doc.)
 
-**A frozen worst-absolute residual does not cover the gap on its own.** Of nine
-breaks planted in the TypeScript, two real ones moved it in 0 of 8 cases -
-dropping the `f32()` on `3 * quantity` in the cone, and pre-narrowing `Math.PI`
-there. Both change values; the 0.61 offset swamps them. That is the class of
-#273 and #309. (Five further candidates that looked like breaks are genuine
-no-ops; the full table is in the history doc.)
+**The offset was one mistake, and every position is exact now**: 4,105 of 4,105
+in the four regular cases, 3,745 of 3,745 in the four combined ones, and 2,041 of
+2,041 for each of the six resources with its sliders moved. See the next section.
 
-So `fixtures.rs` freezes four numbers per case instead of one: the exact count,
-the exact worst residual, the count of positions no cone reached, and **an
-FNV-1a fold of the port's own values, measured on the TypeScript side first**.
-The fold is what catches a narrowing slip, and it is what lets `cargo test`
-catch one alone rather than waiting for the JavaScript parity spec.
+### A constant `^` is folded with a different function
+
+**The game has two powers, and which one runs depends on what the compiler can
+see** (#261). When both operands of a `^` are constants, the compiler works the
+result out once: it narrows both to f32, calls the exact f64
+`Math::powPrecise`, and narrows the answer
+(`BinaryExpression<..., Folding::pow>::computeConstant`, 2.1.28 at `0x1584770`).
+A `^` left for run time goes through the fast approximation. The two cube roots
+are about 5e-5 apart.
+
+- **`control:` sliders are constants to the compiler.** So is anything built
+  only from them, literals and noise-function arguments.
+- **One Lua function can go both ways.** `regular_spot_height_typical_at` is
+  folded when called with the constant maximum distance and is not when called
+  with `distance`, and `regular_blob_amplitude_at` takes the `min` of the two.
+- Folded in the ore patches: the basement, the starting blob height, the starting
+  spot radius and its cull radius, and the height at the maximum distance.
+- Not folded: the regular spot radius (its quantity is random per spot), the
+  height at `distance`, and the hard target's shrink, which is native code.
+- **The folded exponent is `f32(1/3)`, not 1/3.** Of the 399 constants the slider
+  notches can reach, `q ^ f32(1/3)` matches the game at 399 and a true cube root
+  at 0 (`scripts/probes/nauvis-patch-folding`).
+
+`fast_approx::folded_cbrt` is the folded one. It is a chain of 25 square roots,
+so it uses no libm and gives the same bits on every host and in WASM.
 
 **Do not take a cone-versus-basement split off a subtraction.** `field -
 blobTerm == basement` looks like the spot field and is not: `(a + b) - b` is not
@@ -2257,9 +2273,10 @@ which a resource removes trees). Each resource carries its `amount`.
   wells exactly.
 - **An ore whose richness truncates to 0 is not created.** The generator
   queues a resource wherever its richness is above 0, but no game resource
-  has an amount below 1, and amounts are `floor(richness)`: 9,287 of the 9,344
-  in the resources arm and 12,822 of the 12,823 in the oil arm (9,193 and
-  12,595 before #491). The rest differ by #261's field residual. One tile
+  has an amount below 1, and amounts are `floor(richness)`: all 9,344 in the
+  resources arm and 12,822 of the 12,823 in the oil arm (9,287 and 12,822
+  before #261). The odd one out is iron at (-1283, -1487), with 665 on the
+  ground where the game's own richness is 666.00037, as ours is. One tile
   shows it: iron at (107, -17) rolls a success at the game's own probability
   0.3849, with richness 0.3849, and the game has no ore there. So the port
   places a resource only where its richness is at least 1.
@@ -2768,12 +2785,15 @@ not the authority.
   `3.1416` (at `.rodata` `0xffc028`), the peak narrows once, the distance is an
   f32 square root of an f32 sum of f32 squares. The TypeScript port's cone used
   the true pi and an f64 distance, and left Aquilo's spot fields at 568, 568 and
-  561 of 632. **Landed for every spot field but one** (2026-12-24):
+  561 of 632. **Landed for every spot field** (2026-12-24):
   Vulcanus's five region fields went from 1059, 1063, 1028, 1053 and 1054 to
   1085 of 1085, and Nauvis's regular ore patches became exact wherever a cone
-  reaches. The Nauvis STARTING patches still use the old cone. The game's form
-  alone brings them closer but makes no position exact, because #261's cube root
-  sits in their radius and blob amplitude too; the two belong in one change.
+  reaches. The Nauvis starting patches followed with #261, whose cube root sat in
+  their radius and blob amplitude too.
+- The spot trim's arithmetic (#261), read from the 2.1.28 binary: the region's
+  density sum, its target and the running total are f32, and with a hard target
+  EVERY kept spot goes through the shrink's fastapprox cube root, which is not
+  quite 1 for an uncut spot.
 - `AmplitudeCorrectedGame` (#254). The f64 amplitude-corrected form was wrong
   in two ways: the persistence is f32, and the `output_scale` transform is folded
   in f32 in the Lua's order. On the wrapper fixture the game's form scores
