@@ -469,9 +469,18 @@ pub struct Voronoi {
     /// with the rounded 156 at 91 - and 155 against 156 is also 91, which is
     /// what makes it a measurement rather than three values that all agree.
     ///
-    /// The u16 WRAP is not modelled, only the truncation. Nothing observable
-    /// reaches it - no caller passes a grid over 65,535 - and an unobservable
-    /// change is indistinguishable from a mistake.
+    /// **The integer never wraps, because the game checks the range first**
+    /// (#535, measured on 2.1.28). A grid below 1 or above 65,535 is refused
+    /// with `VoronoiNoise::grid_size must be in [1, 65536] range`, so 0.999,
+    /// 65,535.5 and 65,637 all stop the map, while 1, 1.9 and 65,535 are
+    /// accepted. `jitter` outside `[0, 1]` is refused the same way.
+    ///
+    /// This port checks neither. Every shipped `jitter` is a literal in range,
+    /// and Aquilo's grids are the literals 24 and 10. Fulgora's grid follows
+    /// `control:fulgora_islands:frequency`, and no slider notch takes it near a
+    /// limit. A frequency of 0, or one above about 397 (where `fulgora_grid / 8`
+    /// falls below 1), would. The game makes no map from those, so there is
+    /// nothing to match.
     grid_size: f64,
     search_ring: i32,
     /// The per-cell point cache - the whole of this type's performance story.

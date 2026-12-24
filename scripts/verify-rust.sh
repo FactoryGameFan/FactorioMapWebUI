@@ -130,6 +130,8 @@ POISONED_TESTS=(
   fixtures::reproduces_every_game_captured_seed_variable
   fixtures::reproduces_the_games_slider_rescale_at_all_seven_probe_points
   fixtures::reproduces_the_fulgora_shared_layer_at_every_captured_position
+  # The same layer with the islands frequency slider moved (#535).
+  fixtures::reproduces_the_fulgora_shared_layer_at_every_island_frequency
   fixtures::reproduces_the_fulgora_cell_classification_at_every_captured_position
   fixtures::reproduces_the_fulgora_elevation_chain_at_every_captured_position
   fixtures::reproduces_the_games_starting_spot_at_angle_at_every_case

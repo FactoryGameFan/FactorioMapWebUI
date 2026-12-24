@@ -580,12 +580,19 @@ pub fn tile_probabilities(f: &VulcanusTileFields) -> [f64; 19] {
 /// `>` rather than `>=` is what "first wins" means, and it is not a style
 /// choice: three of these tiles share a colour and several share whole terms, so
 /// exact ties are reachable rather than hypothetical.
+///
+/// **A NaN loses rather than poisoning the argmax**, the first one included.
+/// The game fills its best scores with `-inf` before it reads any tile
+/// (`BasicTilesMapGenerationTask::generateBasicTiles`, 2.1.28 at `0x1d081a0`),
+/// then compares with a strict `>`. Starting at `p[0]` instead would let a NaN
+/// there win against every other tile (#535). No Vulcanus field is known to
+/// produce one.
 #[must_use]
 pub fn resolve_tile(f: &VulcanusTileFields) -> VulcanusTile {
     let p = tile_probabilities(f);
     let mut best_index = 0usize;
-    let mut best = p[0];
-    for (i, &v) in p.iter().enumerate().skip(1) {
+    let mut best = f64::NEG_INFINITY;
+    for (i, &v) in p.iter().enumerate() {
         if v > best {
             best = v;
             best_index = i;
@@ -663,6 +670,24 @@ mod tests {
             p.iter().filter(|&&v| v == best).count() > 1,
             "no tie at the all-zero state, so this test proves nothing"
         );
+    }
+
+    /// A NaN in the FIRST tile's score loses, as it does in the game, which
+    /// starts its best score at `-inf` (#535).
+    #[test]
+    fn a_nan_in_the_first_score_loses_the_argmax() {
+        let f = VulcanusTileFields {
+            calcite_region: f64::NAN,
+            ashlands_biome: 1.0,
+            ..VulcanusTileFields::default()
+        };
+        let p = tile_probabilities(&f);
+        assert!(p[0].is_nan(), "the control needs a NaN in front");
+        assert!(p[1..].iter().all(|v| v.is_finite()), "and nowhere else");
+        let best = p[1..].iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let first_at_best = p.iter().position(|&v| v == best).unwrap();
+        assert_eq!(resolve_tile(&f), TILE_ORDER[first_at_best]);
+        assert_ne!(first_at_best, 0);
     }
 
     /// The spawn excluder is a hard boolean at 10 tiles, not a ramp.

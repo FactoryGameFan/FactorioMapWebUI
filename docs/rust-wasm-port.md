@@ -2819,6 +2819,30 @@ the radius-6 and rows captures (5 and 10, where the walk gives 0). Two plants di
 the old tie order (there are no ties), and visiting the walk's neighbours
 y outer instead of x outer (these captures cannot tell the two apart).
 
+**With the islands frequency slider moved (#535).** Until 2026-12-24 every
+Fulgora fixture held that slider at 1. There `fulgora_grid` is a whole 175, and
+the shared layer's f64 arithmetic gave the game's numbers at almost every
+position. The game rounds to f32 at each step, and away from 1 it showed. Misses
+against 2.1.28 over the app's 12 notches (4,800 positions a field, size at 1):
+
+| field | f64 steps | f32 steps |
+| --- | ---: | ---: |
+| `fulgora_wobble_influence` | 770 | 0 |
+| `fulgora_wobble_mask` | 124 | 0 |
+| `fulgora_wx` | 591 | 0 |
+| `fulgora_wy` | 607 | 0 |
+| `fulgora_basis` | 1,196 | 0 |
+
+The two starting cones missed once each and now miss nowhere.
+`reproduces_the_fulgora_shared_layer_at_every_island_frequency` holds all eleven
+fields at 400 of 400 per frequency. At the default slider no pixel moved. In
+a 1024 x 1024 `all` render at another notch, 0 to 24 pixels did. The game's
+real map agreed with the new render at all 133 moved pixels: 132 by `get_tile`,
+and one where the new render draws the scrap entity the game placed there.
+52 of the 152 Fulgora tier-2 folds were re-recorded, 24 at the default sliders:
+they fold raw f64 bits, and the old values held bits below f32. No tier-1 count
+and no tier-3 row moved.
+
 ### Aquilo (#454)
 
 Aquilo is the fourth planet to render through the engine. It was ported
