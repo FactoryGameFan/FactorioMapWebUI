@@ -1,0 +1,283 @@
+{
+ "about": "What decides which Vulcanus tiles refuse a cliff, a rock and a geyser, read from the prototypes at runtime. tiles: every tile in the planet's autoplace settings and the layers of its collision mask. entities: the same for every autoplaced entity plus the planet's cliff, with the tiles its autoplace is restricted to (no key = no restriction). An entity cannot stand on a tile it shares a layer with, or one its restriction leaves out. Written by scripts/probes/vulcanus-tile-gates/capture.ts (#369).",
+ "buildLine": "Version: 2.1.28 (build 88205, linux64, headless)",
+ "cliff": "cliff-vulcanus",
+ "tiles": {
+  "lava": [
+   "doodad",
+   "item",
+   "lava_tile",
+   "player",
+   "rail",
+   "resource",
+   "water_tile"
+  ],
+  "lava-hot": [
+   "doodad",
+   "item",
+   "lava_tile",
+   "player",
+   "rail",
+   "resource",
+   "water_tile"
+  ],
+  "volcanic-ash-cracks": [
+   "ground_tile"
+  ],
+  "volcanic-ash-dark": [
+   "ground_tile"
+  ],
+  "volcanic-ash-flats": [
+   "ground_tile"
+  ],
+  "volcanic-ash-light": [
+   "ground_tile"
+  ],
+  "volcanic-ash-soil": [
+   "ground_tile"
+  ],
+  "volcanic-cracks": [
+   "ground_tile"
+  ],
+  "volcanic-cracks-hot": [
+   "ground_tile"
+  ],
+  "volcanic-cracks-warm": [
+   "ground_tile"
+  ],
+  "volcanic-folds": [
+   "ground_tile"
+  ],
+  "volcanic-folds-flat": [
+   "ground_tile"
+  ],
+  "volcanic-folds-warm": [
+   "ground_tile"
+  ],
+  "volcanic-jagged-ground": [
+   "ground_tile"
+  ],
+  "volcanic-pumice-stones": [
+   "ground_tile"
+  ],
+  "volcanic-smooth-stone": [
+   "ground_tile"
+  ],
+  "volcanic-smooth-stone-warm": [
+   "ground_tile"
+  ],
+  "volcanic-soil-dark": [
+   "ground_tile"
+  ],
+  "volcanic-soil-light": [
+   "ground_tile"
+  ]
+ },
+ "entities": {
+  "ashland-lichen-tree": {
+   "type": "tree",
+   "collisionLayers": [
+    "is_lower_object",
+    "is_object",
+    "item",
+    "meltable",
+    "object",
+    "player",
+    "water_tile"
+   ]
+  },
+  "ashland-lichen-tree-flaming": {
+   "type": "tree",
+   "collisionLayers": [
+    "is_lower_object",
+    "is_object",
+    "item",
+    "meltable",
+    "object",
+    "player",
+    "water_tile"
+   ]
+  },
+  "big-volcanic-rock": {
+   "type": "simple-entity",
+   "collisionLayers": [
+    "is_lower_object",
+    "is_object",
+    "item",
+    "meltable",
+    "object",
+    "player",
+    "water_tile"
+   ],
+   "tileRestriction": [
+    "volcanic-ash-cracks",
+    "volcanic-ash-dark",
+    "volcanic-ash-flats",
+    "volcanic-ash-light",
+    "volcanic-ash-soil",
+    "volcanic-cracks",
+    "volcanic-folds",
+    "volcanic-folds-flat",
+    "volcanic-jagged-ground",
+    "volcanic-pumice-stones",
+    "volcanic-smooth-stone",
+    "volcanic-soil-dark",
+    "volcanic-soil-light"
+   ]
+  },
+  "big-volcanic-rock-hot": {
+   "type": "simple-entity",
+   "collisionLayers": [
+    "is_lower_object",
+    "is_object",
+    "item",
+    "meltable",
+    "object",
+    "player",
+    "water_tile"
+   ],
+   "tileRestriction": [
+    "volcanic-cracks-hot",
+    "volcanic-cracks-warm",
+    "volcanic-folds-warm",
+    "volcanic-smooth-stone-warm"
+   ]
+  },
+  "calcite": {
+   "type": "resource",
+   "collisionLayers": [
+    "resource"
+   ]
+  },
+  "cliff-vulcanus": {
+   "type": "cliff",
+   "collisionLayers": [
+    "cliff",
+    "is_lower_object",
+    "is_object",
+    "item",
+    "meltable",
+    "object",
+    "player",
+    "water_tile"
+   ]
+  },
+  "coal": {
+   "type": "resource",
+   "collisionLayers": [
+    "resource"
+   ]
+  },
+  "crater-cliff": {
+   "type": "cliff",
+   "collisionLayers": [
+    "item",
+    "object",
+    "player",
+    "water_tile"
+   ]
+  },
+  "huge-volcanic-rock": {
+   "type": "simple-entity",
+   "collisionLayers": [
+    "is_lower_object",
+    "is_object",
+    "item",
+    "meltable",
+    "object",
+    "player",
+    "water_tile"
+   ],
+   "tileRestriction": [
+    "volcanic-ash-cracks",
+    "volcanic-ash-dark",
+    "volcanic-ash-flats",
+    "volcanic-ash-light",
+    "volcanic-ash-soil",
+    "volcanic-cracks",
+    "volcanic-folds",
+    "volcanic-folds-flat",
+    "volcanic-jagged-ground",
+    "volcanic-pumice-stones",
+    "volcanic-smooth-stone",
+    "volcanic-soil-dark",
+    "volcanic-soil-light"
+   ]
+  },
+  "huge-volcanic-rock-hot": {
+   "type": "simple-entity",
+   "collisionLayers": [
+    "is_lower_object",
+    "is_object",
+    "item",
+    "meltable",
+    "object",
+    "player",
+    "water_tile"
+   ],
+   "tileRestriction": [
+    "volcanic-cracks-hot",
+    "volcanic-cracks-warm",
+    "volcanic-folds-warm",
+    "volcanic-smooth-stone-warm"
+   ]
+  },
+  "sulfuric-acid-geyser": {
+   "type": "resource",
+   "collisionLayers": [
+    "resource"
+   ]
+  },
+  "tungsten-ore": {
+   "type": "resource",
+   "collisionLayers": [
+    "resource"
+   ]
+  },
+  "vulcanus-chimney": {
+   "type": "simple-entity",
+   "collisionLayers": [
+    "item",
+    "object",
+    "player",
+    "water_tile"
+   ]
+  },
+  "vulcanus-chimney-cold": {
+   "type": "simple-entity",
+   "collisionLayers": [
+    "item",
+    "object",
+    "player",
+    "water_tile"
+   ]
+  },
+  "vulcanus-chimney-faded": {
+   "type": "simple-entity",
+   "collisionLayers": [
+    "item",
+    "object",
+    "player",
+    "water_tile"
+   ]
+  },
+  "vulcanus-chimney-short": {
+   "type": "simple-entity",
+   "collisionLayers": [
+    "item",
+    "object",
+    "player",
+    "water_tile"
+   ]
+  },
+  "vulcanus-chimney-truncated": {
+   "type": "simple-entity",
+   "collisionLayers": [
+    "item",
+    "object",
+    "player",
+    "water_tile"
+   ]
+  }
+ }
+}

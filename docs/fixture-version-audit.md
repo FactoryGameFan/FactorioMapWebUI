@@ -144,6 +144,10 @@ materially between 2.0.77 and 2.1.11 - radius 120 -> 150, `region_size` \*2 ->
 look for: one subsystem moves, its neighbour does not, and only the fixtures
 covering the mover are stale in a way that matters.
 
+One fixture is worth re-capturing on every version move, because it takes two
+seconds and is the only thing that would notice: `oracle-vulcanus-tile-gates.json`
+(`scripts/probes/vulcanus-tile-gates/`, #369).
+
 ## The codec fixtures are a separate question
 
 The five 2.1.9 fixtures (`builtin-presets.json`, the `map-*.dump.json` files,

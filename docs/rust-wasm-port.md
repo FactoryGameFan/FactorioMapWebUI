@@ -3569,6 +3569,16 @@ render no longer stitches). In tier 1: poison on the argmax (1 to 64,368 by
 name), and the `-each` capture corrected in columns order instead of its own
 row order (0 to non-zero).
 
+### Vulcanus's three tile gates against the game's data (#369)
+
+Cliffs, rocks and geysers each refuse `lava` and `lava-hot`, and each for its own
+reason. **Keep them as three gates.** `placement/vulcanus_tile_gates.rs` holds one
+test per gate against `oracle-vulcanus-tile-gates.json`, the prototypes' collision
+layers and tile lists read at runtime. A planted change in one gate turns only
+that gate's test red. The fixture is one version's data, so when the game version
+moves, run `scripts/probes/vulcanus-tile-gates/capture.ts` again and then the
+tests. Its README has the commands and the table of reasons.
+
 ### The ore overlay reads projections (2026-11-26)
 
 `paint_vulcanus_resources` used to call the whole resource layer
