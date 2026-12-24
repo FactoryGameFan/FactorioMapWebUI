@@ -66,6 +66,12 @@ use fmw_noise::placement::nauvis::{
 };
 use fmw_noise::placement::nauvis_cliffs::{nauvis_cliffs, NauvisCliffRules, ResourceTiles};
 use fmw_noise::placement::roll::PLACEMENT_MARK_RADIUS_PX;
+use fmw_noise::placement::vulcanus::{
+    apply_chunks as vulcanus_apply_chunks, queue_chunks as vulcanus_queue_chunks,
+    KeptInputs as VulcanusKeptInputs, VulcanusApply, VulcanusEntityFields, VulcanusPlaced,
+    VulcanusSurface, VULCANUS_ENTITY_RING_CHUNKS,
+};
+use fmw_noise::placement::vulcanus_cliffs::vulcanus_cliffs;
 use fmw_noise::resources::aquilo_wells::AquiloWell;
 use fmw_noise::resources::fulgora_catalog::{FulgoraScrapPlacement, SCRAP_MAP_COLOR};
 use fmw_noise::resources::nauvis_catalog::NAUVIS_RESOURCE_CATALOG;
@@ -617,20 +623,32 @@ fn render_vulcanus(req: &Request, p: &VulcanusParams, out: &mut [u8]) {
     // margin (`vulcanus_correction`). At any other zoom a pixel is not one
     // tile, so it draws the raw argmax, as the game's preview does. Every view
     // draws this terrain under its overlays.
+    //
+    // There the entity views also draw what a real surface places (#22, #84),
+    // and read the terrain out of the area corrected for it.
     let whole = |v: f64| v.fract() == 0.0 && v.abs() < f64::from(i32::MAX / 2);
-    let corrected = (req.width > 0
+    let on_tiles = req.width > 0
         && req.height > 0
         && req.tiles_per_pixel == 1.0
         && whole(req.origin_x)
-        && whole(req.origin_y))
-    .then(|| {
-        vulcanus_correction::corrected_tiles(
-            &stack,
-            (req.origin_x as i32, req.origin_y as i32),
-            (req.width, req.height),
-            vulcanus_correction::CORRECTION_MARGIN_CHUNKS,
-        )
-    });
+        && whole(req.origin_y);
+    let real = (on_tiles
+        && matches!(
+            req.view,
+            VIEW_ROCKS | VIEW_RESOURCES | VIEW_CLIFFS | VIEW_ALL
+        ))
+    .then(|| VulcanusRealSurface::new(req, &ctx, &stack));
+    let corrected = match &real {
+        Some(r) => Some(r.window_tiles(req)),
+        None => on_tiles.then(|| {
+            vulcanus_correction::corrected_tiles(
+                &stack,
+                (req.origin_x as i32, req.origin_y as i32),
+                (req.width, req.height),
+                vulcanus_correction::CORRECTION_MARGIN_CHUNKS,
+            )
+        }),
+    };
 
     let mut offset = 0usize;
     for py in 0..req.height {
@@ -668,6 +686,18 @@ fn render_vulcanus(req: &Request, p: &VulcanusParams, out: &mut [u8]) {
     // a different difference and is left alone.) Inside the entity list the
     // game's order is queue order, earliest on top; this port keeps its own fixed
     // layer order there.
+    if let Some(r) = &real {
+        if matches!(req.view, VIEW_CLIFFS | VIEW_ALL) {
+            r.paint_cliffs(req, out);
+        }
+        if matches!(req.view, VIEW_RESOURCES | VIEW_ALL) {
+            r.paint(req, out, VulcanusPlaced::is_resource);
+        }
+        if matches!(req.view, VIEW_ROCKS | VIEW_ALL) {
+            r.paint(req, out, VulcanusPlaced::is_rock);
+        }
+        return;
+    }
     if matches!(req.view, VIEW_CLIFFS | VIEW_ALL) {
         paint_vulcanus_cliffs(req, p, &ctx, &stack, out);
     }
@@ -676,6 +706,130 @@ fn render_vulcanus(req: &Request, p: &VulcanusParams, out: &mut [u8]) {
     }
     if matches!(req.view, VIEW_ROCKS | VIEW_ALL) {
         paint_vulcanus_rocks(req, p, &stack, out);
+    }
+}
+
+/// The most chunks a Vulcanus real-surface render keeps the generator's
+/// inputs for (`KeptInputs`, 48 bytes a tile, so about 16 MB at the cap).
+/// Sized as Nauvis's is, to the app's largest worker tile with its ring.
+const VULCANUS_KEPT_CHUNKS_MAX: i64 = 324;
+
+/// Vulcanus's rocks, ores, geysers and cliffs as a REAL surface places them
+/// (#22 entry 1, #84), for a window at one tile per pixel on a whole-tile
+/// origin.
+///
+/// The game's per-chunk generator and its apply step
+/// (`fmw_noise::placement::vulcanus`) run over the window's chunks and
+/// [`VULCANUS_ENTITY_RING_CHUNKS`] around them, on the corrected tiles of all
+/// of them. The chimneys, crater rings and trees are placed too, because they
+/// share the stream and block the rocks, but no view draws them yet.
+struct VulcanusRealSurface {
+    /// The corrected tiles of the generated area, row-major from `(ox, oy)`.
+    tiles: Vec<VulcanusTile>,
+    ox: i64,
+    oy: i64,
+    aw: i64,
+    surface: VulcanusSurface,
+}
+
+/// Paint `color` solid over the tiles `(x0, x1, y0, y1)`, inclusive, clipped
+/// to the window. One tile per pixel.
+fn paint_tiles(
+    req: &Request,
+    out: &mut [u8],
+    (fx0, fx1, fy0, fy1): (i64, i64, i64, i64),
+    color: [u8; 3],
+) {
+    let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
+    let (w, h) = (i64::from(req.width), i64::from(req.height));
+    for ty in fy0.max(y0)..=fy1.min(y0 + h - 1) {
+        for tx in fx0.max(x0)..=fx1.min(x0 + w - 1) {
+            let o = (((ty - y0) * w + (tx - x0)) * 4) as usize;
+            out[o..o + 3].copy_from_slice(&color);
+        }
+    }
+}
+
+impl VulcanusRealSurface {
+    fn new(req: &Request, ctx: &EvalCtx, stack: &VulcanusStack<'_>) -> Self {
+        let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
+        let (w, h) = (i64::from(req.width), i64::from(req.height));
+        // Fast drops the ring and the correction margin (`RealSurfaceReach`).
+        let RealSurfaceReach { ring, margin } = RealSurfaceReach::at(
+            req.accuracy,
+            VULCANUS_ENTITY_RING_CHUNKS,
+            vulcanus_correction::CORRECTION_MARGIN_CHUNKS,
+        );
+        let cx = (x0.div_euclid(32) - ring, (x0 + w - 1).div_euclid(32) + ring);
+        let cy = (y0.div_euclid(32) - ring, (y0 + h - 1).div_euclid(32) + ring);
+        let (ox, oy) = (cx.0 * 32, cy.0 * 32);
+        let (aw, ah) = ((cx.1 - cx.0 + 1) * 32, (cy.1 - cy.0 + 1) * 32);
+        #[allow(clippy::cast_possible_truncation)]
+        let mut kept = ((aw / 32) * (ah / 32) <= VULCANUS_KEPT_CHUNKS_MAX).then(|| {
+            VulcanusKeptInputs::new((cx.0 as i32, cx.1 as i32), (cy.0 as i32, cy.1 as i32))
+        });
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (origin, size) = ((ox as i32, oy as i32), (aw as u32, ah as u32));
+        let tiles = match kept.as_mut() {
+            Some(k) => vulcanus_correction::corrected_tiles_keeping(stack, origin, size, margin, k),
+            None => vulcanus_correction::corrected_tiles(stack, origin, size, margin),
+        };
+        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+        let at = |tx: i64, ty: i64| {
+            ((ox..ox + aw).contains(&tx) && (oy..oy + ah).contains(&ty))
+                .then(|| tiles[((ty - oy) * aw + (tx - ox)) as usize])
+        };
+        let fields = VulcanusEntityFields::new(
+            stack,
+            req.seed0,
+            ctx.vulcanus_resource_controls,
+            kept.as_ref(),
+        );
+        let chunks = nauvis_columns(cx, cy);
+        let queues = vulcanus_queue_chunks(&fields, &at, &chunks);
+        let cliffs = vulcanus_cliffs(&VulcanusCliffFields::new(stack, req.seed0), &at, (cx, cy));
+        let surface = vulcanus_apply_chunks(
+            &queues,
+            &chunks,
+            &cliffs,
+            &at,
+            req.seed0,
+            VulcanusApply::GAME,
+        );
+        Self {
+            tiles,
+            ox,
+            oy,
+            aw,
+            surface,
+        }
+    }
+
+    /// The window's own tiles, read out of the corrected area.
+    fn window_tiles(&self, req: &Request) -> Vec<VulcanusTile> {
+        let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
+        let mut tiles = Vec::with_capacity(req.width as usize * req.height as usize);
+        for ty in y0..y0 + i64::from(req.height) {
+            let row = ((ty - self.oy) * self.aw + (x0 - self.ox)) as usize;
+            tiles.extend_from_slice(&self.tiles[row..row + req.width as usize]);
+        }
+        tiles
+    }
+
+    /// Paint every standing cliff in its `map_color` over the tiles of its
+    /// orientation's box AABB, as Nauvis's.
+    fn paint_cliffs(&self, req: &Request, out: &mut [u8]) {
+        for c in &self.surface.cliffs {
+            paint_tiles(req, out, c.footprint(), CLIFF_MAP_COLOR);
+        }
+    }
+
+    /// Paint every placed entity `which` selects in its `map_color`, over the
+    /// tiles its collision box covers.
+    fn paint(&self, req: &Request, out: &mut [u8], which: fn(&VulcanusPlaced) -> bool) {
+        for e in self.surface.placed.iter().filter(|e| which(e)) {
+            paint_tiles(req, out, e.footprint(), e.map_color());
+        }
     }
 }
 
@@ -821,6 +975,10 @@ mod reach_tests {
             (GLEBA_ENTITY_RING_CHUNKS, CORRECTION_MARGIN_CHUNKS),
             (AQUILO_ENTITY_RING_CHUNKS, AQUILO_CORRECTION_MARGIN_CHUNKS),
             (NAUVIS_ENTITY_RING_CHUNKS, NAUVIS_CORRECTION_MARGIN_CHUNKS),
+            (
+                VULCANUS_ENTITY_RING_CHUNKS,
+                vulcanus_correction::CORRECTION_MARGIN_CHUNKS,
+            ),
         ] {
             assert!(ring > 0 && margin > 0, "a High reach to drop");
             assert_eq!(

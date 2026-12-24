@@ -8,6 +8,13 @@ Source Lua: `~/GitHub/factorio-data` @ tag `2.1.12`,
 `space-age/prototypes/decorative/decoratives-vulcanus.lua` and
 `space-age/prototypes/planet/planet-map-gen.lua`.
 
+> **Update 2026-12-24 (#22).** At one tile per pixel, the only scale the app
+> uses, the rocks now come from the game's own per-chunk generator
+> (`crates/fmw-noise/src/placement/vulcanus.rs`), and every one is where the
+> game puts it. The single roll with one density for all four, described below,
+> is still what a zoomed-out render draws. See "Vulcanus (2026-12-24)" in
+> `entity-generation-NOTES.md`.
+
 ## Four entities, two expressions
 
 `planet_map_gen.vulcanus()`'s `autoplace_settings.entity` lists four rocks:

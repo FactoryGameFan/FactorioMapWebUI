@@ -41,6 +41,7 @@ use crate::at::At;
 use crate::cliffs::vulcanus_fields::CliffinessBasic;
 use crate::distance_from_nearest_point::distance_from_nearest_point;
 use crate::eval::ctx::EvalCtx;
+use crate::eval::math::max2;
 use crate::expressions::starting_spot_at_angle::AngleTrig;
 use crate::expressions::vulcanus_biomes::{BiomeFields, VulcanusBiomes};
 use crate::expressions::vulcanus_climate::VulcanusClimate;
@@ -52,6 +53,7 @@ use crate::expressions::vulcanus_spawn::VulcanusSpawn;
 use crate::expressions::vulcanus_spawn::WobbleSums;
 use crate::multioctave_noise::Prepared;
 use crate::resources::vulcanus_catalog::sulfuric_acid_geyser_probability;
+use crate::resources::vulcanus_ore_roll::{ore_probability, VulcanusOreRoll};
 use crate::rocks::vulcanus_field::{vulcanus_decorative_knockout, VulcanusRockFields};
 use crate::tiles::vulcanus_catalog::TILE_ORDER;
 use crate::tiles::vulcanus_catalog::{
@@ -143,6 +145,7 @@ pub struct VulcanusStack<'a> {
     resources: VulcanusResources<'a>,
     lava_spots: MountainLavaSpots,
     rock_noise: Prepared,
+    ore_roll: VulcanusOreRoll,
 }
 
 impl<'a> VulcanusStack<'a> {
@@ -174,6 +177,7 @@ impl<'a> VulcanusStack<'a> {
             ),
             lava_spots: MountainLavaSpots::new(&base.helpers),
             rock_noise: vulcanus_rock_noise(base.ctx.seed0),
+            ore_roll: VulcanusOreRoll::new(),
         }
     }
 
@@ -199,6 +203,7 @@ impl<'a> VulcanusStack<'a> {
             ),
             lava_spots: MountainLavaSpots::new(&base.helpers),
             rock_noise: vulcanus_rock_noise(base.ctx.seed0),
+            ore_roll: VulcanusOreRoll::new(),
         }
     }
 
@@ -272,6 +277,14 @@ impl<'a> VulcanusStack<'a> {
     #[must_use]
     pub fn ore_regions_at(&self, at: At) -> OreRegions {
         self.resources.ore_regions_at(at)
+    }
+
+    /// `vulcanus_starting_circle`, which the resources' richness fades with.
+    #[must_use]
+    pub fn starting_circle(&self, x: f64, y: f64) -> f64 {
+        let at = At::point(x, y);
+        let wobble = WobbleSums::at_pos(&self.base.helpers, at);
+        self.base.spawn.eval_at(at, wobble).starting_circle
     }
 
     /// `sulfuric_acid_region_patchy` alone, the field the geyser's probability
@@ -350,12 +363,20 @@ impl<'a> VulcanusStack<'a> {
     /// [`Self::tile_fields`] at an [`At`] (#451).
     #[must_use]
     pub fn tile_fields_at(&self, at: At) -> VulcanusTileFields {
+        self.tile_and_resource_fields_at(at).0
+    }
+
+    /// [`Self::tile_fields_at`] with the resource layer it read, so a caller
+    /// that needs both (the entity generator, `placement::vulcanus`) does not
+    /// evaluate that layer twice.
+    #[must_use]
+    pub fn tile_and_resource_fields_at(&self, at: At) -> (VulcanusTileFields, ResourceFields) {
         let (x, y) = (at.x(), at.y());
         let biomes = self.biomes.eval_at(at);
         let cracks = self.base.cracks.eval_at(at);
         let climate = self.base.climate.eval_at(at, &cracks);
-        let resources = self.resources.eval_at(at);
-        VulcanusTileFields {
+        let resources = self.resources.eval_with(at, biomes);
+        let fields = VulcanusTileFields {
             // The RAW `elev`, not the clamped `elevation` - see
             // `VulcanusTileFields`'s own doc comment.
             elev: self.elevation.eval_at(at).elev,
@@ -373,9 +394,33 @@ impl<'a> VulcanusStack<'a> {
                 &self.base.ctx.starting_positions,
                 f64::INFINITY,
             )),
-            metal_tile: resources.metal_tile,
+            metal_tile: self.metal_tile_at(at, &resources),
             calcite_region: resources.calcite_region,
             sulfuric_acid_region_patchy: resources.sulfuric_acid_region_patchy,
+        };
+        (fields, resources)
+    }
+
+    /// `vulcanus_metal_tile`, which is tungsten's probability and so holds the
+    /// ores' `random_penalty_between(0.9, 1, 1)`.
+    ///
+    /// A real surface evaluates the tile program one chunk at a time, so on the
+    /// chunk grid the draw is [`VulcanusOreRoll`]'s, the one the ore itself
+    /// reads. Off it (a zoomed-out pixel, `calculate_tile_properties`) the batch
+    /// is something else, and the draw stays 1 as the resource layer has it.
+    ///
+    /// Leaving it at 1 on the grid too got 535 of the 1,048,576 tiles round
+    /// spawn wrong, all at the edges of tungsten patches (2.1.28).
+    fn metal_tile_at(&self, at: At, resources: &ResourceFields) -> f64 {
+        match at {
+            At::Grid { .. } if resources.metal_tile > 0.0 => max2(
+                0.0,
+                ore_probability(
+                    resources.tungsten_region,
+                    self.ore_roll.penalty_at(at.x(), at.y()),
+                ),
+            ),
+            _ => resources.metal_tile,
         }
     }
 
