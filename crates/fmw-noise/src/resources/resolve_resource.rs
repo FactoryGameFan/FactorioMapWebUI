@@ -4,7 +4,8 @@
 //! At a world tile, which resource patch (if any) is drawn. The game places
 //! resources in autoplace `order` sequence and a later patch overwrites an
 //! earlier one where they overlap; the preview mirrors that by letting the
-//! FIRST resource in order priority whose `probability >= 0.5` win.
+//! FIRST resource in order priority whose `probability >= 0.5` wins, and that
+//! winner places only where its richness is at least 1 (see [`ResourceResolver::resolve`]).
 //!
 //! Priority is autoplace `order` (`"b"` before `"c"`), then `patch_set_index`
 //! within an order. All six resources share one candidate stream partitioned by
@@ -162,11 +163,18 @@ impl ResourceResolver {
     }
 
     /// The resource drawn at `(x, y)`, or `None`.
+    ///
+    /// The first present resource is the winner, and it alone decides the tile.
+    /// If its richness is below 1 the game places nothing there - the amount is
+    /// `floor(richness)`, and an amount of 0 creates no entity - so there is no
+    /// fallthrough to the next resource in order. This is the same
+    /// `richness_positive` rule the 1:1 placement path applies after its winner
+    /// is chosen (`placement/nauvis.rs`).
     #[must_use]
     pub fn resolve(&self, x: f64, y: f64) -> Option<&'static ResourceParams> {
         for (params, patches) in &self.fields {
             if patches.probability(x, y) >= 0.5 {
-                return Some(params);
+                return (patches.richness(x, y) >= 1.0).then_some(*params);
             }
         }
         None
@@ -348,7 +356,14 @@ mod tests {
                 .filter(|(_, patches)| patches.probability(x, y) >= 0.5)
                 .map(|(p, _)| *p)
                 .collect();
-            let expected = pick_winner(&present).map(|p| p.name);
+            // The winner, gated on its own richness: a winner below 1 places
+            // nothing, and does not hand the tile to the next resource.
+            let expected = pick_winner(&present)
+                .filter(|w| {
+                    r.patches(w.control_name)
+                        .is_some_and(|patches| patches.richness(x, y) >= 1.0)
+                })
+                .map(|p| p.name);
             assert_eq!(r.resolve(x, y).map(|p| p.name), expected, "at ({x}, {y})");
             if expected.is_some() {
                 found += 1;
@@ -357,6 +372,47 @@ mod tests {
         assert!(
             found > 0,
             "no resource was resolved anywhere, so this is vacuous"
+        );
+    }
+
+    #[test]
+    fn resolve_places_nothing_where_the_winner_has_richness_below_one() {
+        // Iron is first in priority, so wherever its probability is at least
+        // 0.5 it is the winner. A tiny richness lever pushes its richness below
+        // 1 there. The game then places nothing - it does not fall through to
+        // copper or to the next resource in order - so resolve must return None
+        // on every such tile, not iron and not the next resource.
+        let mut ctx = ResourceResolverCtx::defaults(123_456);
+        ctx.controls.insert(
+            "iron-ore".to_string(),
+            ResourceControlLevers {
+                frequency: 1.0,
+                size: 1.0,
+                richness: 0.001,
+            },
+        );
+        let r = ResourceResolver::new(&ctx);
+        let iron = r.patches("iron-ore").expect("iron is held");
+        let mut below_one_winners = 0;
+        for i in 0..500 {
+            let x = f64::from(i) * 7.5 - 800.0;
+            let y = f64::from(i) * 3.25 - 300.0;
+            if iron.probability(x, y) >= 0.5 {
+                assert!(
+                    iron.richness(x, y) < 1.0,
+                    "the lever must put the winner below 1 at ({x}, {y})"
+                );
+                below_one_winners += 1;
+                assert_eq!(
+                    r.resolve(x, y).map(|p| p.name),
+                    None,
+                    "a winner with richness below 1 must place nothing at ({x}, {y})"
+                );
+            }
+        }
+        assert!(
+            below_one_winners > 0,
+            "iron never won anywhere, so this is vacuous"
         );
     }
 }
