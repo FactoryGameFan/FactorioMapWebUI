@@ -81,15 +81,17 @@
 //!  60  u32  (padding)      written 0, not read, so the blocks stay 8-aligned
 //!  64  = COMMON_BYTES
 //!
-//! fulgora block (64 bytes, so a Fulgora request is 128)
+//! fulgora block (80 bytes, so a Fulgora request is 144)
 //!  +0  f64  islands_frequency
 //!  +8  f64  islands_size
 //! +16  f64  sin_start      sine of the starting bearing
 //! +24  f64  cos_start
 //! +32  f64  sin_vault      sine of the vault bearing (the starting one + 180)
 //! +40  f64  cos_vault
-//! +48  f64  scrap_frequency   read by the scrap overlay only
-//! +56  f64  scrap_size        read by the scrap overlay only
+//! +48  f64  scrap_frequency   read by the entity views only
+//! +56  f64  scrap_size        read by the entity views only
+//! +64  f64  cliff_frequency   read by the entity views only
+//! +72  f64  cliff_continuity  read by the entity views only
 //!
 //! vulcanus block (312 bytes, so a Vulcanus request is 376)
 //!  +0  f64  volcanism_frequency
@@ -189,8 +191,8 @@
 //! **Three blocks have now grown with no version bump, which is the split
 //! working rather than a shortcut.** Vulcanus went 248 to 280 for the cliff
 //! view and 280 to 312 for the rock and resource overlays; Fulgora went 48 to
-//! 64 for the scrap overlay (#363), which is the first time its block has
-//! moved since v1. The prefix declares its own block length,
+//! 64 for the scrap overlay (#363), then to 80 for the `fulgora_cliff` control
+//! (#400). The prefix declares its own block length,
 //! [`Status::BadParamsLength`] refuses a writer that disagrees with it, and no
 //! other planet's request moved a byte through any of the three.
 //! Both halves ship together in this repository and
@@ -257,7 +259,7 @@ pub enum Accuracy {
 }
 
 /// Size of Fulgora's parameter block.
-pub const FULGORA_PARAMS_BYTES: usize = 64;
+pub const FULGORA_PARAMS_BYTES: usize = 80;
 
 /// Size of Vulcanus's parameter block.
 pub const VULCANUS_PARAMS_BYTES: usize = 312;
@@ -499,6 +501,10 @@ pub struct FulgoraParams {
     /// `control:scrap:size`, wire value. Neutral is 1. See
     /// [`FulgoraParams::scrap_frequency`].
     pub scrap_size: f64,
+    /// `control:fulgora_cliff:frequency`. Neutral is 1, sent as above.
+    pub cliff_frequency: f64,
+    /// `control:fulgora_cliff:size`, the continuity; 0 turns cliffs off.
+    pub cliff_continuity: f64,
 }
 
 /// Aquilo's block.
@@ -870,6 +876,8 @@ pub fn decode(bytes: &[u8]) -> Result<Request, Status> {
             cos_vault: f64_at(bytes, p + 40),
             scrap_frequency: f64_at(bytes, p + 48),
             scrap_size: f64_at(bytes, p + 56),
+            cliff_frequency: f64_at(bytes, p + 64),
+            cliff_continuity: f64_at(bytes, p + 72),
         }),
         PLANET_NAUVIS => Params::Nauvis(NauvisParams {
             water_level: f64_at(bytes, p),
@@ -1325,14 +1333,15 @@ mod tests {
     /// when the cliff view landed, 336 -> 368 when the rock and resource
     /// overlays did - and a Nauvis one has grown six times, past it. That is what a per-planet block is FOR: the prefix
     /// declares its own length, `BadParamsLength` refuses a writer that
-    /// disagrees, and Fulgora's request has not moved a byte through either.
+    /// disagrees, and no other planet's request moved a byte. Fulgora's went
+    /// 128 -> 144 the same way for its cliff control (#400).
     /// The two halves ship together and
     /// `test/fixtures/wasm-request.v3.json` pins the encoding, so there is no
     /// third party to keep compatible.
     #[test]
     fn every_request_is_its_pinned_size() {
         assert_eq!(COMMON_BYTES, 64);
-        assert_eq!(COMMON_BYTES + FULGORA_PARAMS_BYTES, 128);
+        assert_eq!(COMMON_BYTES + FULGORA_PARAMS_BYTES, 144);
         assert_eq!(COMMON_BYTES + VULCANUS_PARAMS_BYTES, 376);
         assert_eq!(COMMON_BYTES + AQUILO_PARAMS_BYTES, 192);
         // **`REQUEST_BYTES` is NAUVIS's now.** It equalled Vulcanus's request
@@ -1447,7 +1456,9 @@ mod tests {
     #[test]
     fn no_two_fulgora_fields_share_an_offset() {
         let mut b = good_fulgora();
-        let values = [11.0f64, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0];
+        let values = [
+            11.0f64, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 21.0, 22.0, 23.0,
+        ];
         for (i, v) in values.iter().enumerate() {
             let at = f64_slot(i);
             b[at..at + 8].copy_from_slice(&v.to_le_bytes());
@@ -1467,6 +1478,10 @@ mod tests {
                 f.cos_start,
                 f.sin_vault,
                 f.cos_vault,
+                f.scrap_frequency,
+                f.scrap_size,
+                f.cliff_frequency,
+                f.cliff_continuity,
             ],
             values
         );

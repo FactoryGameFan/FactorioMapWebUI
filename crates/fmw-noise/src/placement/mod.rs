@@ -11,6 +11,8 @@
 
 pub mod aquilo;
 pub mod aquilo_well_tiles;
+pub mod fulgora;
+pub mod fulgora_cliffs;
 pub mod generate;
 pub mod gleba;
 pub mod gleba_cliffs;

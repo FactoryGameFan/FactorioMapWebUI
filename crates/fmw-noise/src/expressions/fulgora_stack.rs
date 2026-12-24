@@ -112,6 +112,12 @@ impl FulgoraStack {
         )
     }
 
+    /// `fulgora_grid`, the cell size the islands-frequency slider sets.
+    #[must_use]
+    pub fn grid(&self) -> f64 {
+        self.shared.grid
+    }
+
     /// Evaluate every layer at one position, in dependency order.
     pub fn eval(&mut self, x: f64, y: f64) -> StackFields {
         self.eval_at(At::point(x, y))
@@ -172,8 +178,25 @@ impl FulgoraStack {
         (width, height): (u32, u32),
         margin_chunks: i32,
     ) -> Vec<FulgoraTile> {
+        self.corrected_tiles_with(
+            (x0, y0),
+            (width, height),
+            margin_chunks,
+            &mut |stack, x, y| stack.tile_at(At::tile(x, y)),
+        )
+    }
+
+    /// [`Self::corrected_tiles`] with the raw tile read through `tile`, so a
+    /// caller can keep what it evaluates there (`placement::fulgora`).
+    pub fn corrected_tiles_with(
+        &mut self,
+        (x0, y0): (i32, i32),
+        (width, height): (u32, u32),
+        margin_chunks: i32,
+        tile: &mut dyn FnMut(&mut Self, i32, i32) -> FulgoraTile,
+    ) -> Vec<FulgoraTile> {
         let layers = correction_layers();
-        let mut raw = |x: i32, y: i32| correction_id(self.tile_at(At::tile(x, y)));
+        let mut raw = |x: i32, y: i32| correction_id(tile(self, x, y));
         // No Fulgora tile has `allowed_neighbors`, so every pair may touch.
         correct_window(
             &mut raw,

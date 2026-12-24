@@ -485,7 +485,7 @@ impl<'a, 'b> VulcanusEntityFields<'a, 'b> {
 }
 
 /// `random_penalty_between(0, 1, 1)` over one chunk's batch.
-fn chunk_unit_penalties(cx: i64, cy: i64) -> Vec<f64> {
+pub(crate) fn chunk_unit_penalties(cx: i64, cy: i64) -> Vec<f64> {
     #[allow(clippy::cast_precision_loss)]
     let positions: Vec<RandomPenaltyPosition> = (0..1024_i64)
         .map(|i| RandomPenaltyPosition {

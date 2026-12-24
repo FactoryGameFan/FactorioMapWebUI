@@ -62,7 +62,7 @@ export const ACCURACY = { high: 0, fast: 1 } as const;
 export type Accuracy = keyof typeof ACCURACY;
 
 /** Must equal `fmw_wasm::abi::FULGORA_PARAMS_BYTES`. */
-export const FULGORA_PARAMS_BYTES = 64;
+export const FULGORA_PARAMS_BYTES = 80;
 
 /** Must equal `fmw_wasm::abi::VULCANUS_PARAMS_BYTES`. */
 export const VULCANUS_PARAMS_BYTES = 312;
@@ -268,6 +268,13 @@ export interface FulgoraRenderRequest extends CommonRenderRequest {
    */
   readonly scrapFrequency?: number;
   readonly scrapSize?: number;
+  /**
+   * `control:fulgora_cliff:frequency` and `:size` (the continuity; 0 turns
+   * cliffs off), read by the entity views. Optional and defaulted to the
+   * neutral 1 in the same one place as the scrap pair.
+   */
+  readonly cliffFrequency?: number;
+  readonly cliffContinuity?: number;
 }
 
 /** One resource autoplace control's two sliders. Richness is not read. */
@@ -871,10 +878,12 @@ function writeFulgoraParams(view: DataView, req: FulgoraRenderRequest): void {
   view.setFloat64(p + 24, trig.cosStart, true);
   view.setFloat64(p + 32, trig.sinVault, true);
   view.setFloat64(p + 40, trig.cosVault, true);
-  // The ONE place an absent scrap slider becomes the neutral 1. See the field
+  // The ONE place an absent scrap or cliff slider becomes the neutral 1. See the field
   // docs on `FulgoraRenderRequest`.
   view.setFloat64(p + 48, req.scrapFrequency ?? 1, true);
   view.setFloat64(p + 56, req.scrapSize ?? 1, true);
+  view.setFloat64(p + 64, req.cliffFrequency ?? 1, true);
+  view.setFloat64(p + 72, req.cliffContinuity ?? 1, true);
 }
 
 function writeVulcanusParams(view: DataView, req: VulcanusRenderRequest): void {

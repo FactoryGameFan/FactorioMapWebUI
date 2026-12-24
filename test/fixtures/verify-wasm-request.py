@@ -42,7 +42,7 @@ ACCURACY_OFFSET = 56
 """v3: a u32 accuracy at 56, then a u32 of padding, so the blocks start at 64."""
 ACCURACY = {"high": 0, "fast": 1}
 """Must equal fmw_wasm::abi::Accuracy. An omitted accuracy is High."""
-FULGORA_PARAMS_BYTES = 64
+FULGORA_PARAMS_BYTES = 80
 VULCANUS_PARAMS_BYTES = 312
 PLANET = {"fulgora": 0, "vulcanus": 1, "nauvis": 2, "aquilo": 3, "gleba": 4}
 GLEBA_PARAMS_BYTES = 88
@@ -162,6 +162,9 @@ def decode_fulgora(b, req):
     # side, and the plausible mistake - fails here.
     check("scrapFrequency", f64(b, p + 48), req.get("scrapFrequency", 1))
     check("scrapSize", f64(b, p + 56), req.get("scrapSize", 1))
+    # The `fulgora_cliff` control (#400), appended the same way: 64 -> 80.
+    check("cliffFrequency", f64(b, p + 64), req.get("cliffFrequency", 1))
+    check("cliffContinuity", f64(b, p + 72), req.get("cliffContinuity", 1))
     trig = {
         "sinStart": f64(b, p + 16),
         "cosStart": f64(b, p + 24),
@@ -856,7 +859,7 @@ def main():
             "box. None of the three bumped the version, because the prefix declares its own block "
             "length, so a planet's block can grow without moving any other planet's request. "
             "v3 added a u32 accuracy word at offset 56 (0 = High, 1 = Fast) and four bytes of "
-            "padding, so the prefix is 64 bytes and every request is 8 bytes longer: Fulgora 128, "
+            "padding, so the prefix is 64 bytes and every request is 8 bytes longer: Fulgora 128 (144 since #400), "
             "Vulcanus 376, Aquilo 192, Gleba 152, Nauvis 584 (600 since #486). That moved every block, so it bumped "
             "the version. The Nauvis and Gleba arms are Fast and the other three omit it and are "
             "High, so the fixture holds both codes. "

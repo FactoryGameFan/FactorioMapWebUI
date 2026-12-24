@@ -175,10 +175,14 @@ export interface ElevationRenderRequest {
   fulgoraIslandControls?: { readonly frequency?: number; readonly size?: number };
   /**
    * `control:scrap:frequency` / `:size` - consumed only when `planet: "fulgora"`
-   * and the view includes resources. No UI writes this yet; it exists so the
-   * renderer reads the levers the game does rather than hardcoding neutral.
+   * and the view includes resources.
    */
   fulgoraScrapControls?: FulgoraScrapControls;
+  /**
+   * `control:fulgora_cliff:frequency` / `:size` (the continuity) - consumed
+   * only when `planet: "fulgora"` and `view: "all"`.
+   */
+  fulgoraCliffControls?: CliffControls;
   /**
    * The `vulcanus_volcanism` autoplace control's frequency/size
    * (`control:vulcanus_volcanism:*`) - consumed only when `planet: "vulcanus"`.
@@ -461,6 +465,8 @@ function renderFulgoraThroughWasm(
     // here would be a second copy of that constant, and the two could drift.
     scrapFrequency: req.fulgoraScrapControls?.frequency,
     scrapSize: req.fulgoraScrapControls?.size,
+    cliffFrequency: req.fulgoraCliffControls?.frequency,
+    cliffContinuity: req.fulgoraCliffControls?.continuity,
   });
   const owned = new Uint8ClampedArray(view);
   return { id: req.id, buffer: owned.buffer, width: req.width, height: req.height };
@@ -831,9 +837,8 @@ export function runRenderRequest(
       // `test/fixtures/tier3-render-checksums.json` is that comparison frozen
       // (#375), so deleting it lost no grading.
       //
-      // `"resources"` and `"all"` are the same picture - Fulgora has no cliffs
-      // and no rocks - and the module collapses the two codes onto one arm
-      // rather than the caller doing it. `enemies`, `cliffs`, `trees` and
+      // `"resources"` draws the scrap and `"all"` also the cliffs, ruins and
+      // rocks a real surface has (#400). `enemies`, `cliffs`, `trees` and
       // `rocks` cannot arrive here: `servedView` normalises all four onto
       // `"terrain"`, so the throw below is a type obligation rather than a
       // reachable state. It still names the pair, for the reason the Vulcanus
