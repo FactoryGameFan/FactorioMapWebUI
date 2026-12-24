@@ -895,6 +895,23 @@ describe("ElevationPreviewPanel", () => {
       }
     });
 
+    it("sends the preset's scrap and cliff sliders", async () => {
+      // Until #400 no control but the islands one reached a Fulgora preview.
+      stubCanvas();
+      const renderer = okRenderer();
+      const w = setup("nauvis", renderer, { planet: "fulgora", dev: false });
+      const controls = usePresetsStore().activePreset!.autoplaceControls;
+      controls.scrap = { frequency: 3, size: 2, richness: 1 };
+      controls.fulgora_cliff = { frequency: 0.5, size: 0, richness: 1 };
+      await w.find('[data-test="generate"]').trigger("click");
+      await flushPromises();
+      expect((renderer.render as ReturnType<typeof vi.fn>).mock.calls[0][0]).toMatchObject({
+        planet: "fulgora",
+        fulgoraScrapControls: { frequency: 3, size: 2 },
+        fulgoraCliffControls: { frequency: 0.5, continuity: 0 },
+      });
+    });
+
     it("disables the Elevation toggle, since Fulgora has no elevation view", () => {
       const w = setup("nauvis", okRenderer(), { planet: "fulgora", dev: true });
       const toggle = w.find('[data-test="view-elevation"]');
@@ -1143,7 +1160,7 @@ describe("ElevationPreviewPanel", () => {
     it.each([
       ["nauvis", true],
       ["vulcanus", true],
-      ["fulgora", false],
+      ["fulgora", true],
       ["gleba", true],
       ["aquilo", true],
     ] as const)(
@@ -1193,7 +1210,7 @@ describe("ElevationPreviewPanel", () => {
       ["vulcanus", "rocks", true],
       ["vulcanus", "all", true],
       ["fulgora", "terrain", false],
-      ["fulgora", "all", false],
+      ["fulgora", "all", true],
     ] as const)(
       "on %s, the %s view shows the dropdown and the note: %s",
       async (planet, view, shown) => {

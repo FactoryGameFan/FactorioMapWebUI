@@ -13139,6 +13139,9 @@ mod gleba_nests;
 // Fulgora against a real surface: the raw argmax, then tile correction.
 mod fulgora_real_surface;
 
+// Fulgora (#400): every autoplaced entity against a real surface.
+mod fulgora_entities;
+
 // Nauvis (#16, slice 2): the spawners and worms against a real surface.
 mod nauvis_enemies;
 

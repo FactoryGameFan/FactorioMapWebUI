@@ -303,7 +303,7 @@ describe("the request encoding is pinned on both sides", () => {
   });
 
   /**
-   * A Fulgora request is 128 bytes and a Vulcanus one is 376, so the encoder
+   * A Fulgora request is 144 bytes and a Vulcanus one is 376, so the encoder
    * returns a LENGTH rather than the buffer's capacity.
    *
    * Asserted because v1 had one size and the two were interchangeable there;
@@ -346,9 +346,9 @@ describe("the request encoding is pinned on both sides", () => {
     expect(REQUEST_BYTES).toBeGreaterThan(fixture.vulcanus.totalBytes);
     expect(REQUEST_BYTES).toBeGreaterThan(fixture.aquilo.totalBytes);
     // Fulgora's block moved for the first time since v1: 48 to 64 bytes, so
-    // 104 to 120, when #363 appended the two scrap sliders, and 128 at v3.
-    // It is still the smallest of the three by a wide margin.
-    expect(fixture.fulgora.totalBytes).toBe(128);
+    // 104 to 120, when #363 appended the two scrap sliders, and 128 at v3. #400
+    // appended the cliff control's two: 80 bytes, so 144.
+    expect(fixture.fulgora.totalBytes).toBe(144);
     expect(REQUEST_BYTES).toBeGreaterThan(fixture.fulgora.totalBytes);
   });
 
@@ -366,7 +366,7 @@ describe("the request encoding is pinned on both sides", () => {
     } as const;
     const buf = new Uint8Array(REQUEST_BYTES);
     // Control: the same request with a known planet encodes.
-    expect(encodeRenderRequest(buf, fulgoraReq)).toBe(128);
+    expect(encodeRenderRequest(buf, fulgoraReq)).toBe(144);
     expect(() => encodeRenderRequest(buf, { ...fulgoraReq, planet: "venus" } as never)).toThrow(
       /unknown planet venus/,
     );
@@ -378,7 +378,7 @@ describe("the request encoding is pinned on both sides", () => {
   it("refuses a planet that has a PLANET code but no params arm, rather than sending Fulgora's", () => {
     // The next planet will get its `PLANET` code before its params block. Add
     // a code by hand for this one test: the encoder must throw, not fall back
-    // to Fulgora's 64-byte layout. Restored in `finally`.
+    // to Fulgora's 80-byte layout. Restored in `finally`.
     const codes = PLANET as Record<string, number>;
     codes.venus = 5;
     try {
@@ -405,7 +405,7 @@ describe("the request encoding is pinned on both sides", () => {
 
   it("refuses a target buffer too small to hold the request", () => {
     expect(() =>
-      encodeRenderRequest(new Uint8Array(127), {
+      encodeRenderRequest(new Uint8Array(143), {
         planet: "fulgora",
         seed0: 1,
         width: 1,
@@ -416,7 +416,7 @@ describe("the request encoding is pinned on both sides", () => {
         islandsFrequency: 1,
         islandsSize: 1,
       }),
-    ).toThrow(/fulgora request needs 128 bytes/);
+    ).toThrow(/fulgora request needs 144 bytes/);
 
     // A Vulcanus request does not fit in a buffer that a Fulgora one does, and
     // the message says which planet - the whole point of the per-planet length.
@@ -960,8 +960,10 @@ describe("the WASM engine's scrap footprint contains the game's scrap", () => {
  * the one view still served by TypeScript, while the two dev-mode views went
  * to the engine. This block is what lets the gate widen.
  *
- * The engine's overlay is a placement ROLL - `FulgoraScrapPlacement` in
- * `crates/fmw-noise/src/resources/fulgora_catalog.rs` - and NOT the scrap
+ * At one tile per pixel the overlay is what a real surface places
+ * (`crates/fmw-noise/src/placement/fulgora.rs`, #400). At any other zoom it is a
+ * placement ROLL - `FulgoraScrapPlacement` in
+ * `crates/fmw-noise/src/resources/fulgora_catalog.rs`. Neither is the scrap
  * footprint. `VIEW_SCRAP_FOOTPRINT` paints every tile where the probability is
  * positive, which is a much larger set: 708 tiles against 177 over a 128x128
  * window at seed 123456. Substituting one for the other passes no test here.
@@ -980,22 +982,18 @@ describe("the WASM engine renders Fulgora's composite to its frozen bytes", () =
   );
 
   /**
-   * `"resources"` and `"all"` are the same picture on Fulgora, and the module
-   * collapses them onto one arm. Asserted rather than assumed, because the
-   * claim is what justifies the collapse - if Fulgora ever gains a second
-   * overlay this test is what notices that the two stopped being equal.
+   * At one tile per pixel `"all"` also draws the ruins, cliffs and rocks a real
+   * surface has (#400), so it paints more than `"resources"`. At any other zoom
+   * both are the terrain with the same scrap roll on it.
    */
-  it("serves resources and all as the same picture, which is why one arm does both", async () => {
+  it("draws more in all than in resources, and only at one tile per pixel", async () => {
     const e = await engine();
-    const w = WINDOWS[0] as Window;
-    const resources = renderThroughWasm(e, {
-      planet: "fulgora",
-      view: "resources",
-      seed0: SEED0,
-      ...w,
-    }).slice();
-    const all = renderThroughWasm(e, { planet: "fulgora", view: "all", seed0: SEED0, ...w });
-    expect(Array.from(all)).toEqual(Array.from(resources));
+    for (const w of [...WINDOWS, ...SCRAP_WINDOWS]) {
+      const of = (view: "resources" | "all") =>
+        Array.from(renderThroughWasm(e, { planet: "fulgora", view, seed0: SEED0, ...w }));
+      if (w.tilesPerPixel === 1) expect(of("all"), w.label).not.toEqual(of("resources"));
+      else expect(of("all"), w.label).toEqual(of("resources"));
+    }
   });
 
   /**

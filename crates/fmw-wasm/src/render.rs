@@ -52,6 +52,13 @@ use fmw_noise::expressions::vulcanus_stack::{VulcanusBase, VulcanusStack};
 use fmw_noise::placement::aquilo::{
     real_surface_window, AquiloEntityView, AquiloPlaced, AQUILO_ENTITY_RING_CHUNKS,
 };
+use fmw_noise::placement::fulgora::{
+    apply_chunks as fulgora_apply_chunks, corrected_tiles_keeping as fulgora_corrected_keeping,
+    queue_chunks as fulgora_queue_chunks, FulgoraEntityFields, FulgoraSurface,
+    KeptInputs as FulgoraKeptInputs, FULGORA_ENTITY_COUNT, FULGORA_ENTITY_RING_CHUNKS,
+    SCRAP as FULGORA_SCRAP,
+};
+use fmw_noise::placement::fulgora_cliffs::{fulgora_cliffs, FulgoraCliffControls};
 use fmw_noise::placement::gleba::{
     columns, place_chunks_with_cliffs as place_gleba_chunks_with_cliffs, GlebaLayer, GlebaPaint,
     GlebaPlaced,
@@ -407,6 +414,11 @@ pub fn render(request: &[u8], out: &mut [u8]) -> Status {
 /// one, in columns order). The game's preview PNG shows the raw argmax,
 /// which is what any other zoom draws, since correction is defined on
 /// tiles.
+///
+/// There, `all` and `resources` also draw what a real surface places
+/// ([`FulgoraRealSurface`], #400): `resources` the scrap, `all` the scrap, the
+/// cliffs, the ruins, the attractors, the fulgurites and the rocks. At any
+/// other zoom both draw the salted scrap roll of [`FulgoraScrapPlacement`].
 fn render_fulgora(req: &Request, p: &FulgoraParams, out: &mut [u8]) {
     let ctx = FulgoraCtx {
         seed0: req.seed0,
@@ -432,35 +444,34 @@ fn render_fulgora(req: &Request, p: &FulgoraParams, out: &mut [u8]) {
         AngleTrig::new(p.sin_vault, p.cos_vault),
     ));
 
+    let overlay = matches!(req.view, VIEW_RESOURCES | VIEW_ALL);
+    let whole = |v: f64| v.fract() == 0.0 && v.abs() < f64::from(i32::MAX / 2);
+    // An empty window paints nothing, and correction would still generate and
+    // correct the chunks around it.
+    let real = req.width > 0
+        && req.height > 0
+        && req.view != VIEW_SCRAP_FOOTPRINT
+        && req.tiles_per_pixel == 1.0
+        && whole(req.origin_x)
+        && whole(req.origin_y);
+    let surface = (real && overlay).then(|| FulgoraRealSurface::new(req, p, &stack));
+
     // Built for every view rather than only the composites. It is lazy - a
     // `PlacementSet` resolves a chunk on first ask and caches it - so a terrain
     // render that never calls `placed()` pays for an empty `BTreeMap`.
     let placement = FulgoraScrapPlacement::new(&stack);
     let placed = placement.placement_set();
 
-    // Fulgora has no cliffs and no rocks, so `all` and `resources` are the same
-    // picture: terrain with the scrap overlay on it. Both codes are served
-    // because the dispatcher and the panel each ask with a different one, and
-    // collapsing them here rather than at the call site keeps the two answers
-    // provably identical.
-    let overlay = matches!(req.view, VIEW_RESOURCES | VIEW_ALL);
-
-    // An empty window paints nothing, and correction would still generate and
-    // correct the chunks around it.
-    let whole = |v: f64| v.fract() == 0.0 && v.abs() < f64::from(i32::MAX / 2);
-    let corrected = (req.width > 0
-        && req.height > 0
-        && req.view != VIEW_SCRAP_FOOTPRINT
-        && req.tiles_per_pixel == 1.0
-        && whole(req.origin_x)
-        && whole(req.origin_y))
-    .then(|| {
-        stack.borrow_mut().corrected_tiles(
-            (req.origin_x as i32, req.origin_y as i32),
-            (req.width, req.height),
-            FULGORA_CORRECTION_MARGIN_CHUNKS,
-        )
-    });
+    let corrected = match &surface {
+        Some(r) => Some(r.window_tiles(req)),
+        None => real.then(|| {
+            stack.borrow_mut().corrected_tiles(
+                (req.origin_x as i32, req.origin_y as i32),
+                (req.width, req.height),
+                FULGORA_CORRECTION_MARGIN_CHUNKS,
+            )
+        }),
+    };
 
     let mut offset = 0usize;
     for py in 0..req.height {
@@ -490,7 +501,7 @@ fn render_fulgora(req: &Request, p: &FulgoraParams, out: &mut [u8]) {
                     // Terrain first, then the overlay paints over it - the
                     // TypeScript's order, where `renderFulgoraResources`
                     // mutates the terrain image in place.
-                    if placed.placed(wx, wy) {
+                    if surface.is_none() && placed.placed(wx, wy) {
                         SCRAP_MAP_COLOR
                     } else {
                         tile_color(tile())
@@ -509,6 +520,136 @@ fn render_fulgora(req: &Request, p: &FulgoraParams, out: &mut [u8]) {
             out[offset + 2] = color[2];
             out[offset + 3] = 255;
             offset += 4;
+        }
+    }
+    if let Some(r) = &surface {
+        r.paint(req, out);
+    }
+}
+
+/// The most chunks a Fulgora real-surface render keeps the generator's inputs
+/// for (`FulgoraKeptInputs`, 60 bytes a tile, so about 20 MB at the cap).
+/// Sized as Vulcanus's is, to the app's largest worker tile with its ring.
+const FULGORA_KEPT_CHUNKS_MAX: i64 = 324;
+
+/// Fulgora's scrap, ruins, attractors, fulgurites, rocks and cliffs as a REAL
+/// surface places them (#400), for a window at one tile per pixel on a
+/// whole-tile origin (`fmw_noise::placement::fulgora`).
+struct FulgoraRealSurface {
+    /// The corrected tiles of the generated area, row-major from `(ox, oy)`.
+    tiles: Vec<FulgoraTile>,
+    ox: i64,
+    oy: i64,
+    aw: i64,
+    surface: FulgoraSurface,
+}
+
+impl FulgoraRealSurface {
+    fn new(req: &Request, p: &FulgoraParams, stack: &RefCell<FulgoraStack>) -> Self {
+        let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
+        let (w, h) = (i64::from(req.width), i64::from(req.height));
+        // Fast drops the ring and the correction margin (`RealSurfaceReach`).
+        let RealSurfaceReach { ring, margin } = RealSurfaceReach::at(
+            req.accuracy,
+            FULGORA_ENTITY_RING_CHUNKS,
+            FULGORA_CORRECTION_MARGIN_CHUNKS,
+        );
+        let cx = (x0.div_euclid(32) - ring, (x0 + w - 1).div_euclid(32) + ring);
+        let cy = (y0.div_euclid(32) - ring, (y0 + h - 1).div_euclid(32) + ring);
+        let (ox, oy) = (cx.0 * 32, cy.0 * 32);
+        let (aw, ah) = ((cx.1 - cx.0 + 1) * 32, (cy.1 - cy.0 + 1) * 32);
+        #[allow(clippy::cast_possible_truncation)]
+        let mut kept = ((aw / 32) * (ah / 32) <= FULGORA_KEPT_CHUNKS_MAX).then(|| {
+            FulgoraKeptInputs::new((cx.0 as i32, cx.1 as i32), (cy.0 as i32, cy.1 as i32))
+        });
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (origin, size) = ((ox as i32, oy as i32), (aw as u32, ah as u32));
+        let tiles = match kept.as_mut() {
+            Some(k) => fulgora_corrected_keeping(stack, p.scrap_frequency, origin, size, margin, k),
+            None => stack.borrow_mut().corrected_tiles(origin, size, margin),
+        };
+        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+        let at = |tx: i64, ty: i64| {
+            ((ox..ox + aw).contains(&tx) && (oy..oy + ah).contains(&ty))
+                .then(|| tiles[((ty - oy) * aw + (tx - ox)) as usize])
+        };
+        let fields = FulgoraEntityFields {
+            stack,
+            scrap_frequency: p.scrap_frequency,
+            kept: kept.as_ref(),
+        };
+        let chunks = nauvis_columns(cx, cy);
+        let queues = fulgora_queue_chunks(&fields, &at, &chunks);
+        let controls = FulgoraCliffControls {
+            frequency: p.cliff_frequency,
+            continuity: p.cliff_continuity,
+        };
+        let cliffs = fulgora_cliffs(stack, controls, (cx, cy));
+        let surface = fulgora_apply_chunks(&queues, &chunks, &cliffs, CliffApply::GAME);
+        Self {
+            tiles,
+            ox,
+            oy,
+            aw,
+            surface,
+        }
+    }
+
+    /// The window's own tiles, read out of the corrected area.
+    fn window_tiles(&self, req: &Request) -> Vec<FulgoraTile> {
+        let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
+        let mut tiles = Vec::with_capacity(req.width as usize * req.height as usize);
+        for ty in y0..y0 + i64::from(req.height) {
+            let row = ((ty - self.oy) * self.aw + (x0 - self.ox)) as usize;
+            tiles.extend_from_slice(&self.tiles[row..row + req.width as usize]);
+        }
+        tiles
+    }
+
+    /// Paint what the view shows, as the game's preview layers it: the cliffs,
+    /// then the prototypes from the last group to the first, each blended by
+    /// its `map_color`'s alpha.
+    fn paint(&self, req: &Request, out: &mut [u8]) {
+        if req.view != VIEW_ALL {
+            self.paint_prototype(req, out, FULGORA_SCRAP);
+            return;
+        }
+        for c in &self.surface.cliffs {
+            paint_tiles(req, out, c.footprint(), CLIFF_MAP_COLOR);
+        }
+        for proto in (0..FULGORA_ENTITY_COUNT).rev() {
+            self.paint_prototype(req, out, proto);
+        }
+    }
+
+    fn paint_prototype(&self, req: &Request, out: &mut [u8], proto: usize) {
+        for e in self.surface.placed.iter().filter(|e| e.proto == proto) {
+            let (color, alpha) = e.map_color();
+            blend_tiles(req, out, e.footprint(), color, alpha);
+        }
+    }
+}
+
+/// [`paint_tiles`] with an alpha of 255: the game's preview blends an entity's
+/// colour over what is already there, rounding down.
+fn blend_tiles(
+    req: &Request,
+    out: &mut [u8],
+    (fx0, fx1, fy0, fy1): (i64, i64, i64, i64),
+    color: [u8; 3],
+    alpha: u8,
+) {
+    let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
+    let (w, h) = (i64::from(req.width), i64::from(req.height));
+    let a = u32::from(alpha);
+    for ty in fy0.max(y0)..=fy1.min(y0 + h - 1) {
+        for tx in fx0.max(x0)..=fx1.min(x0 + w - 1) {
+            let o = (((ty - y0) * w + (tx - x0)) * 4) as usize;
+            for (px, c) in out[o..o + 3].iter_mut().zip(color) {
+                #[allow(clippy::cast_possible_truncation)]
+                let v = ((u32::from(c) * a + u32::from(*px) * (255 - a)) / 255) as u8;
+                *px = v;
+            }
         }
     }
 }
@@ -979,6 +1120,7 @@ mod reach_tests {
                 VULCANUS_ENTITY_RING_CHUNKS,
                 vulcanus_correction::CORRECTION_MARGIN_CHUNKS,
             ),
+            (FULGORA_ENTITY_RING_CHUNKS, FULGORA_CORRECTION_MARGIN_CHUNKS),
         ] {
             assert!(ring > 0 && margin > 0, "a High reach to drop");
             assert_eq!(

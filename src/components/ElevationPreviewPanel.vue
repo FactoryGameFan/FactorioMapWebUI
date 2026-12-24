@@ -161,8 +161,7 @@ const effectiveView = computed<PreviewView>(() =>
 );
 
 // Whether the picture being asked for depends on the accuracy setting. The
-// engine reads it only for the entity views of Aquilo, Gleba, Nauvis and
-// Vulcanus (see `ACCURACY_VIEWS`), so the dropdown, the note below and the
+// engine reads it only for the entity views (see `ACCURACY_VIEWS`), so the dropdown, the note below and the
 // re-render watcher all key off this one value.
 const readsAccuracy = computed(() => viewReadsAccuracy(planet.value, effectiveView.value));
 
@@ -257,6 +256,8 @@ async function generate(reroll = false) {
         treeControls: info.treeControls,
         rockControls: info.rockControls,
         fulgoraIslandControls: info.fulgoraIslandControls,
+        fulgoraScrapControls: info.fulgoraScrapControls,
+        fulgoraCliffControls: info.fulgoraCliffControls,
         vulcanusVolcanismControls: info.vulcanusVolcanismControls,
       },
       (tile) => {
@@ -454,7 +455,7 @@ function setAccuracy(value: string) {
         <FDropdown
           data-test="accuracy-select"
           aria-label="Preview accuracy"
-          title="Applies to the entity views on Nauvis, Vulcanus, Gleba and Aquilo. Fast draws them in about half the time. High matches the game more closely where the preview is drawn in pieces."
+          title="Applies to the entity views on every planet. Fast draws them in about half the time. High matches the game more closely where the preview is drawn in pieces."
           :model-value="ui.accuracy"
           :options="[...ACCURACY_OPTIONS]"
           @update:model-value="setAccuracy"

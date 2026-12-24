@@ -896,6 +896,59 @@ have no committed fixture; the probe's README has the commands.
 entities, no crater removal 2 extra, and cliffs that do not block 11 missing
 and 19 extra.
 
+## Fulgora (2026-12-24): thirteen groups, and scrap that only removes cliffs
+
+Factorio 2.1.28 (build 88205), real surfaces of 1024 by 1024 tiles
+(`scripts/probes/fulgora-real-surface-entities`). The port is
+`crates/fmw-noise/src/placement/fulgora.rs`.
+
+**The groups, in stream order** (READ from the prototypes at runtime), one
+prototype each, so nothing competes: fulgurite; the vault, attractor, colossal,
+huge, big, stonehenge, medium and small ruins; scrap; the sunk medium-tall and
+sunk big ruins; the big rock.
+
+**What is Fulgora's own:**
+
+- **The oil ocean blocks everything but the two sunk ruins and the cliffs.**
+  Letting it block the sunk ruins too loses all 6 in one 256-tile window.
+- **Scrap size 0 does not drop scrap's group.** The sunk ruins and rocks after
+  it stand where the default map has them. Dropping the group, as Gleba does
+  for its plants, lost 170 rocks of a no-scrap capture.
+- **Scrap is blocked by nothing and destroys the cliffs it reaches.** The
+  no-scrap map has 3,188 cliffs where the default one has 3,094.
+- **Everything else is dropped where it touches a cliff or another entity**
+  that is not scrap.
+- **Scrap needs a richness of at least 1**, which only shows in vaults.
+  Without the rule four captures gain 0, 130, 31 and 83 scrap.
+- **The attractor stands at its tile's centre** and spends no jitter draws.
+
+**The replay**, matched / missing / extra:
+
+| capture | matched | missing | extra |
+| --- | ---: | ---: | ---: |
+| default | 9,920 | 1 | 9 |
+| moved | 12,929 | 0 | 8 |
+| no-scrap | 6,230 | 1 | 9 |
+| seed 314159265, default | 11,396 | 4 | 14 |
+| seed 314159265, `sliders` | 13,332 | 9 | 11 |
+
+The last two rows are an out-of-sample check. The seed and sliders were picked
+before any result, and graded with no change to the code. They have no
+committed fixture.
+
+- **Small fulgurites are the likely cause of most misses.** Each fulgurite rolls
+  twelve small ones at 0.15 each when it is created, from a random stream the
+  preview cannot know. They block later fulgurites, and rocks. The misses are 8
+  fulgurites missing and 44 extra, and 2 rocks missing and 3 extra. In the first
+  three captures every miss is within 3.5 tiles of another fulgurite in its
+  chunk. That fits, and was not tested by switching them off.
+- **Five cliffs missing and four extra, not explained.** All are at the second
+  seed, at (-6, 30.5), (-38, 440) and (354, 332). In the default arm the spot
+  has fulgurites and rocks round it; the other two are beside scrap.
+
+**Each rule was switched off on its own** in the committed windows, and each
+turned the replay red.
+
 ## What `generate.rs` does not port, and why each is unreachable today
 
 - **`placement_density`.** The attempt count per tile. No entity prototype

@@ -95,6 +95,14 @@ export interface ElevationPreviewCtx {
    */
   fulgoraIslandControls: { readonly frequency: number; readonly size: number };
   /**
+   * The `scrap` control's frequency/size and the `fulgora_cliff` control's
+   * frequency/size (size doubles as continuity) - consumed only by Fulgora's
+   * entity views. Absent controls read as the neutral 1; size 0 is a real
+   * setting and is kept.
+   */
+  fulgoraScrapControls: { readonly frequency: number; readonly size: number };
+  fulgoraCliffControls: CliffControls;
+  /**
    * The `vulcanus_volcanism` autoplace control's frequency/size - consumed only
    * when the selected planet is Vulcanus. Defaults to `{ frequency: 1, size: 1 }`.
    *
@@ -177,6 +185,8 @@ export function elevationCtxFromPreset(preset: Preset): ElevationPreviewCtx {
   const tc = preset.autoplaceControls.trees;
   const rk = preset.autoplaceControls.rocks;
   const fi = preset.autoplaceControls.fulgora_islands;
+  const fs = preset.autoplaceControls.scrap;
+  const fc = preset.autoplaceControls.fulgora_cliff;
   const vv = preset.autoplaceControls.vulcanus_volcanism;
   return {
     supported,
@@ -201,6 +211,12 @@ export function elevationCtxFromPreset(preset: Preset): ElevationPreviewCtx {
     fulgoraIslandControls: fi
       ? { frequency: fi.frequency, size: fi.size }
       : { frequency: 1, size: 1 },
+    fulgoraScrapControls: fs
+      ? { frequency: fs.frequency, size: fs.size }
+      : { frequency: 1, size: 1 },
+    fulgoraCliffControls: fc
+      ? { frequency: fc.frequency, continuity: fc.size }
+      : { frequency: 1, continuity: 1 },
     vulcanusVolcanismControls: vv
       ? { frequency: vv.frequency, size: vv.size }
       : { frequency: 1, size: 1 },
