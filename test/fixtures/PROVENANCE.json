@@ -731,7 +731,7 @@
     },
     "oracle-nauvis-map-type-island-preset.seed123456.json": {
       "factorioVersion": "2.1.28",
-      "evidence": "captured 2026-12-23 by `FMW_ARM=island-preset node --experimental-strip-types scripts/probes/nauvis-map-types/capture.ts`: a fresh Nauvis surface at map seed 123456 with the built-in Island preset's five property overrides (elevation_island, moisture_basic, aux_basic, cliffiness_basic, cliff_elevation_from_elevation) and trees at size 0.5 (#486). It holds every tile, fish, rock, tree, resource, spawner, worm and cliff of a 512 by 512 window, and eight noise fields at 1,024 positions as f32 bits. Re-running it wrote a byte-identical file (sha256 e3b10b96416f90ed3f255a511b91bc1eea25471c13fee9e234f4827db20de103)."
+      "evidence": "captured 2026-12-23 by `FMW_ARM=island-preset node --experimental-strip-types scripts/probes/nauvis-map-types/capture.ts`: a fresh Nauvis surface at map seed 123456 with the built-in Island preset's six property overrides (elevation_island, moisture_basic, aux_basic, cliffiness_basic, cliff_elevation_from_elevation, trees_forest_path_cutout = 1) and trees at size 0.5 (#486). It holds every tile, fish, rock, tree, resource, spawner, worm and cliff of a 512 by 512 window, and eight noise fields at 1,024 positions as f32 bits. Re-running it wrote a byte-identical file (sha256 e3b10b96416f90ed3f255a511b91bc1eea25471c13fee9e234f4827db20de103)."
     },
     "oracle-nauvis-map-type-lakes.seed123456.json": {
       "factorioVersion": "2.1.28",
@@ -739,7 +739,7 @@
     },
     "oracle-nauvis-map-type-lakes-preset.seed123456.json": {
       "factorioVersion": "2.1.28",
-      "evidence": "captured 2026-12-23 by `FMW_ARM=lakes-preset node --experimental-strip-types scripts/probes/nauvis-map-types/capture.ts`: a fresh Nauvis surface at map seed 123456 with the built-in Lakes preset's five property overrides (elevation_lakes, moisture_basic, aux_basic, cliffiness_basic, cliff_elevation_from_elevation) and trees at size 0.5 (#486). It holds every tile, fish, rock, tree, resource, spawner, worm and cliff of a 512 by 512 window, and eight noise fields at 1,024 positions as f32 bits. Re-running it wrote a byte-identical file (sha256 568139ee69698154418cebba76f774bc381fa34c88a2e86c96b7b35e9471ba4e)."
+      "evidence": "captured 2026-12-23 by `FMW_ARM=lakes-preset node --experimental-strip-types scripts/probes/nauvis-map-types/capture.ts`: a fresh Nauvis surface at map seed 123456 with the built-in Lakes preset's six property overrides (elevation_lakes, moisture_basic, aux_basic, cliffiness_basic, cliff_elevation_from_elevation, trees_forest_path_cutout = 1) and trees at size 0.5 (#486). It holds every tile, fish, rock, tree, resource, spawner, worm and cliff of a 512 by 512 window, and eight noise fields at 1,024 positions as f32 bits. Re-running it wrote a byte-identical file (sha256 568139ee69698154418cebba76f774bc381fa34c88a2e86c96b7b35e9471ba4e)."
     },
     "oracle-nauvis-map-type-ribbon.seed123456.json": {
       "factorioVersion": "2.1.28",
