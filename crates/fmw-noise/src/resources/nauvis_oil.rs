@@ -118,8 +118,12 @@ impl PlacementSource for NauvisOilPlacement<'_> {
         self.penalised_probability(x, y)
     }
 
+    /// Not water, and an amount of at least 1. A well's richness starts at
+    /// 220,000 before its slider, so only a richness slider at 0, which an
+    /// imported string can hold, fails the second half (#632).
     fn tile_allowed(&self, x: f64, y: f64) -> bool {
-        !is_water_tile(nauvis_tile_at(self.stack, self.catalog, x, y))
+        self.patches.richness(x, y) >= 1.0
+            && !is_water_tile(nauvis_tile_at(self.stack, self.catalog, x, y))
     }
 
     fn collision_box(&self, _x: f64, _y: f64) -> Option<PlacementCollisionBox> {

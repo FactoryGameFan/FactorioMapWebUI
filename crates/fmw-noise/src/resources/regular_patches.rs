@@ -373,7 +373,14 @@ impl RegularPatches {
         if self.levers.size <= 0.0 {
             return 0.0;
         }
-        let mut r = f32r(self.field(x, y) / self.params.random_probability);
+        self.richness_of(self.field(x, y), x, y)
+    }
+
+    /// The richness where the field is `field` and `size` is above 0, for a
+    /// caller that already holds the field.
+    #[must_use]
+    pub(crate) fn richness_of(&self, field: f64, x: f64, y: f64) -> f64 {
+        let mut r = f32r(field / self.params.random_probability);
         r = f32r(r + self.params.additional_richness);
         if self.params.minimum_richness > 0.0 {
             r = max2(r, self.params.minimum_richness);
