@@ -17,12 +17,16 @@
 //!   are that fruit's soil. On an unedited map only the natural soils exist.
 //! - **Blocking: a +-0.95 square.** A cell is blocked when anything that
 //!   collides with plants overlaps the square of half-width 0.95 tile
-//!   (`growth_area_radius`) around the cell centre. Of what a real surface
-//!   places, only the cliffs can: stromatolites and the two nests stand only
-//!   where their whole box covers wetland or the deep lake (their masks hold
-//!   `ground_tile`, which every land tile carries), and a cell whose 9 tiles
-//!   are soil holds its square strictly inside land. Stone never blocks, and
+//!   (`growth_area_radius`) around the cell centre: a cliff, or an entity
+//!   that shares a layer with the plant ([`blocks_cells`]). Stone's only
+//!   layer is `resource`, which no plant carries, so it never blocks, and
 //!   wild plants do not either: the tower harvests and replants them.
+//!   Stromatolites and nests do block, but on an unedited surface they stand
+//!   only where their whole box covers wetland or the deep lake (their masks
+//!   hold `ground_tile`, which every land tile carries), and a cell whose 9
+//!   tiles are soil holds its square strictly inside land, so there only the
+//!   cliffs matter. `scripts/probes/gleba-tower-stone` measured each kind
+//!   inside real planting cells (#607).
 //! - **Where a tower stands.** Its collision box (+-1.2) covers the 3 x 3
 //!   tiles around its centre tile, and its mask holds `water_tile`, so all
 //!   nine must be land; no cliff's oriented box may meet the box. Nests and
@@ -33,9 +37,11 @@
 //! against 18,000 ticks of growth), so its fruit is its score times 50 per
 //! 5 minutes.
 
-use crate::cliffs::collision::{box_collide, get_aabb, FixedBox, NO_ROTATION};
+use crate::cliffs::collision::{box_collide, get_aabb, FixedBox, RotationWord, NO_ROTATION};
 use crate::expressions::gleba_stack::{GlebaStack, KeptInputs, CORRECTION_MARGIN_CHUNKS};
-use crate::placement::gleba::{columns, layer, place_chunks_with_cliffs, tile_layers, GlebaTiles};
+use crate::placement::gleba::{
+    columns, layer, place_chunks_with_cliffs, tile_layers, GlebaEntity, GlebaPlaced, GlebaTiles,
+};
 use crate::placement::gleba_cliffs::{queued_gleba_cliffs, GlebaCliff, GlebaCliffControls};
 use crate::tiles::gleba_catalog::GlebaTile;
 
@@ -172,13 +178,20 @@ impl Area {
     }
 }
 
-/// Mark every tile of `area` whose box of `half` around its centre an
-/// oriented cliff box meets. The cliff's AABB bounds the candidates; the
-/// exact test is `BoundingBox::collide`, touching included.
-fn mark_cliff_hits(area: &mut Area, cliffs: &[GlebaCliff], half: i32) {
+/// Whether `entity` blocks a planting cell its box reaches: it collides with
+/// the plants a tower plants (both fruits carry one mask), and is not itself
+/// a plant, which the tower harvests.
+#[must_use]
+pub fn blocks_cells(entity: GlebaEntity) -> bool {
+    !entity.is_plant() && entity.layers() & GlebaEntity::YumakoTree.layers() != 0
+}
+
+/// Mark every tile of `area` whose box of `half` around its centre one of
+/// the oriented `boxes` meets. A box's AABB bounds the candidates; the exact
+/// test is `BoundingBox::collide`, touching included.
+fn mark_hits(area: &mut Area, boxes: impl Iterator<Item = (FixedBox, RotationWord)>, half: i32) {
     let half = i64::from(half);
-    for c in cliffs {
-        let (b, rot) = c.oriented();
+    for (b, rot) in boxes {
         let a = get_aabb(&b, rot);
         // A tile's box is [256 t + 128 - half, 256 t + 128 + half].
         let lo = |edge: i32| (i64::from(edge) - 128 - half).div_euclid(256);
@@ -195,15 +208,17 @@ fn mark_cliff_hits(area: &mut Area, cliffs: &[GlebaCliff], half: i32) {
 }
 
 /// The towers of the window `x0, y0, width, height` (tiles), on `tiles` and
-/// among `cliffs`.
+/// among the entities `placed` and the `cliffs`.
 ///
-/// `tiles` must cover the window and [`REACH_TILES`] around it, and `cliffs`
-/// every cliff whose box can reach that far (a cliff's box reaches 3.5
-/// tiles from its position). A tile `tiles` does not know is neither soil
-/// nor land.
+/// `tiles` must cover the window and [`REACH_TILES`] around it, and `placed`
+/// and `cliffs` everything whose box can reach that far (a cliff's box
+/// reaches 3.5 tiles from its position). Only the cells read `placed`: the
+/// module header says why none of it can stop a tower standing. A tile
+/// `tiles` does not know is neither soil nor land.
 #[must_use]
 pub fn tower_grid(
     tiles: GlebaTiles<'_>,
+    placed: &[GlebaPlaced],
     cliffs: &[GlebaCliff],
     (x0, y0): (i64, i64),
     (width, height): (i64, i64),
@@ -228,9 +243,19 @@ pub fn tower_grid(
         }
     }
 
-    // Cells: all 9 tiles soil, and the growth square free of cliffs.
+    // Cells: all 9 tiles soil, and the growth square free of whatever blocks.
     let mut blocked = Area::new(cx0, cy0, cw, ch);
-    mark_cliff_hits(&mut blocked, cliffs, GROWTH_HALF);
+    mark_hits(
+        &mut blocked,
+        cliffs.iter().map(GlebaCliff::oriented),
+        GROWTH_HALF,
+    );
+    #[allow(clippy::cast_possible_truncation)]
+    let obstacles = placed
+        .iter()
+        .filter(|p| blocks_cells(p.entity))
+        .map(|p| (p.bounds.map(|v| v as i32), NO_ROTATION));
+    mark_hits(&mut blocked, obstacles, GROWTH_HALF);
     let mut cell_soil = [Area::new(cx0, cy0, cw, ch), Area::new(cx0, cy0, cw, ch)];
     let mut cell_plants = [Area::new(cx0, cy0, cw, ch), Area::new(cx0, cy0, cw, ch)];
     for f in 0..2 {
@@ -245,7 +270,11 @@ pub fn tower_grid(
 
     // Where a tower stands: nine land tiles, and no cliff on its box.
     let mut on_cliff = Area::new(x0, y0, width, height);
-    mark_cliff_hits(&mut on_cliff, cliffs, TOWER_HALF);
+    mark_hits(
+        &mut on_cliff,
+        cliffs.iter().map(GlebaCliff::oriented),
+        TOWER_HALF,
+    );
     let land = |tx: i64, ty: i64| tiles(tx, ty).is_some_and(|t| tile_layers(t) & TOWER_LAYERS == 0);
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -297,10 +326,10 @@ pub fn tower_grid(
 /// real surface keeps there.
 ///
 /// Every entity is placed, because stone and an earlier chunk's plants, nests
-/// and stromatolites each remove cliffs. Only the cliffs are scored; the
-/// module header says why no other entity can block a tower. `keep_inputs`
-/// keeps the correction's inputs for the entity pass, which is faster but
-/// holds memory per chunk; the caller decides by window size.
+/// and stromatolites each remove cliffs, and [`tower_grid`] decides which of
+/// them block a cell. `keep_inputs` keeps the correction's inputs for the
+/// entity pass, which is faster but holds memory per chunk; the caller
+/// decides by window size.
 #[must_use]
 pub fn surface_tower_grid(
     stack: &GlebaStack,
@@ -337,9 +366,9 @@ pub fn surface_tower_grid(
             .then(|| tiles[((ty - oy) * aw + (tx - ox)) as usize])
     };
     let queued = queued_gleba_cliffs(stack, seed0, controls, &at, cx, cy);
-    let (_, cliffs) =
+    let (placed, cliffs) =
         place_chunks_with_cliffs(stack, &at, kept.as_ref(), &columns(cx, cy), &queued);
-    tower_grid(&at, &cliffs, (x0, y0), (width, height))
+    tower_grid(&at, &placed, &cliffs, (x0, y0), (width, height))
 }
 
 #[cfg(test)]
@@ -368,7 +397,7 @@ mod tests {
     }
 
     fn one(tiles: GlebaTiles<'_>, cliffs: &[GlebaCliff], tx: i64, ty: i64) -> TowerGrid {
-        tower_grid(tiles, cliffs, (tx, ty), (1, 1))
+        tower_grid(tiles, &[], cliffs, (tx, ty), (1, 1))
     }
 
     /// All-soil ground plants every cell but the tower's own: 48, and only
@@ -400,7 +429,7 @@ mod tests {
     fn the_cells_anchor_on_the_tower_tile() {
         let soil = rect(2, -1, 4, 1, T::NaturalYumakoSoil);
         let s = surface(T::MidlandYellowCrust, &soil);
-        let g = tower_grid(&s, &[], (-1, 0), (3, 1));
+        let g = tower_grid(&s, &[], &[], (-1, 0), (3, 1));
         assert_eq!(g.score[0], vec![0, 1, 0]);
     }
 
@@ -424,7 +453,7 @@ mod tests {
         for water in [T::WetlandYumako, T::GlebaDeepLake] {
             let painted = [(1, 1, water)];
             let s = surface(T::NaturalYumakoSoil, &painted);
-            let g = tower_grid(&s, &[], (0, 0), (3, 3));
+            let g = tower_grid(&s, &[], &[], (0, 0), (3, 3));
             // Towers at (0..=2, 0..=2) all cover (1, 1).
             assert!(g.stand.iter().all(|s| !s), "{water:?}");
             assert!(g.score[0].iter().all(|&v| v == 0));
@@ -468,7 +497,7 @@ mod tests {
             let (b, rot) = cliff.oriented();
             let aabb = get_aabb(&b, rot);
             let mut area = Area::new(-6, -6, 16, 16);
-            mark_cliff_hits(&mut area, &[cliff], GROWTH_HALF);
+            mark_hits(&mut area, [cliff.oriented()].into_iter(), GROWTH_HALF);
             let mut hit = 0;
             for ty in -6..10 {
                 for tx in -6..10 {
@@ -500,7 +529,7 @@ mod tests {
             orientation: 1,
         };
         let mut area = Area::new(0, 1, 1, 1);
-        mark_cliff_hits(&mut area, &[cliff], GROWTH_HALF);
+        mark_hits(&mut area, [cliff.oriented()].into_iter(), GROWTH_HALF);
         assert!(area.get(0, 1), "the square's corner is reached");
         assert!((0.90625f64).hypot(0.90625) > 0.95, "a circle would not be");
     }
