@@ -279,7 +279,7 @@ fn field_counts(f: &Json) -> Vec<(String, usize, usize)> {
 /// where the scrap group must still spend its draws.
 #[test]
 fn fulgora_entities_match_the_real_surface() {
-    for (path, count) in [(DEFAULT, 945), (MOVED, 1_451), (NO_SCRAP, 196)] {
+    for (path, count) in [(DEFAULT, 945), (MOVED, 366), (NO_SCRAP, 196)] {
         let f = load_captured_at(path, VERSION);
         assert_eq!(
             misses(&f, window_of(&f), CliffApply::GAME),
@@ -351,7 +351,7 @@ fn fulgora_entity_fields_match_the_game() {
         ),
         (
             MOVED,
-            [471, 471, 471, 471, 471, 471, 471, 471, 471, 470, 450, 471],
+            [471, 471, 471, 471, 471, 471, 471, 471, 471, 470, 464, 471],
             [33, 7, 16, 53, 83, 129, 190, 325, 385, 71, 32, 375],
         ),
     ] {

@@ -15,7 +15,8 @@ const REPO = join(import.meta.dirname, "..", "..", "..");
 const WINDOWS = {
   // Every prototype and the cliffs, two vaults included.
   default: { x0: -192, y0: -32, side: 256, fields: true },
-  moved: { x0: -1312, y0: -1472, side: 256, fields: true },
+  // Holds vault tiles whose scrap richness is below 1, and so no scrap.
+  moved: { x0: -1600, y0: -896, side: 256, fields: true },
   "no-scrap": { x0: -256, y0: 288, side: 128, fields: false },
 } as const;
 

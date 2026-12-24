@@ -143,8 +143,8 @@ function differing(a: ArrayLike<number>, b: ArrayLike<number>): number {
 
 /** Pixels wrong per view in the 256 window: at High, and at Fast. */
 const FROZEN: Record<keyof typeof ARMS, Record<"resources" | "all", [number, number]>> = {
-  default: { resources: [0, -1], all: [0, -1] },
-  moved: { resources: [0, -1], all: [0, -1] },
+  default: { resources: [0, 79], all: [0, 109] },
+  moved: { resources: [0, 16], all: [0, 32] },
 };
 
 describe("Fulgora's entities against a real surface", () => {
@@ -159,16 +159,13 @@ describe("Fulgora's entities against a real surface", () => {
     it(`draws the ${name} capture's entities where the game put them`, async () => {
       const f = ARMS[name];
       const terrain = await render(f, "terrain");
-      const wrong: Record<string, number[]> = {};
       for (const view of ["resources", "all"] as const) {
         const want = expectedFrom(f, terrain, view);
-        // Non-vacuity: the entities cover hundreds of pixels or thousands.
-        expect(differing(terrain, want), view).toBeGreaterThan(view === "all" ? 3_000 : 400);
-        wrong[view] = [];
+        // Non-vacuity: 188 scrap in the moved window, 400 or more in the default one.
+        expect(differing(terrain, want), view).toBeGreaterThan(view === "all" ? 1_500 : 150);
         for (const [i, accuracy] of (["high", "fast"] as const).entries()) {
           const ours = await render(f, view, { accuracy });
           const d = differing(want, ours);
-          wrong[view].push(d);
           withDiffArtifacts(
             {
               spec: "wasmFulgoraEntityParity",
@@ -177,8 +174,7 @@ describe("Fulgora's entities against a real surface", () => {
               ours: { width: SIDE, height: SIDE, rgba: ours },
             },
             () => {
-              if (process.env.SCRATCH) console.log(name, view, accuracy, d);
-              else expect(d, `${name} ${view} ${accuracy}`).toBe(FROZEN[name][view][i]);
+              expect(d, `${name} ${view} ${accuracy}`).toBe(FROZEN[name][view][i]);
             },
           );
         }

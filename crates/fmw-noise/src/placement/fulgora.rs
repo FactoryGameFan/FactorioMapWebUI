@@ -36,9 +36,11 @@
 //! - No tile blocks a cliff: `cliff-fulgora` may stand in the oil ocean.
 //! - **Small fulgurites are not modelled.** A fulgurite's `created_effect`
 //!   rolls twelve of them at 0.15 each from a generator the preview cannot
-//!   know. No preview can say which stand. They block other fulgurites: every
-//!   miss of the 1024 x 1024 captures is a fulgurite within 4 tiles of another
-//!   (1 missing and 9 extra of 99, then 0 and 8 of 76).
+//!   know. No preview can say which stand, and they are not drawn. They block
+//!   other fulgurites and now and then a rock, which is nearly every miss of the
+//!   four 1024 x 1024 captures: 7 fulgurites missing and 35 extra, with 2 and 3
+//!   rocks. The other 5 missing and 4 extra are cliffs, at three places of the
+//!   check seed (`docs/noise/entity-generation-NOTES.md`).
 
 use super::generate::{
     generate_chunk, Autoplacer, ChunkInputs, MapGenBox, Positioning, Queued, FIXED_ONE,

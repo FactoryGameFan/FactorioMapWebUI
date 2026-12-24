@@ -23,7 +23,7 @@
 //! legitimate; a field that read a neighbour would need the cache back.
 
 use crate::at::At;
-use crate::eval::math::{clamp, slider_to_linear};
+use crate::eval::math::{clamp, f32r, slider_to_linear};
 use crate::expressions::starting_spot_at_angle::{starting_spot_at_angle, AngleTrig, StartingSpot};
 use crate::multioctave_noise::{MultioctaveParams, Prepared};
 use crate::poison;
@@ -95,6 +95,9 @@ pub struct FulgoraShared {
     /// denominator of every input scale below, so an un-narrowed grid would
     /// push a small error into every noise field at once.
     pub grid: f64,
+    /// `fulgora_grid / 2`, the offset that puts spawn in the middle of a cell.
+    /// Halving an f32 is exact, so it needs no rounding.
+    half_grid: f64,
     wobble_influence: Prepared,
     wobble_x: Prepared,
     wobble_y: Prepared,
@@ -149,12 +152,17 @@ impl FulgoraShared {
         // fields differ ONLY in their string seed1, so they are independent
         // noise at identical parameters - the x/y asymmetry comes from the seed
         // and nothing else.
+        //
+        // The game folds each scale one f32 step at a time, literals narrowed
+        // first (#535). At the default grid of 175 the f64 forms give the same
+        // numbers, which is how they stayed here: `128 / grid / 20` in f64 is
+        // wrong at frequency 1/4 and 6, and `grid / 1.8` below at 1/3 and 2.
         let wobble_influence = MultioctaveParams {
             seed0,
             seed1: 1,
             octaves: 3.0,
             persistence: 0.5,
-            input_scale: 128.0 / grid / 20.0,
+            input_scale: f32r(f32r(128.0 / grid) / 20.0),
             output_scale: 3.0,
         };
         let wobble_common = |seed1: u32| MultioctaveParams {
@@ -163,11 +171,12 @@ impl FulgoraShared {
             octaves: 4.0,
             persistence: 0.7,
             input_scale: 5.0 / grid,
-            output_scale: grid * 0.07,
+            output_scale: f32r(grid * f32r(0.07)),
         };
 
         Self {
             grid,
+            half_grid: grid / 2.0,
             wobble_influence: Prepared::new(&wobble_influence),
             wobble_x: Prepared::new(&wobble_common(SEED1_WOBBLE_X)),
             wobble_y: Prepared::new(&wobble_common(SEED1_WOBBLE_Y)),
@@ -177,18 +186,18 @@ impl FulgoraShared {
             // strength.
             starting_wide: StartingSpot {
                 trig: starting_trig,
-                distance: f64::from((grid / 30.0) as f32),
-                radius: f64::from((grid / 1.8) as f32),
+                distance: f32r(grid / 30.0),
+                radius: f32r(grid / f32r(1.8)),
             },
             starting_tight: StartingSpot {
                 trig: starting_trig,
                 distance: 1.0,
-                radius: f64::from((grid / 4.0) as f32),
+                radius: f32r(grid / 4.0),
             },
             starting_vault: StartingSpot {
                 trig: vault_trig,
-                distance: f64::from((grid / 1.8) as f32),
-                radius: f64::from((grid / 1.8) as f32),
+                distance: f32r(grid / f32r(1.8)),
+                radius: f32r(grid / f32r(1.8)),
             },
         }
     }
@@ -233,15 +242,20 @@ impl FulgoraShared {
         // of exactly 0** after, and it is what takes `wx`, `wy`,
         // `fulgora_basis`, `fulgora_pyramids` and `fulgora_pyramids_banding` to
         // 101/101 as well. See #273.
-        let wobble_mask = clamp(wobble_influence + f64::from(0.6f32), 0.0, 1.0);
+        let wobble_mask = clamp(f32r(wobble_influence + f64::from(0.6f32)), 0.0, 1.0);
 
         // Offset the grid by half a cell so spawn sits in the MIDDLE of a cell
         // rather than on a corner where four islands meet.
-        let ox = x + self.grid / 2.0;
-        let oy = y + self.grid / 2.0;
+        //
+        // Every step here is one f32 operation (#535). `x + grid / 2` can need more
+        // than 24 bits whenever the grid is not a whole number, which is 9 of the
+        // app's 12 frequency notches, so an f64 sum hands `wx` bits the game has
+        // already dropped.
+        let ox = f32r(x + self.half_grid);
+        let oy = f32r(y + self.half_grid);
 
-        let wx = ox + wobble_x * wobble_mask;
-        let wy = oy + wobble_y * wobble_mask;
+        let wx = f32r(ox + f32r(wobble_x * wobble_mask));
+        let wy = f32r(oy + f32r(wobble_y * wobble_mask));
 
         let wide = starting_spot_at_angle(&self.starting_wide, x, y, wobble_x, wobble_y);
         let tight =

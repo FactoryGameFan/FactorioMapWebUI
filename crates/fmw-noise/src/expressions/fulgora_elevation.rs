@@ -24,7 +24,7 @@
 
 use crate::at::At;
 use crate::eval::math::slider_rescale;
-use crate::eval::math::{lerp_f32, max2, min2};
+use crate::eval::math::{f32r, lerp_f32, max2, min2};
 use crate::expressions::fulgora_cells::CellFields;
 use crate::expressions::fulgora_shared::{FulgoraCtx, SharedFields};
 use crate::multioctave_noise::MultioctaveParams;
@@ -108,7 +108,7 @@ impl FulgoraElevation {
                 seed1: SEED1_BASIS,
                 octaves: 6.0,
                 persistence: 0.5,
-                input_scale: 128.0 / grid / 7.5,
+                input_scale: f32r(f32r(128.0 / grid) / 7.5),
                 output_scale: 0.5,
             }),
             basis_oil: Prepared::new(&MultioctaveParams {

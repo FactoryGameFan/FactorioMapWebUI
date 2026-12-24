@@ -2819,6 +2819,76 @@ the radius-6 and rows captures (5 and 10, where the walk gives 0). Two plants di
 the old tie order (there are no ties), and visiting the walk's neighbours
 y outer instead of x outer (these captures cannot tell the two apart).
 
+**With the islands frequency slider moved (#535).** Until 2026-12-24 every
+Fulgora fixture held that slider at 1. There `fulgora_grid` is a whole 175, and
+the shared layer's f64 arithmetic gave the game's numbers at almost every
+position. The game rounds to f32 at each step, and away from 1 it showed. Misses
+against 2.1.28 over the app's 12 notches (4,800 positions a field, size at 1):
+
+| field | f64 steps | f32 steps |
+| --- | ---: | ---: |
+| `fulgora_wobble_influence` | 770 | 0 |
+| `fulgora_wobble_mask` | 124 | 0 |
+| `fulgora_wx` | 591 | 0 |
+| `fulgora_wy` | 607 | 0 |
+| `fulgora_basis` | 1,196 | 0 |
+
+The two starting cones missed once each and now miss nowhere.
+`reproduces_the_fulgora_shared_layer_at_every_island_frequency` holds all eleven
+fields at 400 of 400 per frequency. At the default slider no pixel moved. In
+a 1024 x 1024 `all` render at another notch, 0 to 24 pixels did. The game's
+real map agreed with the new render at all 133 moved pixels: 132 by `get_tile`,
+and one where the new render draws the scrap entity the game placed there.
+52 of the 152 Fulgora tier-2 folds were re-recorded, 24 at the default sliders:
+they fold raw f64 bits, and the old values held bits below f32. No tier-1 count
+and no tier-3 row moved.
+
+### Fulgora: the entities a real surface has (#400, 2026-12-24)
+
+At one tile per pixel `all` and `resources` place Fulgora's entities with the
+game's own generator and apply step (`placement/fulgora.rs`): `resources` draws
+scrap, `all` draws scrap, ruins, attractors, fulgurites, rocks and cliffs. The
+rules and the replay by position are in `docs/noise/entity-generation-NOTES.md`,
+"Fulgora". Other zooms, `terrain`, `landmask` and the scrap footprint are
+unchanged, so a zoomed-out `all` still draws scrap alone, from the salted roll.
+
+**Pixels wrong** over 1024 x 1024 tiles, against our terrain with the game's
+entities painted on it, on the app's 15 worker tiles. "Before" is `main` with
+the sliders the app sent, which left scrap's out:
+
+| capture | view | before | High | Fast |
+| --- | --- | ---: | ---: | ---: |
+| default | `resources` | 3,993 | 0 | 347 |
+| default | `all` | 67,388 | 82 | 2,232 |
+| moved | `resources` | 7,044 | 0 | 466 |
+| moved | `all` | 71,869 | 60 | 1,452 |
+| seed 314159265, default | `resources` | 5,428 | 0 | 547 |
+| seed 314159265, default | `all` | 70,445 | 115 | 2,056 |
+| seed 314159265, `sliders` | `resources` | 7,460 | 0 | 568 |
+| seed 314159265, `sliders` | `all` | 70,914 | 103 | 2,404 |
+
+**Paint rules**, read off the game's preview PNG of this map: `map_color` is
+blended by its alpha (64 for a fulgurite, 128 for the ruins and vault, 255 for
+the rest) and rounded down; cliffs lie under everything; an earlier group lies
+on top. The PNG draws scrap as a 2 x 2 checkerboard (`map_grid`); we draw it
+solid, as we do every ore.
+
+**The scrap sliders reach the preview now.** The panel never sent them, so the
+picture did not follow them. It sends them, and the `fulgora_cliff` pair.
+
+**Cost**, total worker time for the app's 15 tiles at 1024 x 1024, in turn
+with `main`'s engine in Node: High 6.92 to 7.19 s for `all` and 6.92 to 7.19 s
+for `resources` (4% more); Fast 6.95 to 3.42 s and 7.01 to 3.48 s, since Fast
+drops the ring and the correction margin. `terrain` and `landmask` do not move.
+
+**Graded by** `test/wasmFulgoraEntityParity.spec.ts` (0 pixels at High in two
+256-tile windows; the tiled render stitches) and
+`crates/fmw-noise/src/fixtures/fulgora_entities.rs`.
+
+**The richness slider is not sent.** Scrap needs a richness of at least 1, and
+the engine takes the slider as 1. A low setting could remove scrap at the thin
+edge of a patch that we still draw. Not measured.
+
 ### Aquilo (#454)
 
 Aquilo is the fourth planet to render through the engine. It was ported
@@ -3798,7 +3868,7 @@ declares `params_bytes`, then a per-planet block follows:
 | -------- | ----- | ------- |
 | Aquilo   | 128   | 192     |
 | Gleba    | 88    | 152     |
-| Fulgora  | 64    | 128     |
+| Fulgora  | 80    | 144     |
 | Nauvis   | 536   | 600     |
 | Vulcanus | 312   | 376     |
 
@@ -3824,8 +3894,8 @@ grep -n '_BYTES' crates/fmw-wasm/src/abi.rs src/noise/wasm/request.ts \
 
 **A planet block can grow with NO version bump, and that is the split working.**
 Vulcanus's has grown twice (248 -> 280 for the cliff view, 280 -> 312 for the
-overlays), Fulgora's once (#363, 48 -> 64, for `control:scrap:frequency` and
-`:size`), and Nauvis's eight times (64 -> 96 -> 144 -> 160 -> 232 -> 376 -> 512
+overlays), Fulgora's twice (#363, 48 -> 64, for `control:scrap:frequency` and
+`:size`; #400, 64 -> 80, for the two `fulgora_cliff` sliders), and Nauvis's eight times (64 -> 96 -> 144 -> 160 -> 232 -> 376 -> 512
 -> 520 -> 536, #339 appending the spawn list and then the starting-area radius,
 the enemy field's `20 / radius` term, and #486 the elevation and the override
 bits).
@@ -3942,7 +4012,8 @@ the control is hidden.
 
 **Only the real-surface entity paths read it**: Gleba's `trees`, `resources`,
 `cliffs`, `enemies` and `all`, Aquilo's `resources`, `rocks` and `all`,
-Vulcanus's `resources`, `cliffs`, `rocks` and `all` (#22), and
+Vulcanus's `resources`, `cliffs`, `rocks` and `all` (#22), Fulgora's
+`resources` and `all` (#400), and
 Nauvis's `trees`, `cliffs`, `resources`, `rocks`, `enemies` and `all` (#16 slices 1 to 4), at one tile per pixel (`RealSurfaceReach` in `crates/fmw-wasm/src/render.rs`).
 Terrain and every other view draw the same pixels at either setting; the
 parity specs check terrain is byte-identical.
@@ -3980,8 +4051,9 @@ still 10, 3 and 7 pixels:
 | Nauvis `resources`, oil arm    |       7 |       0 |
 | Nauvis `all`, oil arm          |   1,075 |       0 |
 
-Vulcanus's are counted on the app's own 15 worker tiles, seams included, so they
-are in "Vulcanus: the entities a real surface has" above and not in this table.
+Vulcanus's and Fulgora's are counted on the app's own 15 worker tiles, seams
+included, so they are in "Vulcanus: the entities a real surface has" and
+"Fulgora: the entities a real surface has" above and not in this table.
 
 And the seams: cut into the app's tiles, a Fast render no longer stitches to
 the whole Fast render. Gleba's sixteen 256-pixel tiles differ from it at

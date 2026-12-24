@@ -3103,6 +3103,93 @@ fn reproduces_the_fulgora_shared_layer_at_every_captured_position() {
     }
 }
 
+/// The shared layer and `fulgora_basis` with the islands frequency slider moved
+/// (#535).
+///
+/// Every other Fulgora fixture holds the slider at 1, where the grid is a whole
+/// 175 and arithmetic in f64 gives the game's numbers by luck. The game rounds
+/// to f32 at each step. In f64, `fulgora_wx` missed at 591 of these 4,800 notch
+/// positions, and `fulgora_wobble_influence` at 383 of 400 for frequency 1/4.
+///
+/// The last case, 2.76, is not a notch. It is here because no notch can show an
+/// f64 `fulgora_grid * 0.07`, and an imported exchange string can hold it.
+#[test]
+fn reproduces_the_fulgora_shared_layer_at_every_island_frequency() {
+    let fixture = load_captured_at(
+        "test/fixtures/oracle-fulgora-island-sliders.seed123456.json",
+        "2.1.28",
+    );
+    let positions = fixture_positions(&fixture, "positions");
+    assert_eq!(positions.len(), 400, "a regen cannot empty the loop");
+    assert_eq!(count_off_grid(&positions), 0, "off-grid positions");
+    let seed0 = fixture.get("seed0").as_f64() as u32;
+    let cases = fixture.get("cases").as_array();
+    assert_eq!(cases.len(), 13, "twelve notches and 2.76");
+
+    let mut whole_grids = 0;
+    for case in cases {
+        let mut ctx = FulgoraCtx::new(seed0);
+        ctx.islands_frequency = case.get("frequency").as_f64();
+        let label = format!("frequency {}", ctx.islands_frequency);
+        let shared = FulgoraShared::with_host_trig(&ctx);
+        assert_eq!(shared.grid, case.get("grid").as_f64(), "{label} grid");
+        whole_grids += usize::from(shared.grid.fract() == 0.0);
+        let mut cells = FulgoraCells::new(&ctx, shared.grid);
+        let elevation = FulgoraElevation::new(&ctx, shared.grid);
+
+        let mut got: [Vec<f64>; 11] = Default::default();
+        for &(x, y) in &positions {
+            let s = shared.eval(x, y);
+            let c = cells.eval(&s);
+            let e = elevation.eval(x, y, &s, &c);
+            for (column, v) in got.iter_mut().zip([
+                s.wobble_influence,
+                s.wobble_mask,
+                s.wobble_x,
+                s.wobble_y,
+                s.ox,
+                s.oy,
+                s.wx,
+                s.wy,
+                s.starting_cone,
+                s.starting_vault_cone,
+                e.basis,
+            ]) {
+                column.push(v);
+            }
+        }
+        for (key, column) in [
+            "fulgora_wobble_influence",
+            "fulgora_wobble_mask",
+            "fulgora_wobble_x",
+            "fulgora_wobble_y",
+            "fulgora_ox",
+            "fulgora_oy",
+            "fulgora_wx",
+            "fulgora_wy",
+            "fulgora_starting_cone",
+            "fulgora_starting_vault_cone",
+            "fulgora_basis",
+        ]
+        .iter()
+        .zip(&got)
+        {
+            // The score below narrows first, so it cannot see spare f64 bits.
+            assert!(
+                column.iter().all(|&v| v == f64::from(v as f32)),
+                "{label}: {key} holds a value no f32 can"
+            );
+            assert_eq!(
+                score_fulgora(column, case.get("fields").get(key).as_array(), key),
+                400,
+                "{label}: {key} exact f32 matches out of 400"
+            );
+        }
+    }
+    // The slider notches whose grid is whole hide the coordinate offset.
+    assert_eq!(whole_grids, 3, "frequencies 1/6, 1 and 6");
+}
+
 /// The Voronoi layer and the island classification.
 ///
 /// `fulgora_cells` is exact at 101/101 and that is not luck: `cell_id` is a

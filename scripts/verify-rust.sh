@@ -130,6 +130,8 @@ POISONED_TESTS=(
   fixtures::reproduces_every_game_captured_seed_variable
   fixtures::reproduces_the_games_slider_rescale_at_all_seven_probe_points
   fixtures::reproduces_the_fulgora_shared_layer_at_every_captured_position
+  # The same layer with the islands frequency slider moved (#535).
+  fixtures::reproduces_the_fulgora_shared_layer_at_every_island_frequency
   fixtures::reproduces_the_fulgora_cell_classification_at_every_captured_position
   fixtures::reproduces_the_fulgora_elevation_chain_at_every_captured_position
   fixtures::reproduces_the_games_starting_spot_at_angle_at_every_case
@@ -207,6 +209,12 @@ POISONED_TESTS=(
   # one (64,969 and 65,150 of 65,536 wrong under poison, measured).
   fixtures::fulgora_real_surface::fulgora_raw_tiles_against_the_real_surface
   fixtures::fulgora_real_surface::fulgora_corrected_tiles_against_the_real_surface
+  # Fulgora's scrap, ruins, rocks and cliffs (#400): the fields read the
+  # poisoned noise primitives, and the replay reaches the generator's roll.
+  # Watched going red under `--features poison`: every field short of its
+  # 468, and the replay with 2,223 fulgurites too many.
+  fixtures::fulgora_entities::fulgora_entity_fields_match_the_game
+  fixtures::fulgora_entities::fulgora_entities_match_the_real_surface
   # Gleba's stone and stromatolites (#454, slice 3): the resource fields carry
   # `poison::f64_result` on the iron probability and the stone richness, and
   # the real-surface replay reaches the generator's `poison::bool_result` roll.
