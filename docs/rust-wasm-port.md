@@ -1573,11 +1573,13 @@ below:
 - A cell is blocked when something that collides with plants overlaps the
   square of half-width 0.95 tile (`growth_area_radius`, held as 243/256)
   around the cell's centre. Straight cliffs block by their box, and the 16
-  corner orientations by the rotated rectangle (`cliffs::collision`). Of
-  what a real surface places, only cliffs can: stromatolites and both nests
-  collide with `ground_tile`, which every land tile carries, so they stand
-  only on wetland or lake and cannot meet a cell of 9 soil tiles. Stone does
-  not block, and wild plants do not either: the tower harvests them.
+  corner orientations by the rotated rectangle (`cliffs::collision`). An
+  entity blocks if it shares a collision layer with the plant
+  (`blocks_cells`). Stone carries only `resource`, so it does not block, and
+  wild plants do not either: the tower harvests them. Stromatolites and both
+  nests would block, but they collide with `ground_tile`, which every land
+  tile carries, so on an unedited surface they stand only on wetland or lake
+  and cannot meet a cell of 9 soil tiles. That leaves the cliffs.
 - A tower stands where its box (+-1.2, held as 307/256) covers 9 land tiles
   (its mask holds `water_tile`) and meets no cliff. Plants under it do not
   count; a player clears them.
@@ -1706,13 +1708,17 @@ arm and the unit tests see them; the natural arms have no such cliff. The
 fixture grades each cell against the game, not the score, so it cannot see
 the own-cell or anchor breaks, and the score gates do.
 
-**One gap: stone blocking stays green everywhere.** `tower_grid` takes no
-stone at all, so the rule holds by construction, and the research arenas
-showed stone does not block. But no gate can see the break: with stone
-added as an obstacle, the whole-window measurement still matches the game
-at every cell centre in all three natural arms. Stone never sits within
-reach of a 3 x 3 soil cell on these maps. A capture with a stone placed by
-script inside a planting cell would close it (#607).
+**Stone needed its own capture (#607).** That row was green everywhere
+because stone never sits within reach of a 3 x 3 soil cell on these maps, and
+because `tower_grid` took no stone, so no test could hand it any. Now
+`tower_grid` takes every entity the surface placed and `blocks_cells` decides
+which ones count, and `scripts/probes/gleba-tower-stone` puts stone by script
+in the planting cells of 12 real towers (2.1.28, and the same on 2.1.23). The
+game planted 100 of 100 cells with stone in or beside them, 25 of 25 left
+alone, and 0 of 75 holding a chest, a stromatolite or a small nest.
+`fixtures::gleba_towers::stone_in_a_planting_cell_does_not_block_it` grades
+the finder's cells against that, and making stone block turns it red.
+The other gates still cannot see that break.
 
 ### Nauvis: the terrain graded against a real surface (2026-11-26)
 

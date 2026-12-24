@@ -20,13 +20,14 @@ use crate::cliffs::catalog::CLIFF_ORIENTATION_NAMES;
 use crate::cliffs::standing::StandingCliff;
 use crate::expressions::gleba_stack::{GlebaCtx, GlebaStack};
 use crate::expressions::gleba_terrain::GlebaControls;
+use crate::placement::gleba::{collision_box, GlebaPlaced, GLEBA_ENTITIES};
 use crate::placement::gleba_cliffs::GlebaCliffControls;
 use crate::placement::gleba_towers::{
     surface_tower_grid, tower_grid, TowerGrid, CELL_TILES, TOWER_RADIUS_CELLS,
 };
 use crate::test_json::Json;
 use crate::tiles::gleba_catalog::GlebaTile;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const FIXTURE: &str = "test/fixtures/oracle-gleba-towers.json";
 
@@ -50,6 +51,43 @@ struct Tower {
     planted: Vec<bool>,
 }
 
+/// The natural soil tiles listed under `soil`, per fruit.
+#[allow(clippy::cast_possible_truncation)]
+fn soil(json: &Json) -> [BTreeSet<(i64, i64)>; 2] {
+    ["yumako", "jellynut"].map(|key| {
+        let mut out = BTreeSet::new();
+        for run in json.get("soil").get(key).as_array() {
+            let r = run.as_f64_array();
+            for x in r[1] as i64..=r[2] as i64 {
+                out.insert((x, r[0] as i64));
+            }
+        }
+        out
+    })
+}
+
+/// The cliffs listed under `cliffs`.
+#[allow(clippy::cast_possible_truncation)]
+fn cliffs(json: &Json) -> Vec<StandingCliff> {
+    json.get("cliffs")
+        .as_array()
+        .iter()
+        .map(|c| {
+            let c = c.as_array();
+            let name = c[2].as_str();
+            let orientation = CLIFF_ORIENTATION_NAMES
+                .iter()
+                .position(|n| *n == name)
+                .unwrap_or_else(|| panic!("unknown cliff orientation {name}"));
+            StandingCliff {
+                x: c[0].as_f64(),
+                y: c[1].as_f64(),
+                orientation: orientation as u8,
+            }
+        })
+        .collect()
+}
+
 #[allow(clippy::cast_possible_truncation)]
 fn arms() -> Vec<Arm> {
     let fixture = load_captured_at(FIXTURE, "2.1.23");
@@ -58,34 +96,6 @@ fn arms() -> Vec<Arm> {
         .as_array()
         .iter()
         .map(|a| {
-            let soil = |key: &str| -> BTreeSet<(i64, i64)> {
-                let mut out = BTreeSet::new();
-                for run in a.get("soil").get(key).as_array() {
-                    let r = run.as_f64_array();
-                    for x in r[1] as i64..=r[2] as i64 {
-                        out.insert((x, r[0] as i64));
-                    }
-                }
-                out
-            };
-            let cliffs = a
-                .get("cliffs")
-                .as_array()
-                .iter()
-                .map(|c| {
-                    let c = c.as_array();
-                    let name = c[2].as_str();
-                    let orientation = CLIFF_ORIENTATION_NAMES
-                        .iter()
-                        .position(|n| *n == name)
-                        .unwrap_or_else(|| panic!("unknown cliff orientation {name}"));
-                    StandingCliff {
-                        x: c[0].as_f64(),
-                        y: c[1].as_f64(),
-                        orientation: orientation as u8,
-                    }
-                })
-                .collect();
             let control = |k: &str| {
                 a.get("controls")
                     .get_opt("gleba_cliff")
@@ -98,8 +108,8 @@ fn arms() -> Vec<Arm> {
                     frequency: control("frequency"),
                     continuity: control("size"),
                 },
-                soil: [soil("yumako"), soil("jellynut")],
-                cliffs,
+                soil: soil(a),
+                cliffs: cliffs(a),
                 towers: a
                     .get("towers")
                     .as_array()
@@ -125,11 +135,11 @@ fn arms() -> Vec<Arm> {
 /// The game's ground as `tower_grid` reads it: each fruit's soil where the
 /// fixture lists it, and a land tile everywhere else, so only the cells are
 /// meaningful (the fixture holds no other tiles).
-fn ground(arm: &Arm) -> impl Fn(i64, i64) -> Option<GlebaTile> + '_ {
+fn ground(soil: &[BTreeSet<(i64, i64)>; 2]) -> impl Fn(i64, i64) -> Option<GlebaTile> + '_ {
     move |x, y| {
-        Some(if arm.soil[0].contains(&(x, y)) {
+        Some(if soil[0].contains(&(x, y)) {
             GlebaTile::NaturalYumakoSoil
-        } else if arm.soil[1].contains(&(x, y)) {
+        } else if soil[1].contains(&(x, y)) {
             GlebaTile::NaturalJellynutSoil
         } else {
             GlebaTile::LowlandCreamCauliflower
@@ -186,11 +196,12 @@ fn grade_towers(arm: &Arm, grid_at: impl Fn(&Tower) -> TowerGrid) -> [u32; 4] {
 fn the_rules_on_the_games_ground_plant_what_the_towers_planted() {
     let mut got = Vec::new();
     for arm in arms() {
-        let tiles = ground(&arm);
+        let tiles = ground(&arm.soil);
         let s = grade_towers(&arm, |t| {
             let r = CELL_TILES * TOWER_RADIUS_CELLS;
             tower_grid(
                 &tiles,
+                &[],
                 &arm.cliffs,
                 (t.x - r, t.y - r),
                 (2 * r + 1, 2 * r + 1),
@@ -214,6 +225,96 @@ const FROZEN_RULES: [(&str, usize, [u32; 4]); 4] = [
     ("placed", 13, [624, 624, 180, 78]),
 ];
 
+/// Real towers with stone, and things known to block, placed by script in
+/// their planting cells (#607, `scripts/probes/gleba-tower-stone`, 2.1.28).
+const STONE_FIXTURE: &str = "test/fixtures/oracle-gleba-tower-stone.json";
+
+/// Stone in a planting cell, or beside it, does not stop the tower planting
+/// it, and the things that do block still do. The finder's own cell rule gets
+/// every stone, stromatolite and nest the game had around the towers, and
+/// must plant exactly the cells the game planted.
+///
+/// No natural stone comes near a planting cell, so this is the only gate that
+/// sees "stone blocks cells". The chests are the capture's own control: the
+/// finder does not know player buildings, so their cells are checked for
+/// being unplanted in the game and not graded.
+#[test]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn stone_in_a_planting_cell_does_not_block_it() {
+    let fixture = load_captured_at(STONE_FIXTURE, "2.1.28");
+    let mut placed = Vec::new();
+    for o in fixture.get("objects").as_array() {
+        let o = o.as_array();
+        let name = o[0].as_str();
+        if name == "wooden-chest" {
+            continue;
+        }
+        let proto = GLEBA_ENTITIES
+            .iter()
+            .position(|e| e.game_name() == name)
+            .unwrap_or_else(|| panic!("unknown entity {name}"));
+        let (x, y) = (
+            (o[1].as_f64() * 256.0) as i64,
+            (o[2].as_f64() * 256.0) as i64,
+        );
+        let b = collision_box(proto);
+        placed.push(GlebaPlaced {
+            entity: GLEBA_ENTITIES[proto],
+            x,
+            y,
+            bounds: [x + b.left, y + b.top, x + b.right, y + b.bottom],
+        });
+    }
+    let (soil, cliffs) = (soil(&fixture), cliffs(&fixture));
+    let tiles = ground(&soil);
+    let r = CELL_TILES * TOWER_RADIUS_CELLS;
+    // Per case: [cells, planted by the game, planted by the finder].
+    let mut got: BTreeMap<&str, [u32; 3]> = BTreeMap::new();
+    for t in fixture.get("towers").as_array() {
+        let (x, y) = (t.get("x").as_f64() as i64, t.get("y").as_f64() as i64);
+        let f = usize::from(t.get("fruit").as_str() == "jellynut");
+        let side = 2 * r + 1;
+        let grid = tower_grid(&tiles, &placed, &cliffs, (x - r, y - r), (side, side));
+        for (k, game) in t.get("planted").as_str().chars().enumerate() {
+            let game = game == '1';
+            let (i, j) = (k as i64 % 7 - 3, k as i64 / 7 - 3);
+            if (i, j) == (0, 0) {
+                assert!(!game, "tower ({x}, {y}) planted its own cell");
+                continue;
+            }
+            let case = t
+                .get("cases")
+                .get_opt(&k.to_string())
+                .map_or("not a planting cell", Json::as_str);
+            let ours = grid.cell_plants[f][grid.index(x + CELL_TILES * i, y + CELL_TILES * j)];
+            if case != "chest" {
+                assert_eq!(ours, game, "{case}: tower ({x}, {y}) cell ({i}, {j})");
+            }
+            let n = got.entry(case).or_default();
+            n[0] += 1;
+            n[1] += u32::from(game);
+            n[2] += u32::from(ours);
+        }
+    }
+    let got: Vec<_> = got.into_iter().collect();
+    assert_eq!(got, FROZEN_STONE, "re-measure: these are frozen counts");
+}
+
+/// `(case, [cells, planted by the game, planted by the finder])`.
+const FROZEN_STONE: [(&str, [u32; 3]); 11] = [
+    ("chest", [25, 0, 25]),
+    ("nest", [25, 0, 0]),
+    ("not a planting cell", [328, 0, 0]),
+    ("stone-all", [25, 25, 25]),
+    ("stone-centre", [25, 25, 25]),
+    ("stone-corner", [25, 25, 25]),
+    ("stone-edge", [25, 25, 25]),
+    ("stromatolite", [25, 0, 0]),
+    ("stromatolite-clear", [24, 24, 24]),
+    ("stromatolite-graze", [24, 0, 0]),
+    ("untouched", [25, 25, 25]),
+];
+
 /// The engine's own surface over the whole window against the rules on the
 /// game's ground: every cell centre's all-soil and planting flags, per
 /// fruit, and how many soil cells a cliff blocks. Measured 2026-12-04: in the
@@ -226,9 +327,9 @@ const FROZEN_RULES: [(&str, usize, [u32; 4]); 4] = [
 #[ignore = "a measurement: the whole window is too slow for the gate"]
 fn gleba_towers_whole_window() {
     for arm in arms().into_iter().filter(|a| a.name != "placed") {
-        let tiles = ground(&arm);
+        let tiles = ground(&arm.soil);
         let (x0, side) = (-512 + 9, 1024 - 18);
-        let rule = tower_grid(&tiles, &arm.cliffs, (x0, x0), (side, side));
+        let rule = tower_grid(&tiles, &[], &arm.cliffs, (x0, x0), (side, side));
         let stack = GlebaStack::new(&GlebaCtx {
             seed0: arm.seed0,
             controls: GlebaControls::default(),
