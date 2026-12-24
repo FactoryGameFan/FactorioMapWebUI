@@ -12998,3 +12998,6 @@ mod nauvis_cliffs;
 
 // Gleba (#581): the agricultural-tower rules against real towers.
 mod gleba_towers;
+
+// Vulcanus (#22, #84): every autoplaced entity against a real surface.
+mod vulcanus_entities;

@@ -345,23 +345,24 @@ either is above 0 (`aquilo-NOTES.md`), so a single arbitration would place no
 huge icebergs. Separate groups place huge first, and big fills the gaps. That
 is how the game gets about 12% huge (22 of 190 on the real surface below).
 
-## 9. What this explains on the other planets (INFERRED, not yet tested)
+## 9. What this explains on the other planets (inferred 2026-10-31, all since confirmed)
+
+Both Vulcanus points below, and the ore group, are measured in "Vulcanus
+(2026-12-24)".
 
 - **Issue #22 item 1, huge rocks.** On Vulcanus and Nauvis, huge rocks never
   win a max-probability argmax, yet the game places 20-30% huge. Huge and big
   rocks have different `order` strings (`a[landscape]-c[rock]-a[huge]` and
   `-b[big]` on Vulcanus), so they are separate groups, as on Aquilo. That
-  explains the mixed population in principle. It has not been re-run on
-  those planets.
+  explains the mixed population.
 - **The Vulcanus geyser.** The geyser's `order` is `c`, the last group on
   Vulcanus, so its draws start after every earlier group's. A roll seeded with
   salt 0 that starts at the chunk's first draw cannot match it unless every
   earlier group used nothing. That is probably why such a roll placed only 0 to
   1 of the game's 44 geysers (`rust-wasm-port.md`, "Vulcanus"). The geyser goes
-  through this same function; it is not a separate path. Not tested.
+  through this same function; it is not a separate path.
 - **Vulcanus solid ores share `order` `"b"`**, so they form one group with
-  more than one prototype. Porting them needs the richness tie-break, which
-  `generate.rs` does not have (see below).
+  more than one prototype, which needs the richness tie-break.
 
 ## 10. Corrections to the 2.1.11 macOS notes
 
@@ -835,6 +836,56 @@ slice 4)" has the grades.
 - **A cascade reaches only cliffs that exist**, so it never trims a cliff of
   a later chunk.
 
+## Vulcanus (2026-12-24): twelve groups, crater rings, and demolishers
+
+Factorio 2.1.28 (build 88205), two real surfaces of 1024 by 1024 tiles at map
+seed 123456 (`scripts/probes/vulcanus-real-surface-entities`): `default`, the
+map a player gets, and `moved`, five controls changed and far from spawn. The
+port is `crates/fmw-noise/src/placement/vulcanus.rs`.
+
+**The groups, in stream order** (READ from the prototypes at runtime): crater
+rings; the five chimneys, one group each; huge rocks, cold and hot; big rocks,
+cold and hot; calcite, coal and tungsten; the flaming tree; the tree; the
+geyser. None names a `control`, so no slider drops a group.
+
+**What is the same as elsewhere:** columns chunk order, corrected tiles, one
+penalty batch per chunk at `(x + 8, y)`, and an ore needs a richness of at
+least 1 to exist.
+
+**What is Vulcanus's own:**
+
+- **Hot and cold rocks never compete.** Their tile lists split the ground.
+- **A crater ring is one queued entity that becomes up to eight cliffs.** Each
+  segment is kept on its own draw (0.9) from a stream seeded by the ring's
+  position, then only if its tilted box is clear. Fewer than three segments
+  and there is no ring. READ from `CliffCraterPlacer` at 2.1.23.
+- **Ores and geysers destroy crater segments** as they do cliffs, even though
+  segments are placed first.
+- **The ground under a rock depends on the ore's own penalty draw.** The four
+  hot tiles read `vulcanus_metal_tile`, which is tungsten's probability. With
+  the penalty taken as 1, 535 tiles at patch edges were wrong and a few rocks
+  with them.
+
+**The replay**, matched / missing / extra:
+
+| capture | no demolishers | a player's map |
+| --- | --- | --- |
+| default | 27,197 / 2 / 1 | 27,189 / 2 / 9 |
+| moved | 38,634 / 0 / 0 | 38,592 / 0 / 42 |
+
+- The default arm's 2 missing and 1 extra are one pair of cliffs at
+  (174, 338.5) and (174, 342.5), beside calcite. Not explained.
+- **Demolishers** are the rest. A surface has them as soon as it is generated,
+  and they crush rocks and trees. With `territory_settings` cleared the game
+  has every one of the extras. They are not modelled.
+- **Tree removal by ores** (`tree_removal_probability`) is in the data and not
+  in the port: switching it on changed nothing in either capture.
+
+**Each rule was switched off on its own** in one 128-tile window
+(`vulcanus_replay_controls`): no crater rings costs 4 missing and 6 extra
+entities, no crater removal 2 extra, and cliffs that do not block 11 missing
+and 19 extra.
+
 ## What `generate.rs` does not port, and why each is unreachable today
 
 - **`placement_density`.** The attempt count per tile. No entity prototype
@@ -845,8 +896,7 @@ slice 4)" has the grades.
   check it in `placement::gleba`'s `ChunkInputs::candidate`.
 
 The richness tie-break inside a group of more than one prototype is ported
-now (Gleba's stromatolites). Vulcanus's solid ores share `order` `"b"` and
-will use it too.
+now (Gleba's stromatolites and Vulcanus's three solid ores).
 
 Two smaller gaps in the Aquilo inputs:
 

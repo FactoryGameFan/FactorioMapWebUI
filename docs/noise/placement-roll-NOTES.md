@@ -269,8 +269,12 @@ re-read of the `+848..+964` grouping loop. Nobody should treat it as established
 > one shared stream, and apply-time collision lets big fill the gaps huge left.
 > On Aquilo (huge `a[rock]-a[huge]`, big `a[rock]-b[big]`) the real-surface
 > replay places the game's 22 huge and 168 big icebergs, every one at the
-> game's position. It has NOT been re-run on Vulcanus or
-> Nauvis rocks, so issue #22 item 1 is explained in principle only.
+> game's position.
+>
+> **Confirmed on Vulcanus 2026-12-24 (#22).** Run as separate groups on one
+> stream, huge first, every rock of both 2.1.28 captures is at the game's
+> position with the right prototype. At one tile per pixel the app now draws
+> that; see "Vulcanus (2026-12-24)" in `entity-generation-NOTES.md`.
 
 > **Partially promoted 2026-07-27.** The *global* alternative to this hypothesis is
 > now falsified outright by the enemy prototypes - see "Enemy bases: what Task 6
@@ -416,8 +420,11 @@ simplification and (1) is its consequence.
 > own unsalted stream, jitter included (`placement/generate.rs`). Its salts
 > `AQUILO_WELLS` and `AQUILO_ICEBERGS` are deleted. Window-independence holds
 > there for a different reason: the preview draws each entity only inside its
-> own chunk, so a pixel depends on one chunk's stream. Everything in this
-> section is still true for the other planets.
+> own chunk, so a pixel depends on one chunk's stream.
+>
+> **2026-12-24: nor does Vulcanus at one tile per pixel (#22).** There its
+> rocks, ores and geysers come from `placement/vulcanus.rs`. A zoomed-out
+> Vulcanus render still uses the salted roll.
 
 ### One stream per overlay, via a salt
 
@@ -672,7 +679,9 @@ hypothesis had before, and it comes from a file nobody had read for this purpose
 > box meets an entity already placed. The geyser, as the last group (`c`),
 > also starts its draws after every earlier group's. That is probably why a
 > salt-0 roll matched only 0 to 1 of 44 game geysers (`rust-wasm-port.md`).
-> Not tested on Vulcanus yet.
+>
+> **Confirmed 2026-12-24 (#22):** placed that way, all 78 and 314 geysers of
+> the two real-surface captures match, with none extra.
 
 It also fixes the geyser's place in the queue: `c` sorts after the three solid ores
 (`b`) and after the rocks (`a[landscape]-c[rock]-*`), so **the geyser is last of every
