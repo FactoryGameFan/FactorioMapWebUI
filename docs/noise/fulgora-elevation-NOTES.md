@@ -173,6 +173,10 @@ property of the primitive's parameter type, so every caller gets it. This change
 (175, 64), where truncation is a no-op, which is exactly why it went untested for
 so long. It changes results the moment the islands frequency slider leaves 1.
 
+The integer cannot wrap, because the game refuses a grid below 1 or above 65,535
+before it stores one (2.1.28, #535). 0.999 and 65,535.5 both stop the map with
+`VoronoiNoise::grid_size must be in [1, 65536] range`.
+
 ### Agreement with the game, per field
 
 | field | worst | note |
