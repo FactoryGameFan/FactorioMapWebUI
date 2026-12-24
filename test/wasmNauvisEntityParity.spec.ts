@@ -581,6 +581,9 @@ describe("the Nauvis ores against a real surface, tile by tile", () => {
         }
         const ours = await drawn(arm.levers, window, step);
         const got = { extra: 0, missing: 0, wrong: 0, same: 0 };
+        // A short capture would leave tiles ungraded.
+        expect(arm.rows).toHaveLength(window.height);
+        for (const row of arm.rows) expect(row).toHaveLength(window.width);
         arm.rows.forEach((row, y) => {
           row.split("").forEach((game, x) => {
             const mine = ours[y]![x]!;
