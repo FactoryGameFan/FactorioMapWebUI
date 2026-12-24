@@ -2951,20 +2951,14 @@ fn the_two_rejected_slider_to_linear_forms_score_worse_against_the_game() {
 // ---------------------------------------------------------------------------
 // Phase 3 - Fulgora's landmask chain (#223).
 //
-// ## Why these assert exact counts that are NOT 101 of 101
+// ## How these counts reached 101 of 101
 //
-// Every other tier-1 test in this file asserts a full exact-match count,
-// because its op is bit-exact against the game. Fulgora's elevation chain is
-// not, and the counts below are the measured truth rather than a target.
+// **Every field of the elevation chain is bit-exact, 101 of 101, since #535.**
+// Eight of them used to miss one to three positions each, because `rock`,
+// `dunes`, `natural` and `sprawl_pyramids` handed their consumers f64 bits the
+// game had already rounded away. The rest of this comment is how it got there.
 //
-// **Each one was measured against the TypeScript side by side, and all 21
-// agree exactly** - same exact-match count, same worst residual. So these
-// numbers describe the PORT's known distance from the game, which both
-// implementations share, and not anything this Rust port introduced. That
-// symmetry is the reason it is honest to freeze them here: a change to any of
-// them is a change to the port, and the test names the field.
-//
-// **#273 has landed, and these counts are its result.** The chain's literals
+// **#273 took the first eight fixes.** The chain's literals
 // were f64 where the game holds them at f32, and a further set of intermediates
 // were rounded once at the end rather than per operation. Eight fixes were
 // taken, each one accepted ONLY because its own field reached a full 101/101 at
@@ -2975,10 +2969,8 @@ fn the_two_rejected_slider_to_linear_forms_score_worse_against_the_game() {
 //
 // **Two counts went DOWN by one and that is recorded rather than hidden**:
 // `fulgora_pre_elevation` 44 -> 43 and `fulgora_tile_ruin_machinery` 95 -> 94.
-// Both are deep composites that are still inexact, so their inputs moving
-// closer to the game reshuffles which individual positions happen to round the
-// same way. That is expected churn in an unconverged chain, not a regression in
-// any op - every field feeding them improved or held.
+// Both were deep composites that were still inexact, so their inputs moving
+// closer to the game reshuffled which positions happened to round the same way.
 //
 // **What did NOT move is the tile argmax**: 4,915 of 5,057 before and after,
 // with the same 7 land/ocean and 11 shallow/deep misses. Those are
@@ -2987,14 +2979,11 @@ fn the_two_rejected_slider_to_linear_forms_score_worse_against_the_game() {
 // WORSE. This class of fix buys bit-exactness on named fields, not a better
 // picture; the image is dominated by the `mix_*` chain #273 could not reach.
 //
-// The remaining inexact fields are the `mix_*` chain and everything downstream
-// of the two starting cones. Their blocker is `starting_spot_at_angle`, which
-// evaluates in f64 and is shared with Vulcanus - narrowing it takes both cones
-// to 101/101 but regresses `vulcanus_starting_calcite`, so it is #279 and
-// belongs with #270 and #225.
+// The two starting cones followed when `starting_spot_at_angle` was narrowed
+// (#279), and #535 closed the `mix_*` chain.
 //
 // If you are here because one of these counts moved: read the number, do not
-// adjust it. Up is a finding worth taking; down is a regression.
+// adjust it. Every one is full, so any move is a regression.
 // ---------------------------------------------------------------------------
 
 use crate::expressions::fulgora_cells::FulgoraCells;
@@ -3288,16 +3277,16 @@ fn reproduces_the_fulgora_elevation_chain_at_every_captured_position() {
             f.vault_pyramids_and_start
         }),
         ("fulgora_moats", 101, &|f| f.moats),
-        ("fulgora_mix_pyramids", 100, &|f| f.mix_pyramids),
-        ("fulgora_mix_natural", 100, &|f| f.mix_natural),
-        ("fulgora_mix_moats", 98, &|f| f.mix_moats),
+        ("fulgora_mix_pyramids", 101, &|f| f.mix_pyramids),
+        ("fulgora_mix_natural", 101, &|f| f.mix_natural),
+        ("fulgora_mix_moats", 101, &|f| f.mix_moats),
         ("fulgora_vault_spots", 101, &|f| f.vault_spots),
-        ("fulgora_mix_spots", 99, &|f| f.mix_spots),
+        ("fulgora_mix_spots", 101, &|f| f.mix_spots),
         ("fulgora_oil_mask", 101, &|f| f.oil_mask),
-        ("fulgora_mix_oil", 99, &|f| f.mix_oil),
-        ("fulgora_sand_basins", 99, &|f| f.sand_basins),
-        ("fulgora_pre_elevation", 100, &|f| f.pre_elevation),
-        ("fulgora_elevation", 100, &|f| f.elevation),
+        ("fulgora_mix_oil", 101, &|f| f.mix_oil),
+        ("fulgora_sand_basins", 101, &|f| f.sand_basins),
+        ("fulgora_pre_elevation", 101, &|f| f.pre_elevation),
+        ("fulgora_elevation", 101, &|f| f.elevation),
     ] {
         let got: Vec<f64> = e.iter().map(select).collect();
         assert_eq!(
@@ -3305,6 +3294,92 @@ fn reproduces_the_fulgora_elevation_chain_at_every_captured_position() {
             want_exact,
             "{key} exact f32 matches out of 101"
         );
+    }
+}
+
+/// The elevation chain with both islands sliders moved (#535).
+///
+/// `rock`, `dunes`, `natural` and `sprawl_pyramids` used to keep f64 bits the
+/// game rounds away. Scored on their own, three of them hide it: each is one
+/// f32 operation, so narrowing the f64 answer gives the same number. Their
+/// consumers show it. Putting one old form back misses, of these 800:
+///
+/// | old form | where it shows | misses |
+/// | --- | --- | ---: |
+/// | `rock` | `fulgora_sprawl_pyramids` | 3 |
+/// | `dunes` | the `fulgoran-dunes` tile's score | 40 |
+/// | `natural` | itself | 187 |
+/// | `sprawl_pyramids` | `fulgora_mix_pyramids` | 49 |
+///
+/// `natural` needs the SIZE slider moved as well: at size 1 its product is
+/// exact in f32.
+#[test]
+fn reproduces_the_fulgora_elevation_chain_with_both_island_sliders_moved() {
+    use crate::expressions::fulgora_scrap::ScrapControls;
+    use crate::expressions::fulgora_stack::FulgoraStack;
+    use crate::tiles::fulgora_catalog::land_probabilities;
+
+    const FIELDS: [&str; 8] = [
+        "fulgora_rock",
+        "fulgora_dunes",
+        "fulgora_natural",
+        "fulgora_sprawl_pyramids",
+        "fulgora_mix_pyramids",
+        "fulgora_mix_natural",
+        "fulgora_elevation",
+        "tile:fulgoran-dunes:probability",
+    ];
+    let fixture = load_captured_at(
+        "test/fixtures/oracle-fulgora-elevation-sliders.seed123456.json",
+        "2.1.28",
+    );
+    let positions = fixture_positions(&fixture, "positions");
+    assert_eq!(positions.len(), 400, "a regen cannot empty the loop");
+    assert_eq!(count_off_grid(&positions), 0, "off-grid positions");
+    let cases = fixture.get("cases").as_array();
+    assert_eq!(
+        cases.len(),
+        2,
+        "frequency and size 1/6 and 4/3, then 2 and 1/6"
+    );
+
+    for case in cases {
+        let mut ctx = FulgoraCtx::new(fixture.get("seed0").as_f64() as u32);
+        ctx.islands_frequency = case.get("frequency").as_f64();
+        ctx.islands_size = case.get("size").as_f64();
+        assert!(ctx.islands_frequency != 1.0 && ctx.islands_size != 1.0);
+        let label = format!(
+            "frequency {} size {}",
+            ctx.islands_frequency, ctx.islands_size
+        );
+        let mut stack = FulgoraStack::with_host_trig(&ctx, &ScrapControls::default());
+
+        let mut got: [Vec<f64>; 8] = Default::default();
+        for &(x, y) in &positions {
+            let f = stack.eval(x, y);
+            let e = f.elevation;
+            // `[dust, dunes, sand, rock, ..]`, `LAND_ORDER`.
+            let dunes_score = land_probabilities(&f.cells, &e, &f.roads, &f.ruins)[1];
+            for (column, v) in got.iter_mut().zip([
+                e.rock,
+                e.dunes,
+                e.natural,
+                e.sprawl_pyramids,
+                e.mix_pyramids,
+                e.mix_natural,
+                e.elevation,
+                dunes_score,
+            ]) {
+                column.push(v);
+            }
+        }
+        for (key, column) in FIELDS.iter().zip(&got) {
+            assert_eq!(
+                score_fulgora(column, case.get("fields").get(key).as_array(), key),
+                400,
+                "{label}: {key} exact f32 matches out of 400"
+            );
+        }
     }
 }
 
@@ -3590,25 +3665,18 @@ fn reproduces_the_fulgora_ruins_layer_at_every_captured_position() {
         ("fulgora_tile_ruin_machinery", 101, &|f: &S| {
             f.ruins.tile_ruin_machinery
         }),
-        // 46 -> 75 with the per-step f32 rounding of `land_probabilities`
-        // (2026-11-25): the dust sum is five f32 operations the game rounds one
-        // by one.
-        ("fulgoran_dust_probability", 75, &|f: &S| {
+        // The four land scores were 75, 98, 96 and 100 until #535 rounded
+        // `rock`, `dunes` and `natural`, which they read.
+        ("fulgoran_dust_probability", 101, &|f: &S| {
             f.land_probabilities()[0]
         }),
-        ("fulgoran_dunes_probability", 98, &|f: &S| {
+        ("fulgoran_dunes_probability", 101, &|f: &S| {
             f.land_probabilities()[1]
         }),
-        ("fulgoran_sand_probability", 96, &|f: &S| {
+        ("fulgoran_sand_probability", 101, &|f: &S| {
             f.land_probabilities()[2]
         }),
-        // **Was the one count that kept going DOWN (80 -> 79 -> 78).** The
-        // per-step f32 rounding of `land_probabilities` (2026-11-25) took it
-        // 78 -> 100 of 101: `0.8 + rock * 2 - max(0, mix_oil) * 6` is four f32
-        // operations, and the f64 sum was the residual, not the elevation
-        // chain. The lost position was a rounding boundary, as the earlier
-        // comment guessed.
-        ("fulgoran_rock_probability", 100, &|f: &S| {
+        ("fulgoran_rock_probability", 101, &|f: &S| {
             f.land_probabilities()[3]
         }),
     ] {
