@@ -38,8 +38,9 @@ The port matches every captured value. The table shows what it scored before:
 | `x % y`, if `%` truncated        |                       151 of 297 |   297 |
 | maps where the last bits decide  |                          0 of 11 |    11 |
 
-- `x ^ -3` is `1 / (x * x * x)`, exactly. A base of 0 gives 0, or infinity for a
-  negative exponent. A negative base with a fractional exponent gives NaN.
+- `x ^ -3` is `1 / (x * x * x)`, exactly. A base of 0 gives 0 for a positive
+  exponent, infinity for a negative one, and 1 for an exponent of 0. A negative
+  base with a fractional exponent gives NaN.
 - `%` is a floored modulo: `-0.75 % 1` is 0.25.
 - `clamp` is `min(max(v, lo), hi)`. With the bounds swapped it gives `hi`, and a
   NaN gives `lo`.
