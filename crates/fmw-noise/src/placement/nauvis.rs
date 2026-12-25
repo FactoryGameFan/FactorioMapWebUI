@@ -105,7 +105,7 @@
 use super::generate::{generate_chunk, Autoplacer, ChunkInputs, MapGenBox, Positioning, Queued};
 use super::roll::{CHUNK, TILES_PER_CHUNK};
 use crate::at::At;
-use crate::cliffs::collision::{box_collide, FixedBox, RotationWord, NO_ROTATION};
+use crate::cliffs::collision::{entity_boxes_meet, FixedBox, RotationWord, NO_ROTATION};
 pub use crate::cliffs::standing::CliffApply;
 use crate::cliffs::standing::{LiveCliffs, QueuedCliff, StandingCliff};
 use crate::distance_from_nearest_point::Point;
@@ -847,7 +847,7 @@ impl<'a> Surface<'a> {
                         let o = self.placed[k].bounds;
                         #[allow(clippy::cast_possible_truncation)]
                         let eb: FixedBox = [o[0] as i32, o[1] as i32, o[2] as i32, o[3] as i32];
-                        if box_collide(cb, rot, &eb, NO_ROTATION) {
+                        if entity_boxes_meet(cb, rot, &eb, NO_ROTATION) {
                             return true;
                         }
                     }

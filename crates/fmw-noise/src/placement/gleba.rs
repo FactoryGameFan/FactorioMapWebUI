@@ -82,7 +82,7 @@ use super::generate::{generate_chunk, Autoplacer, ChunkInputs, MapGenBox, Positi
 use super::gleba_cliffs::CLIFF_LAYERS;
 use super::roll::{CHUNK, TILES_PER_CHUNK};
 use crate::at::At;
-use crate::cliffs::collision::{box_collide, get_aabb, FixedBox, RotationWord, NO_ROTATION};
+use crate::cliffs::collision::{entity_boxes_meet, get_aabb, FixedBox, RotationWord, NO_ROTATION};
 use crate::cliffs::standing::{CliffApply, LiveCliffs, QueuedCliff, StandingCliff};
 use crate::expressions::gleba_nests::{chunk_penalties, nest_probabilities, NestProbabilities};
 use crate::expressions::gleba_plants::{GlebaPlantFields, PLANTS};
@@ -850,7 +850,7 @@ impl Surface {
                         }
                         #[allow(clippy::cast_possible_truncation)]
                         let eb: FixedBox = o.bounds.map(|v| v as i32);
-                        if box_collide(cb, rot, &eb, NO_ROTATION) {
+                        if entity_boxes_meet(cb, rot, &eb, NO_ROTATION) {
                             return true;
                         }
                     }

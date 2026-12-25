@@ -162,6 +162,31 @@ pub fn box_collide(a: &FixedBox, a_rot: RotationWord, b: &FixedBox, b_rot: Rotat
     (dx2 * sb - dy2 * cb).abs() - hb <= wa * sin_rel + ha * cos_rel
 }
 
+/// Whether an entity search with box `a` finds an entity whose box is `b`, as
+/// every search on a surface does it (2.1.28: `Surface::collideWithEntity`,
+/// `Cliff::destroyEnd` and the `EntitySearch` a new resource runs).
+///
+/// A surface lists each entity under every 2 by 2 tile cell its AABB covers
+/// (`Surface::addEntityWithoutSetup`, `edge >> 9` at both ends), and a search
+/// reads only the cells the AABB of its own box covers. So [`box_collide`] is
+/// asked only of two boxes that share a cell.
+///
+/// Two plain boxes that meet always share one. A rotated box may not:
+/// [`get_aabb`] truncates its corners, so its AABB can stop 1/256 tile short of
+/// a cell line that the exact test says it touches (#84).
+#[must_use]
+pub fn entity_boxes_meet(
+    a: &FixedBox,
+    a_rot: RotationWord,
+    b: &FixedBox,
+    b_rot: RotationWord,
+) -> bool {
+    box_collide(a, a_rot, b, b_rot) && {
+        let (a, b) = (get_aabb(a, a_rot), get_aabb(b, b_rot));
+        (0..2).all(|i| a[i] >> 9 <= b[i + 2] >> 9 && b[i] >> 9 <= a[i + 2] >> 9)
+    }
+}
+
 /// `Surface::checkTileCollisions` (Surface.cpp:2187) for one box: scan the
 /// AABB's tiles, and count a blocking tile outright when the box has no `sin`
 /// word, else only when [`box_collide`] says the oriented box reaches the

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::cliffs::catalog::{cliff_orientation_for_code, CHUNK_CELLS};
 use crate::cliffs::collision::{
-    box_collide, get_aabb, placed_box, rotation_word, FixedBox, RotationWord, NO_ROTATION,
+    entity_boxes_meet, get_aabb, placed_box, rotation_word, FixedBox, RotationWord, NO_ROTATION,
 };
 use crate::cliffs::connections::{
     cell_centre, cell_index, connected_sides, destroy_end_checked, force_destroy_checked,
@@ -373,7 +373,7 @@ impl LiveCliffs {
         self.rules.block
             && self.near(aabb).into_iter().any(|(_, c)| {
                 let (cb, rot) = c.oriented();
-                box_collide(&cb, rot, b, rotation)
+                entity_boxes_meet(&cb, rot, b, rotation)
             })
     }
 
@@ -398,7 +398,7 @@ impl LiveCliffs {
             .into_iter()
             .filter(|(_, c)| {
                 let (cb, rot) = c.oriented();
-                box_collide(&cb, rot, &sb, NO_ROTATION)
+                entity_boxes_meet(&cb, rot, &sb, NO_ROTATION)
             })
             .map(|(k, _)| k)
             .collect();

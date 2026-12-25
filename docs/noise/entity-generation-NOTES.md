@@ -869,7 +869,7 @@ least 1 to exist.
 
 | capture | no demolishers | a player's map |
 | --- | --- | --- |
-| default | 27,197 / 2 / 1 | 27,189 / 2 / 9 |
+| default | 27,199 / 0 / 0 | 27,191 / 0 / 8 |
 | moved | 38,634 / 0 / 0 | 38,592 / 0 / 42 |
 | seed 987654321, default | 29,663 / 0 / 0 | 29,646 / 5 / 17 |
 | seed 987654321, `sliders` | 36,728 / 0 / 2 | 36,714 / 1 / 16 |
@@ -878,13 +878,23 @@ The last two rows are an out-of-sample check: another map seed and slider
 values nothing here was built against, graded with no change to the code. They
 have no committed fixture; the probe's README has the commands.
 
-- The first row's 2 missing and 1 extra are one pair of cliffs at
-  (174, 338.5) and (174, 342.5), beside calcite. Not explained.
+- **An entity search reads a grid of 2 by 2 tile cells** (#84, 2026-12-25). A
+  surface lists each entity in every cell its upright bounds cover, and a
+  search looks only in the cells its own bounds cover
+  (`Surface::addEntityWithoutSetup`, `HeuristicEntitySearch`). A tilted cliff
+  box's bounds are cut down to 1/256 tile, so they can end one step short of a
+  cell line the box itself touches. The search then never sees that cliff.
+  Until this was in the port, the calcite at (176.5, 342.5) removed the cliff
+  at (174, 342.5), which the game keeps, and reshaped the one at (174, 338.5).
+  The rule is `cliffs::collision::entity_boxes_meet`, and
+  `scripts/probes/cliff-entity-search` asks the game about it directly.
 - **Demolishers** are what the second column adds. A surface has them as soon
   as it is generated, and they crush chimneys, rocks, trees and cliffs. A cliff
   beside a crushed one changes shape, which is the 5 and 1 missing at the
   second seed. With `territory_settings` cleared the game has every one of
-  them. They are not modelled.
+  them. They are not modelled. **Where they stand depends on the seed alone,
+  but what they crush also depends on the order the chunks are made in** (the
+  probe's README has the measurement).
 - **Tree removal by ores** (`tree_removal_probability`, 0.8) is in the data and
   not in the port. Switching it on changed nothing at the first seed. The 2
   extra trees in the last row fit it: both stand at a chunk's edge beside coal
@@ -929,7 +939,7 @@ sunk big ruins; the big rock.
 | moved | 12,929 | 0 | 8 |
 | no-scrap | 6,230 | 1 | 9 |
 | seed 314159265, default | 11,396 | 4 | 14 |
-| seed 314159265, `sliders` | 13,332 | 9 | 11 |
+| seed 314159265, `sliders` | 13,336 | 5 | 10 |
 
 The last two rows are an out-of-sample check. The seed and sliders were picked
 before any result, and graded with no change to the code. They have no
@@ -941,9 +951,11 @@ committed fixture.
   fulgurites missing and 44 extra, and 2 rocks missing and 3 extra. In the first
   three captures every miss is within 3.5 tiles of another fulgurite in its
   chunk. That fits, and was not tested by switching them off.
-- **Five cliffs missing and four extra, not explained.** All are at the second
-  seed, at (-6, 30.5), (-38, 440) and (354, 332). In the default arm the spot
-  has fulgurites and rocks round it; the other two are beside scrap.
+- **One cliff missing and three extra, not explained.** All are at the second
+  seed's default arm, near (-6, 30.5), with fulgurites and rocks round them. The
+  `sliders` arm had four missing and one extra beside scrap, near (-38, 440) and
+  (354, 332). The 2 by 2 cell rule (see Vulcanus above) fixed all five, on a
+  planet and seed it was not worked out from.
 
 **Each rule was switched off on its own** in the committed windows, and each
 turned the replay red.

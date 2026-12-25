@@ -41,9 +41,10 @@ These never write a fixture, so they need `FMW_OUT`, as `sliders` does:
 
 ## What it found (2026-12-24)
 
-- With no demolishers, the engine places every entity of the moved arm (38,634
-  of 38,634) and all but two of the default arm's (27,197 matched; two cliffs
-  at (174, 338.5) and (174, 342.5) come out differently, not explained).
+- With no demolishers, the engine places every entity of both arms: 38,634 in
+  the moved one and 27,199 in the default one. Until 2026-12-25 two of the
+  default arm's cliffs, at (174, 338.5) and (174, 342.5), came out differently.
+  `scripts/probes/cliff-entity-search` has the reason.
 - With demolishers, as on a player's map, the game has 8 fewer rocks and trees
   in the default window and 42 fewer in the moved one. Demolishers crush them.
 - **Another seed agrees.** At `FMW_MAP_SEED=987654321` with no demolishers, the
@@ -51,3 +52,12 @@ These never write a fixture, so they need `FMW_OUT`, as `sliders` does:
   `sliders` arm plus 2 trees beside coal that the game does not have. With
   demolishers it is 29,646 matched, 5 missing and 17 extra, and 36,714, 1 and 16. Demolishers crush cliffs too, which changes the shape of the cliffs left
   beside them.
+- **A demolisher's place is fixed by the seed; what it crushes is not**
+  (2026-12-25, map seeds 123456 and 987654321, chunks -18 to 18). Four request
+  orders gave the same 21 and 20 demolishers with every body node equal: one
+  block request, one chunk at a time forward, one at a time backward, and
+  growing squares. At seed 987654321 the block and forward orders crush the same
+  17 entities. The backward order crushes 16, of which 2 are the same, and the
+  growing squares crush 16, of which 11 are the same. (Each is counted against
+  the same order with no demolishers.) Running the map for 3,000 ticks with no
+  player crushed 4 more.

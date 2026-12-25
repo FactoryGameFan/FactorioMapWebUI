@@ -2933,6 +2933,9 @@ the sliders the app sent, which left scrap's out:
 | seed 314159265, `sliders` | `resources` | 7,460 | 0 | 377 |
 | seed 314159265, `sliders` | `all` | 70,914 | 103 | 1,580 |
 
+Since 2026-12-25 the last row's High count is 78, not 103: five cliffs came right
+with the 2 by 2 cell rule (`cliffs::collision::entity_boxes_meet`, #84).
+
 **Paint rules**, read off the game's preview PNG of this map: `map_color` is
 blended by its alpha (64 for a fulgurite, 128 for the ruins and vault, 255 for
 the rest) and rounded down. The PNG draws scrap as a 2 x 2 checkerboard (`map_grid`); we draw it
@@ -3742,8 +3745,14 @@ the same pixels at either accuracy.
   the biome chain eight extra times a tile, once per ore favorability. It now
   runs once (`VulcanusResources::eval_with`), bit for bit the same.
 - **What High still gets wrong** is mostly the rocks and cliffs demolishers
-  crush, which are not modelled, plus one pair of cliffs and a few tiles at the
-  window's edge.
+  crush, which are not modelled, plus a few tiles at the window's edge. The
+  table also counts one pair of cliffs near (174, 340), which the port gets
+  right since 2026-12-25. An entity search reads a grid of 2 by 2 tile cells,
+  and a tilted cliff's bounds can stop 1/256 tile short of a cell line that its
+  box touches. `cliffs::collision::entity_boxes_meet` is the test for any check
+  between entities where one may be a cliff, on every planet that has them. Against
+  our own terrain, the default window's High counts went from 11 to 0 for
+  `cliffs` and from 42 to 31 for `all`.
 - **Another seed grades the same.** Map seed 987654321, never used while
   building this, at default settings and with five other slider values, graded
   with no change to the code. Wrong pixels, before / Fast / High: terrain
