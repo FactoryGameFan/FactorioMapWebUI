@@ -202,9 +202,9 @@ tiles-per-pixel independently across what is left.
 - **Ore is sparse against a 22x22 tier-2 sweep**: four of the six resource
   `probability` fields folded 484 zeros in both original windows - bit-identical
   and comparing nothing. No single window fixes it (the best of six candidates
-  reached five of six resources), so there are two wide ones, and `every
-  resource is actually drawn somewhere in the sweep` freezes the per-resource
-  hit counts.
+  reached five of six resources), so there are two wide ones, and
+  `every_nauvis_resource_is_drawn_somewhere_in_the_sweep` freezes the
+  per-resource hit counts.
 - **The resource overlay needs its own five windows** because three of the four
   the rest of that file uses contain no ore at all, giving a per-window count of
   `[0, 0, 53, 0]`. Only the fifth carries geysers, and it is the one window that
@@ -311,10 +311,22 @@ spec already checks the module against those same rows, so native equals
 frozen and WASM equals frozen together mean native equals WASM. This is the
 check that sees a libm call differing between the two hosts. It covers the
 point path only (`checksum_fulgora`), not `At::Grid`. It is not in the poison
-run, which uses `-p fmw-noise` only. The module is the last line of
-`lib.rs` so no reachable code moves. Planting a one-ULP nudge in
+run, which uses `-p fmw-noise` only. The module sits below all the
+reachable code in `lib.rs`, so none of it moves. Planting a one-ULP nudge in
 `slider_rescale` (native builds only) made the "frequency 2, size 3" case
 fail while "default sliders" still passed.
+
+**What the sweeps contain (#367).** A fold cannot say how many positions held
+an ore or a cliff, so a window that drifts off its subject and is then
+re-recorded stays green while grading nothing. `crates/fmw-wasm/src/tier2_coverage.rs`
+is a `cargo test` that counts them: enemies, cliffs, rocks, trees, tiles and ores
+per Nauvis case, the starting area and the 19 tiles on Vulcanus, the three ocean
+classes on Fulgora, and the shrunken cone in the hard-target selection case. It
+also checks that the Nauvis spec's tile and tree names follow the catalogs. It
+holds its own copy of the windows, and each sweep must fold to the frozen row
+the WASM spec uses, so the two copies cannot drift apart. Nothing in it reaches
+`engine.wasm`. **When a parity case moves, change it in both places and read the
+counts that move.**
 
 **The island finder has a freeze of the same shape** - `test/islandsFrozen.ts`
 over `test/fixtures/island-finder-checksums.json`, four rows in two sections,

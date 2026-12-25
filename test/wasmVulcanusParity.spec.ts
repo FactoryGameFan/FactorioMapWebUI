@@ -591,18 +591,7 @@ describe("the Vulcanus field graph folds to its frozen checksums", () => {
     expect(differing).toBe(FIELD_NAMES.length);
   }, 300000);
 
-  // Three tests used to close this block, all reading per-position values off
-  // the TypeScript arm #371 deleted:
-  //
-  // - "the spawn window reaches the starting area, so the spawn fields are
-  //   not folded constants": `startingArea` spans 0..1 on the spawn window and
-  //   all four `starting_*` ore fields rise above zero there.
-  // - "the sweep places several different tiles, so the argmax fold is not
-  //   one constant": `resolvedTile` takes all 19 values on BOTH windows.
-  // - "withholds a TypeScript arm for exactly the six fields #227 deleted",
-  //   whose claim has nothing left to be about.
-  //
-  // The first two are anti-vacuity controls that `checksum_vulcanus`'s single
-  // fold per field cannot answer, so they are recorded on #367 with those
-  // values; the predicate-counting export proposed there restores them.
+  // What the two windows contain - the starting area with its four ores on the
+  // spawn window, and all 19 tiles on both - is counted natively by
+  // `crates/fmw-wasm/src/tier2_coverage.rs` (#367), against these same folds.
 });
