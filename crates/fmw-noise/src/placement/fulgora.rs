@@ -39,7 +39,7 @@
 //!   know. No preview can say which stand, and they are not drawn. They block
 //!   other fulgurites and now and then a rock, which is nearly every miss of the
 //!   four 1024 x 1024 captures: 7 fulgurites missing and 35 extra, with 2 and 3
-//!   rocks. The other 5 missing and 4 extra are cliffs, at three places of the
+//!   rocks. The other 1 missing and 3 extra are cliffs, at one place of the
 //!   check seed (`docs/noise/entity-generation-NOTES.md`).
 
 use super::generate::{
@@ -48,7 +48,7 @@ use super::generate::{
 use super::roll::{CHUNK, TILES_PER_CHUNK};
 use super::vulcanus::chunk_unit_penalties;
 use crate::at::At;
-use crate::cliffs::collision::{box_collide, get_aabb, FixedBox, RotationWord, NO_ROTATION};
+use crate::cliffs::collision::{entity_boxes_meet, get_aabb, FixedBox, RotationWord, NO_ROTATION};
 use crate::cliffs::standing::{CliffApply, LiveCliffs, QueuedCliff, StandingCliff};
 use crate::eval::math::{f32r, max, max2, min2, modulo};
 use crate::expressions::fulgora_stack::{FulgoraStack, StackFields};
@@ -528,7 +528,7 @@ impl Objects {
             .any(|o| {
                 #[allow(clippy::cast_possible_truncation)]
                 let o: FixedBox = o.map(|v| v as i32);
-                box_collide(b, rotation, &o, NO_ROTATION)
+                entity_boxes_meet(b, rotation, &o, NO_ROTATION)
             })
     }
 }

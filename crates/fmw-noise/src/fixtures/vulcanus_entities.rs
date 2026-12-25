@@ -214,22 +214,25 @@ fn misses(
     (out, want.intersection(&got).count())
 }
 
-/// The two windows of each capture `cargo test` replays. Between them they
-/// hold every prototype but the flaming tree, a crater ring that ores cut
-/// down, and tungsten edges whose hot tiles decide which rocks compete.
-const DEFAULT_WINDOWS: [Window; 2] = [(384, 0, 128), (320, -448, 128)];
-const MOVED_WINDOWS: [Window; 2] = [(-1856, -704, 128), (-1792, -1280, 128)];
+/// The windows of each capture `cargo test` replays. Between them they hold
+/// every prototype but the flaming tree, a crater ring that ores cut down,
+/// tungsten edges whose hot tiles decide which rocks compete, and in the small
+/// one the cliff at (174, 342.5), which a calcite touches but does not find
+/// (`cliffs::collision::entity_boxes_meet`).
+const DEFAULT_WINDOWS: &[Window] = &[(384, 0, 128), (320, -448, 128), (160, 320, 32)];
+const MOVED_WINDOWS: &[Window] = &[(-1856, -704, 128), (-1792, -1280, 128)];
 
 /// Every entity stands where the game's does, with none missing and none
-/// extra: 2,709 in the default arm's windows and 3,671 in the moved arm's.
+/// extra: 2,933 in the default arm's windows and 3,671 in the moved arm's.
 #[test]
 fn vulcanus_entities_replay_the_real_surface() {
     for (path, windows, matched) in [
-        (DEFAULT, DEFAULT_WINDOWS, [638, 2071]),
-        (MOVED, MOVED_WINDOWS, [921, 2750]),
+        (DEFAULT, DEFAULT_WINDOWS, &[638, 2071, 224][..]),
+        (MOVED, MOVED_WINDOWS, &[921, 2750][..]),
     ] {
         let f = load_captured_at(path, VERSION);
-        for (window, matched) in windows.into_iter().zip(matched) {
+        assert_eq!(windows.len(), matched.len());
+        for (&window, &matched) in windows.iter().zip(matched) {
             assert_eq!(
                 misses(&f, window, VulcanusApply::GAME),
                 (vec![], matched),
@@ -297,8 +300,7 @@ fn vulcanus_replay_controls() {
 ///
 /// Every rock, chimney and tree we have and the game does not was crushed by a
 /// demolisher: with `FMW_NO_DEMOLISHERS=1` the capture has all of them, and
-/// these counts fall to the two cliffs at (174, 338.5) and (174, 342.5), which
-/// are not explained.
+/// nothing is missing or extra in either window.
 #[test]
 #[ignore = "about 25 s in release, minutes in debug"]
 fn vulcanus_entities_whole_windows() {
@@ -311,9 +313,8 @@ fn vulcanus_entities_whole_windows() {
                     ("big-volcanic-rock", 0, 1),
                     ("ashland-lichen-tree-flaming", 0, 2),
                     ("ashland-lichen-tree", 0, 3),
-                    ("cliff-vulcanus", 2, 1),
                 ],
-                27_189,
+                27_191,
             ),
         ),
         (

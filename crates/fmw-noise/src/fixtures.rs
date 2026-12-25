@@ -13062,6 +13062,9 @@ mod gleba_towers;
 // Vulcanus (#22, #84): every autoplaced entity against a real surface.
 mod vulcanus_entities;
 
+// Which entities a cliff's tilted box meets, asked of the game (#84).
+mod cliff_entity_search;
+
 // The cliff generator's own registers, corner by corner (#535).
 mod cliff_lattice;
 

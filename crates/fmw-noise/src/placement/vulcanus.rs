@@ -48,7 +48,7 @@ use super::nauvis::CliffApply;
 use super::roll::{CHUNK, TILES_PER_CHUNK};
 use crate::at::At;
 use crate::cliffs::collision::{
-    box_collide, box_tile_collides, get_aabb, FixedBox, RotationWord, NO_ROTATION,
+    box_tile_collides, entity_boxes_meet, get_aabb, FixedBox, RotationWord, NO_ROTATION,
 };
 use crate::cliffs::placement::TileCollision;
 use crate::cliffs::standing::{LiveCliffs, QueuedCliff, StandingCliff};
@@ -642,7 +642,7 @@ impl CraterSegment {
     }
 
     fn meets(&self, other: &FixedBox, rotation: RotationWord) -> bool {
-        box_collide(&self.bounds, self.rotation, other, rotation)
+        entity_boxes_meet(&self.bounds, self.rotation, other, rotation)
     }
 
     /// The tiles a map paints for it: those under its box's AABB, as a cliff's
@@ -825,9 +825,9 @@ impl Applying<'_> {
         let a = get_aabb(b, rotation).map(i64::from);
         let wide = [a[0] - 256, a[1] - 256, a[2] + 256, a[3] + 256];
         self.craters.iter().any(|c| c.meets(b, rotation))
-            || self
-                .near(&self.objects, wide)
-                .any(|k| box_collide(b, rotation, &fixed(self.placed[k].bounds()), NO_ROTATION))
+            || self.near(&self.objects, wide).any(|k| {
+                entity_boxes_meet(b, rotation, &fixed(self.placed[k].bounds()), NO_ROTATION)
+            })
     }
 
     /// `applyCliffs` for `chunk`.

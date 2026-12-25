@@ -27,7 +27,7 @@
 //!    geyser's `2.8 x 2.8` box widens to the 3x3 of tiles around it.
 //! 2. `EntitySearch<Cliff>` over that box keeps each cliff for which
 //!    `BoundingBox::collide(cliff.box, search)` is true - the oriented
-//!    separating-axis test of [`super::collision::box_collide`], with the
+//!    separating-axis test of [`super::collision::entity_boxes_meet`], with the
 //!    cliff's positioned per-orientation box as the first argument and its
 //!    `rotbb` word kept. So the reach is the CLIFF's box, up to 4.5 tiles,
 //!    not the resource's.
@@ -122,7 +122,7 @@
 
 use crate::cliffs::catalog::{cliff_orientation_for_code, CliffCollisionBox};
 use crate::cliffs::collision::{
-    box_collide, get_aabb, placed_box, rotation_word, FixedBox, RotationWord, NO_ROTATION,
+    entity_boxes_meet, get_aabb, placed_box, rotation_word, FixedBox, RotationWord, NO_ROTATION,
 };
 use crate::cliffs::placement::CellRejection;
 use crate::eval::ctx::VulcanusResourceControls;
@@ -269,7 +269,7 @@ fn search_extent(half: f64) -> (i32, i32) {
 /// `(ext_lo, ext_hi)`.
 ///
 /// Derived, not written down: a tile `t`'s search box spans
-/// `[t*256 + ext_lo, t*256 + ext_hi]`, and [`box_collide`] counts a touching
+/// `[t*256 + ext_lo, t*256 + ext_hi]`, and `box_collide` counts a touching
 /// edge, so the box can reach the span when `t*256 + ext_lo <= hi` and
 /// `t*256 + ext_hi >= lo` - then ONE TILE MORE on each side, because the
 /// AABB is not quite the oriented box: [`get_aabb`] truncates each rotated
@@ -278,7 +278,9 @@ fn search_extent(half: f64) -> (i32, i32) {
 /// its AABB. `east-to-north` at the origin cell reaches tile `(3, 3)` that way,
 /// and `tests::no_tile_outside_the_range_can_reach_the_oriented_box` keeps
 /// both halves of that: nothing outside the widened range is reached, and
-/// something outside the tight one is.
+/// something outside the tight one is. That edge is a reach only on an odd
+/// tile line: on an even one the game's search never sees the cliff
+/// ([`entity_boxes_meet`], #84).
 fn tile_range(lo: i32, hi: i32, ext: (i32, i32)) -> (i64, i64) {
     let (min, max) = tight_tile_range(lo, hi, ext);
     (min - 1, max + 1)
@@ -311,7 +313,9 @@ pub(crate) fn reaches_an_occupied_tile(
     let (ty0, ty1) = tile_range(aabb[1], aabb[3], ext);
     for ty in ty0..=ty1 {
         for tx in tx0..=tx1 {
-            if box_collide(cliff, rot, &search_box(tx, ty, half), NO_ROTATION) && occupied(tx, ty) {
+            if entity_boxes_meet(cliff, rot, &search_box(tx, ty, half), NO_ROTATION)
+                && occupied(tx, ty)
+            {
                 return true;
             }
         }
@@ -368,6 +372,7 @@ fn tiles_for(code: u8, x: f64, y: f64, half: f64) -> Vec<(i64, i64)> {
 mod tests {
     use super::*;
     use crate::cliffs::catalog::{cliff_code_for_orientation, CLIFF_ORIENTATION_NAMES};
+    use crate::cliffs::collision::box_collide;
 
     /// A solid ore's search box is exactly its own tile, and the geyser's is
     /// the 3x3 around its tile - the widening is what `postSetup` does to the
