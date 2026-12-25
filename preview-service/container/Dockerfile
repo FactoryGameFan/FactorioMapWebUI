@@ -15,7 +15,7 @@
 # Refresh the digest for a tag with:
 #   docker pull --platform linux/amd64 factoriotools/factorio:2.1.26
 #   docker inspect --format='{{index .RepoDigests 0}}' factoriotools/factorio:2.1.26
-FROM factoriotools/factorio:2.1.26@sha256:ddf3b123a191210be3a4c5a998c9462ec901de7c180ed5689af2e64f4e1cc77f
+FROM factoriotools/factorio:2.1.28@sha256:0c4bba99edee394dd026fa1518f56a2496c3048b23b7b5885d7b9858a5104c7c
 
 # Node for the HTTP wrapper (base image is Debian-based).
 USER root
