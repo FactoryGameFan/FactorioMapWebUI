@@ -15,7 +15,7 @@
 //! **Read a moved count, do not adjust it.**
 
 use super::native_parity::{field_names, frozen};
-use super::{abi, checksum, checksum_spot_selection, favorability_of, render};
+use super::{abi, checksum, favorability_of, render};
 use fmw_noise::cliffs::catalog::{CliffControls, CliffSettings};
 use fmw_noise::enemies::catalog::{EnemyControls, ENEMY_BASEMENT};
 use fmw_noise::expressions::nauvis_stack::{NauvisCtx, NauvisParity, NauvisStack};
@@ -149,6 +149,19 @@ fn nauvis_cases() -> Vec<(&'static str, NauvisCtx, Window)> {
         ),
         ("starting area 3 (radius 450), near spawn", wide_start, near),
     ]
+}
+
+/// A case added to the spec alone would otherwise never be counted.
+#[test]
+fn the_nauvis_cases_are_the_specs_cases() {
+    let cases = &NAUVIS_SPEC[NAUVIS_SPEC.find("const CASES").expect("CASES")..];
+    let cases = &cases[..cases.find("\n];").expect("block end")];
+    let spec: Vec<&str> = cases
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("label: \"")?.strip_suffix("\","))
+        .collect();
+    let ours: Vec<&str> = nauvis_cases().iter().map(|c| c.0).collect();
+    assert_eq!(ours, spec);
 }
 
 /// One named Nauvis field over every case.
@@ -403,8 +416,11 @@ fn the_hard_target_selection_case_shrinks_a_cone() {
             quantity_batch: None,
         },
     );
-    let fold =
-        checksum_spot_selection(0, 9104, 0, 0, 2048, 6, 0.001, 1, 0, 1, density, quantity, 0);
+    let fold = spots.iter().fold(0u64, |acc, s| {
+        [s.x as f64, s.y as f64, s.quantity, s.cone_scale]
+            .into_iter()
+            .fold(acc, checksum::fold_f64)
+    });
     assert_eq!(
         fold,
         frozen(
