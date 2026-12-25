@@ -203,7 +203,7 @@ importers:
         version: 8.2.1
       client-zip:
         specifier: ^2.5.0
-        version: 2.5.1
+        version: 2.6.0
       pako:
         specifier: ^3.0.1
         version: 3.0.3
@@ -1452,8 +1452,8 @@ packages:
   cjs-module-lexer@1.2.3:
     resolution: {integrity: sha512-0TNiGstbQmCFwt4akjjBg5pLRTSyj/PkWQ1ZoO2zntmg9yLqSRxwEa4iCfQLGjqhiqBfOJa7W/E8wfGrTDmlZQ==}
 
-  client-zip@2.5.1:
-    resolution: {integrity: sha512-yOvNSBsQX1B7wtdvIVXJEIIShrlPiX+adhli7sWvQhsx3nX1DjvpSt+AwOxaX+3DCsT/Yx0nRy5hIjRLIYfebw==}
+  client-zip@2.6.0:
+    resolution: {integrity: sha512-+JDh9eDN24rK1Bk/5zR8jQsiHV7NODTBXgJlvZIdAHGQzZdx9YS3zQegT8i/0Enf0gYIoHABIoaq4FCZzf+/+g==}
 
   cloudflare@5.2.0:
     resolution: {integrity: sha512-dVzqDpPFYR9ApEC9e+JJshFJZXcw4HzM8W+3DHzO5oy9+8rLC53G7x6fEf9A7/gSuSCxuvndzui5qJKftfIM9A==}
@@ -3010,7 +3010,7 @@ snapshots:
 
   cjs-module-lexer@1.2.3: {}
 
-  client-zip@2.5.1: {}
+  client-zip@2.6.0: {}
 
   cloudflare@5.2.0:
     dependencies:
