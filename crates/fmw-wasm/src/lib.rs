@@ -2209,3 +2209,7 @@ mod gleba_render_tests {
         );
     }
 }
+
+/// What the tier-2 sweeps contain (#367).
+#[cfg(test)]
+mod tier2_coverage;

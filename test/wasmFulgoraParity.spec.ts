@@ -276,10 +276,6 @@ describe("Fulgora's landmask chain folds to its frozen checksums", () => {
     expect(differing).toBeGreaterThan(30);
   });
 
-  // A guard used to sit here: "the sweep reaches land, shallow and deep, so
-  // the ocean fold is not one constant". It read the `oceanTile` column off
-  // the TypeScript arm and asserted all three classes were present.
-  // `checksum_fulgora` returns one fold per field, which cannot be decomposed
-  // back into classes, so it is recorded on #367 as a lost anti-vacuity
-  // control; the predicate-counting export proposed there restores it.
+  // That the sweep reaches land, shallow and deep is counted natively by
+  // `crates/fmw-wasm/src/tier2_coverage.rs` (#367), against this same fold.
 });

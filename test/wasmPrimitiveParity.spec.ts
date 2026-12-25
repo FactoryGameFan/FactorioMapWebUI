@@ -349,12 +349,8 @@ describe("spot_noise selection folds to its frozen checksums", () => {
     }
   });
 
-  // A guard used to sit here: "emits a shrunken cone on the hard-target case,
-  // so fastCbrt is inside the fold" - it read each selected spot's
-  // `coneScale` off the TypeScript arm and asserted one strictly between 0
-  // and 1 on CASES[2]. `checksum_spot_selection` returns one fold, which
-  // cannot be decomposed back into spots, so it is recorded on #367 as a
-  // lost anti-vacuity control rather than rewritten as something weaker.
+  // That CASES[2] really shrinks a cone, so `fast_cbrt` is inside its fold, is
+  // checked natively by `crates/fmw-wasm/src/tier2_coverage.rs` (#367).
 
   it("the fold would notice a single field differing by one ULP", () => {
     // Synthetic since #371, for the reason the candidates block gives.
@@ -396,11 +392,9 @@ describe("spot_noise selection folds to its frozen checksums", () => {
  * The TypeScript arm went with `startingLakes.ts` in #227, so these rows are
  * graded against the frozen table alone. See `tier2Frozen.ts`.
  *
- * The block lost its companion check, "draws one continuous stream, so more
- * spawns is not more copies of one lake". That one read each lake's offset from
- * its own spawn, and `checksum_starting_lakes` returns a single fold over every
- * coordinate, which cannot be decomposed back into per-lake offsets. Restoring
- * it needs an engine export that emits the lakes rather than their checksum.
+ * That the lakes come off one continuous stream, not one reseeded per spawn, is
+ * graded by `returns_one_lake_per_starting_position_from_a_continuous_stream` in
+ * `crates/fmw-noise/src/starting_lakes.rs`.
  */
 describe("starting_lake_positions folds to its frozen checksums", () => {
   const CASES = [

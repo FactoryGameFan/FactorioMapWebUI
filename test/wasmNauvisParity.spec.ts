@@ -253,8 +253,8 @@ const CASES: readonly Case[] = [
   // No single window fixes it. Measured over six candidates, the best hit five
   // of six resources; patches run about 40 tiles across and any step wide
   // enough to cover ground steps over them. These two together reach all six -
-  // `every resource is actually drawn somewhere in the sweep` is the assertion
-  // that keeps them doing so.
+  // `every_nauvis_resource_is_drawn_somewhere_in_the_sweep`, in
+  // `crates/fmw-wasm/src/tier2_coverage.rs`, keeps them doing so.
   {
     label: "default controls, wide north-west",
     ...DEFAULT_CONTROLS,
@@ -327,7 +327,8 @@ const FIELD_NAMES = [
   "temperature",
   // The 21 tiles, spelled out rather than derived from the catalog. Derived,
   // a reordering would silently relabel every failure instead of failing;
-  // `the tile field names match the catalog's own order` is the check.
+  // `the_nauvis_tile_field_names_match_the_catalogs_order`, in
+  // `crates/fmw-wasm/src/tier2_coverage.rs`, is the check.
   "tile:deepwater",
   "tile:water",
   "tile:grass-1",
@@ -483,14 +484,12 @@ expectRecordedRows(PLANET, FIELD_NAMES.length * CASES.length);
  * still worth running: this is the only place the port's Nauvis arithmetic
  * executes inside `wasm32-unknown-unknown` rather than against the host libm.
  *
- * **Seven anti-vacuity guards went with that arm** - the two field-name order
- * checks, the enemy sweep, the cliff gate and rock density, the tree density,
- * the resolved-tile-index range check, and "every resource is actually drawn".
- * Each counted per-point hits, and `checksum_nauvis` returns a fold, which
- * cannot be decomposed back into counts. Restoring them needs an engine export
- * that answers a predicate over the sweep rather than a checksum of it. The
- * numbers they froze are recorded in the issue so they can be re-measured
- * rather than re-derived.
+ * **What the windows CONTAIN is checked in `crates/fmw-wasm/src/tier2_coverage.rs`**
+ * (#367): the enemy, cliff, rock, tree, ore and tile counts over these same
+ * cases, and that the tile and tree names here match the catalogs. A fold cannot
+ * be decomposed back into counts, so those tests recompute the sweeps natively
+ * and require the same folds this table holds. Changing a case here means
+ * changing it there too.
  */
 describe("The Nauvis expression core folds to its frozen checksums", () => {
   it("covers every field the module exposes", async () => {

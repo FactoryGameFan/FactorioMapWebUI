@@ -34,41 +34,46 @@ const CASES: [(&str, f64, f64); 2] = [
 ];
 
 /// The names in the spec's `const FIELD_NAMES = [ ... ];`, in order. Strict:
-/// every line in the block must be a bare `"name",` or the scan panics.
-fn field_names() -> Vec<&'static str> {
-    let start = SPEC
+/// every line in the block must be a bare `"name",` or a `//` comment, or the
+/// scan panics.
+pub(crate) fn field_names(spec: &'static str) -> Vec<&'static str> {
+    let start = spec
         .find("const FIELD_NAMES = [")
         .expect("FIELD_NAMES block");
-    let body = &SPEC[start..];
+    let body = &spec[start..];
     let body = &body[body.find('\n').expect("line end") + 1..];
-    let body = &body[..body.find("\n];").expect("block end")];
+    let body = &body[..body.find("\n]").expect("block end")];
     body.lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("//"))
         .map(|line| {
-            line.trim()
-                .strip_prefix('"')
+            line.strip_prefix('"')
                 .and_then(|l| l.strip_suffix("\","))
                 .unwrap_or_else(|| panic!("unexpected FIELD_NAMES line: {line:?}"))
         })
         .collect()
 }
 
-/// The frozen value under `"fulgora"` for the key `"<label> | <name>"`.
-fn frozen(label: &str, name: &str) -> u64 {
-    let start = TABLE.find("\"fulgora\": {").expect("fulgora section") + 1;
-    let section = &TABLE[start..];
-    let section = &section[..section.find('}').expect("section end")];
+/// The frozen value in the table's `section` for the key `"<label> | <name>"`.
+pub(crate) fn frozen(section: &str, label: &str, name: &str) -> u64 {
+    let start = TABLE
+        .find(&format!("\"{section}\": {{"))
+        .unwrap_or_else(|| panic!("no {section} section"))
+        + 1;
+    let rows = &TABLE[start..];
+    let rows = &rows[..rows.find('}').expect("section end")];
     let prefix = format!("\"{label} | {name}\": ");
-    let mut found = section.lines().filter_map(|line| {
+    let mut found = rows.lines().filter_map(|line| {
         let rest = line.trim().strip_prefix(prefix.as_str())?;
         let hex = rest.strip_prefix("\"0x")?.split('"').next()?;
         Some(u64::from_str_radix(hex, 16).expect("hex parses"))
     });
     let value = found
         .next()
-        .unwrap_or_else(|| panic!("no frozen row for {label} | {name}"));
+        .unwrap_or_else(|| panic!("no frozen row for {section}: {label} | {name}"));
     assert!(
         found.next().is_none(),
-        "duplicate frozen row {label} | {name}"
+        "duplicate frozen row {section}: {label} | {name}"
     );
     value
 }
@@ -81,7 +86,7 @@ fn native_fulgora_folds_match_the_frozen_wasm_folds() {
     let sin_vault = f64::from_bits(0x3fd8_03dd_1d13_8d52);
     let cos_vault = f64::from_bits(0xbfed_a967_ce0f_8021);
     let fields = fulgora_field_count();
-    let names = field_names();
+    let names = field_names(SPEC);
     assert_eq!(fields, 76);
     assert_eq!(names.len(), fields as usize, "scanned FIELD_NAMES count");
     for (label, frequency, size) in CASES {
@@ -92,7 +97,7 @@ fn native_fulgora_folds_match_the_frozen_wasm_folds() {
             );
             assert_eq!(
                 native,
-                frozen(label, name),
+                frozen("fulgora", label, name),
                 "{label} | {name} (field {field}): native fold differs from frozen"
             );
         }
@@ -163,45 +168,6 @@ fn aquilo_case_bytes(levers: [f64; 6], (x0, y0, step): (f64, f64, f64)) -> Vec<u
     bytes
 }
 
-/// The names in the Aquilo spec's `const FIELD_NAMES = [ ... ];`, in order.
-fn aquilo_field_names() -> Vec<&'static str> {
-    let start = AQUILO_SPEC
-        .find("const FIELD_NAMES = [")
-        .expect("FIELD_NAMES block");
-    let body = &AQUILO_SPEC[start..];
-    let body = &body[body.find('\n').expect("line end") + 1..];
-    let body = &body[..body.find("\n];").expect("block end")];
-    body.lines()
-        .map(|line| {
-            line.trim()
-                .strip_prefix('"')
-                .and_then(|l| l.strip_suffix("\","))
-                .unwrap_or_else(|| panic!("unexpected FIELD_NAMES line: {line:?}"))
-        })
-        .collect()
-}
-
-/// The frozen value under `"aquilo"` for the key `"<label> | <name>"`.
-fn aquilo_frozen(label: &str, name: &str) -> u64 {
-    let start = TABLE.find("\"aquilo\": {").expect("aquilo section") + 1;
-    let section = &TABLE[start..];
-    let section = &section[..section.find('}').expect("section end")];
-    let prefix = format!("\"{label} | {name}\": ");
-    let mut found = section.lines().filter_map(|line| {
-        let rest = line.trim().strip_prefix(prefix.as_str())?;
-        let hex = rest.strip_prefix("\"0x")?.split('"').next()?;
-        Some(u64::from_str_radix(hex, 16).expect("hex parses"))
-    });
-    let value = found
-        .next()
-        .unwrap_or_else(|| panic!("no frozen row for {label} | {name}"));
-    assert!(
-        found.next().is_none(),
-        "duplicate frozen row {label} | {name}"
-    );
-    value
-}
-
 /// The committed `aquilo` arm's request bytes: header, levers, the bearing
 /// trig V8 computed for this seed, and the sweep box.
 fn aquilo_fixture_bytes() -> Vec<u8> {
@@ -219,7 +185,7 @@ fn aquilo_fixture_bytes() -> Vec<u8> {
 #[test]
 fn native_aquilo_folds_match_the_frozen_wasm_folds() {
     let fields = aquilo_field_count();
-    let names = aquilo_field_names();
+    let names = field_names(AQUILO_SPEC);
     assert_eq!(fields, 28);
     assert_eq!(names.len(), fields as usize, "scanned FIELD_NAMES count");
 
@@ -228,7 +194,7 @@ fn native_aquilo_folds_match_the_frozen_wasm_folds() {
         for (field, name) in (0..fields).zip(&names) {
             assert_eq!(
                 aquilo_fold(&bytes, field),
-                aquilo_frozen(label, name),
+                frozen("aquilo", label, name),
                 "{label} | {name} (field {field}): native fold differs from frozen"
             );
         }
@@ -253,7 +219,7 @@ fn an_aquilo_field_index_past_the_end_folds_zero() {
 #[test]
 fn no_aquilo_tier_two_field_is_nan_and_none_is_constant_everywhere() {
     use fmw_noise::expressions::aquilo_stack::AquiloParity;
-    let names = aquilo_field_names();
+    let names = field_names(AQUILO_SPEC);
     let mut varies = vec![false; names.len()];
     for (label, levers, (x0, y0, step)) in AQUILO_CASES {
         let bytes = aquilo_case_bytes(levers, (x0, y0, step));
