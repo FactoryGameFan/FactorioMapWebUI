@@ -19,34 +19,6 @@ use crate::cliffs::connections::{
 };
 use crate::cliffs::placement::{CliffFields, CliffPlacement};
 
-/// Each orientation's oriented-box AABB relative to the cell centre, in
-/// 1/256 tile (left, top, right, bottom), as `get_aabb` gives it at the cell
-/// centred on (2, 2.5). `tests::the_footprint_table_is_the_geometry_at_the_reference_cell`
-/// pins it; `test/wasmGlebaEntityParity.spec.ts` and
-/// `test/wasmNauvisEntityParity.spec.ts` carry the same table.
-pub const CLIFF_FOOTPRINT_AABB: [[i32; 4]; 20] = [
-    [-512, -384, 512, 384],
-    [-256, -512, 256, 512],
-    [-512, -128, 512, 128],
-    [-256, -512, 256, 512],
-    [-896, -767, 256, 383],
-    [-255, -767, 895, 383],
-    [-257, -127, 639, 767],
-    [-639, -128, 255, 766],
-    [-895, -383, 255, 767],
-    [-640, -767, 256, 127],
-    [-255, -767, 639, 127],
-    [-257, -383, 895, 767],
-    [-768, -383, 0, 383],
-    [-1, -383, 767, 383],
-    [-1, -127, 639, 511],
-    [-640, -128, 2, 512],
-    [-255, -639, 511, 127],
-    [-256, -127, 510, 639],
-    [-511, -128, 255, 638],
-    [-511, -639, 255, 127],
-];
-
 /// One cliff a real surface keeps.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StandingCliff {
@@ -73,26 +45,24 @@ impl StandingCliff {
         )
     }
 
-    /// The tiles a map paints for it: those under its orientation's box
-    /// AABB, `floor` of the low edge to `ceil(high) - 1`, from
-    /// [`CLIFF_FOOTPRINT_AABB`]. Returns (x0, x1, y0, y1).
+    /// The tiles the game's map paints for it. Returns (x0, x1, y0, y1),
+    /// inclusive.
     ///
-    /// A drawing rule, not the collision geometry: the rotated box's AABB is
-    /// rounded in fixed point at the cliff's absolute position, so it moves
-    /// by a 1/256 tile from cell to cell and can cross a tile line. Painting
-    /// from one fixed table keeps the picture the same for every cell, so a
-    /// spec can draw the game's own cliffs by the same rule.
+    /// `Chart::chartChunkInternal` takes [`get_aabb`] of the cliff's box where it
+    /// stands, and `ChartingInterface::drawRectangle` (2.1.28, 0x211ecf0) fills
+    /// `floor(low)` to `ceil(high) - 1`. `get_aabb` truncates the box's centre
+    /// toward zero, so a corner cliff's bounds move by a 1/256 tile or two where
+    /// its x or y is negative. That can cross a tile line, so one orientation
+    /// covers different tiles on the two sides of the origin.
     #[must_use]
     pub fn footprint(&self) -> (i64, i64, i64, i64) {
-        let o = CLIFF_FOOTPRINT_AABB[usize::from(self.orientation)];
-        #[allow(clippy::cast_possible_truncation)]
-        let (px, py) = ((self.x * 256.0) as i64, (self.y * 256.0) as i64);
-        let f = |v: i64| v.div_euclid(256);
+        let (b, rot) = self.oriented();
+        let [left, top, right, bottom] = get_aabb(&b, rot).map(i64::from);
         (
-            f(px + i64::from(o[0])),
-            f(px + i64::from(o[2]) - 1),
-            f(py + i64::from(o[1])),
-            f(py + i64::from(o[3]) - 1),
+            left.div_euclid(256),
+            (right - 1).div_euclid(256),
+            top.div_euclid(256),
+            (bottom - 1).div_euclid(256),
         )
     }
 }
@@ -450,24 +420,36 @@ mod tests {
     use super::*;
     use crate::cliffs::catalog::CLIFF_ORIENTATION_NAMES;
 
-    /// The footprint table is the oriented boxes' AABBs at the reference
-    /// cell (2, 2.5), so it describes the real geometry there.
+    /// `east-to-south` reaches 257/256 of a tile left of its centre where x is
+    /// positive, and 255/256 where it is negative: a column less. The game's own
+    /// map of every such case is `oracle-cliff-chart-tiles.json`, which
+    /// `test/wasmChartDrawOrder.spec.ts` grades.
     #[test]
-    fn the_footprint_table_is_the_geometry_at_the_reference_cell() {
-        for (o, name) in CLIFF_ORIENTATION_NAMES.iter().enumerate() {
+    fn the_footprint_depends_on_the_side_of_the_origin() {
+        let relative = |name: &str, x: f64, y: f64| {
             #[allow(clippy::cast_possible_truncation)]
             let c = StandingCliff {
-                x: 2.0,
-                y: 2.5,
-                orientation: o as u8,
+                x,
+                y,
+                orientation: CLIFF_ORIENTATION_NAMES
+                    .iter()
+                    .position(|n| *n == name)
+                    .unwrap() as u8,
             };
-            let (b, rot) = c.oriented();
-            let a = get_aabb(&b, rot);
-            assert_eq!(
-                [a[0] - 512, a[1] - 640, a[2] - 512, a[3] - 640],
-                CLIFF_FOOTPRINT_AABB[o],
-                "{name}"
-            );
+            let (x0, x1, y0, y1) = c.footprint();
+            #[allow(clippy::cast_possible_truncation)]
+            let (tx, ty) = (x.floor() as i64, y.floor() as i64);
+            (x0 - tx, x1 - tx, y0 - ty, y1 - ty)
+        };
+        assert_eq!(relative("east-to-south", 202.0, 202.5), (-2, 2, 0, 3));
+        assert_eq!(relative("east-to-south", -202.0, 202.5), (-1, 2, 0, 3));
+        assert_eq!(relative("none-to-west", 202.0, 202.5), (-3, 0, 0, 2));
+        assert_eq!(relative("none-to-west", -202.0, 202.5), (-3, 0, -1, 2));
+        assert_eq!(relative("east-to-north", 202.0, 202.5), (-1, 2, -3, 0));
+        assert_eq!(relative("east-to-north", 202.0, -201.5), (-1, 2, -3, 1));
+        // A straight box has no rotation, so nothing truncates.
+        for (x, y) in [(202.0, 202.5), (-202.0, -201.5)] {
+            assert_eq!(relative("west-to-east", x, y), (-2, 1, -1, 1));
         }
     }
 }

@@ -32,8 +32,8 @@ use crate::cliffs::gleba_fields::{
     GLEBA_CLIFF_RICHNESS, GLEBA_CLIFF_SMOOTHING,
 };
 use crate::cliffs::placement::{CliffBands, CliffPlacement, TileCollision};
+pub use crate::cliffs::standing::StandingCliff as GlebaCliff;
 use crate::cliffs::standing::{queue_cliffs, QueuedCliff};
-pub use crate::cliffs::standing::{StandingCliff as GlebaCliff, CLIFF_FOOTPRINT_AABB};
 use crate::eval::math::f32r;
 use crate::expressions::gleba_stack::GlebaStack;
 use crate::placement::gleba::{layer, tile_layers, GlebaTiles};

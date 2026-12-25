@@ -657,8 +657,8 @@ describe("the Nauvis ores against a real surface, tile by tile", () => {
 const DEFAULT_TREE_PX = 104;
 /** Pixels where the default map's rocks differ from ours. */
 const DEFAULT_ROCK_PX = 0;
-/** Pixels each arm's cliffs cover, painted on its terrain. */
-const CLIFF_PX = { cliffs: 12581, far: 8575, default: 12475 } as const;
+/** Pixels each arm's cliffs cover, painted on its terrain, over the tiles the map paints (#84). */
+const CLIFF_PX = { cliffs: 12477, far: 8318, default: 12365 } as const;
 /**
  * Pixels where each arm's `all` view differs from the game at High: the
  * trees the ores' roll removed or kept against the expected outcome, and
@@ -702,17 +702,18 @@ const FAST_RESOURCE_PX = {
  * `all` (High: 0 each), and the default map's `cliffs` and `all` (High: 0
  * and `CLIFF_ALL_PX.default`). All five fell with #606 (from 150, 475, 1122,
  * 150 and 544): Fast no longer places cliffs with no tiles under them past the
- * window, which trimmed the cliffs at its edge.
+ * window, which trimmed the cliffs at its edge. Each moved by two with #84, from
+ * 128, 449, 1119, 128 and 567: the same cliffs are wrong, over the map's tiles.
  */
 const FAST_CLIFF_PX = {
-  cliffs: 128,
-  all: 449,
-  far: 1119,
-  defaultCliffs: 128,
-  defaultAll: 567,
+  cliffs: 126,
+  all: 447,
+  far: 1121,
+  defaultCliffs: 126,
+  defaultAll: 565,
 } as const;
 /** Pixels where sixteen Fast 256-pixel tiles differ from one Fast render. */
-const FAST_SEAM_PX_256 = { trees: 1278, rocks: 155, cliffs: 227 } as const;
+const FAST_SEAM_PX_256 = { trees: 1278, rocks: 155, cliffs: 224 } as const;
 
 /**
  * **The app's Fast setting (#589).** Fast places only the window's own

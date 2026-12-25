@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { type ChartMark, inStreamOrder, paintInChartOrder } from "./chartOrder";
-import { CLIFF_AABB, CLIFF_COLOR } from "./cliffFootprint";
+import { cliffBounds, CLIFF_COLOR } from "./cliffFootprint";
 import { withDiffArtifacts } from "./diffArtifacts";
 import graded from "./fixtures/oracle-gleba-real-surface-entities.seed123456.json";
 import defaults from "./fixtures/oracle-gleba-real-surface-entities-default.seed123456.json";
@@ -179,7 +179,7 @@ function expectedFrom(
   for (const [k, x, y, o] of f.entities as [number, number, number, number][]) {
     const name = f.names[k] as string;
     if (name === "cliff-gleba") {
-      const box = CLIFF_AABB[f.orientations![o]!]!;
+      const box = cliffBounds(f.orientations![o]!, x, y);
       if (withCliffs) marks.push({ x, y, box, color: CLIFF, rank: -1 });
       continue;
     }
@@ -800,19 +800,20 @@ describe("the Fast accuracy setting", () => {
 });
 
 /**
- * Pixels where Fast's `all` view differs from the map a player gets: 1,719
- * of 1,048,576 (0.16%), against High's 7. It was 1,709 before #535, when an
+ * Pixels where Fast's `all` view differs from the map a player gets: 1,721
+ * of 1,048,576 (0.16%), against High's 7. It was 1,719 until #84 moved
+ * the cliffs' tiles, 1,709 before #535, when an
  * entity in the wrong place could lie hidden under another, and 1,730 before
  * #606, when Fast placed cliffs with no tiles under them past the window, which
  * trimmed the cliffs at its edge.
  */
-const FAST_ALL_DIFFERING_PX = 1719;
+const FAST_ALL_DIFFERING_PX = 1721;
 
 /**
  * Pixels where sixteen Fast 256-pixel tiles differ from one Fast render of
- * the window: 2,095 (0.20%; 2,177 before #606).
+ * the window: 2,085 (0.20%; 2,095 before #84, 2,177 before #606).
  */
-const FAST_SEAM_PX_256 = 2095;
+const FAST_SEAM_PX_256 = 2085;
 
 function rgbOf(rgba: Uint8ClampedArray): Uint8Array {
   const rgb = new Uint8Array((rgba.length / 4) * 3);

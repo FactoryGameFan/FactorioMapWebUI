@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { type ChartMark, paintInChartOrder } from "./chartOrder";
-import { CLIFF_AABB, CLIFF_COLOR } from "./cliffFootprint";
+import { cliffBounds, CLIFF_COLOR } from "./cliffFootprint";
 import { withDiffArtifacts } from "./diffArtifacts";
 import defaultArm from "./fixtures/oracle-fulgora-real-surface-entities-default.seed123456.json";
 import movedArm from "./fixtures/oracle-fulgora-real-surface-entities-moved.seed123456.json";
@@ -110,7 +110,7 @@ function expectedFrom(f: Capture, terrain: Uint8ClampedArray, view: View) {
     const name = f.names[k]!;
     if (name !== "scrap" && view === "resources") continue;
     if (name === "cliff-fulgora") {
-      const box = CLIFF_AABB[f.orientations[o]!]!;
+      const box = cliffBounds(f.orientations[o]!, x, y);
       marks.push({ x, y, box, color: CLIFF_COLOR, rank: -1 });
       continue;
     }
@@ -133,7 +133,7 @@ function differing(a: ArrayLike<number>, b: ArrayLike<number>): number {
 
 /** Pixels wrong per view in the 256 window: at High, and at Fast. */
 const FROZEN: Record<keyof typeof ARMS, Record<"resources" | "all", [number, number]>> = {
-  default: { resources: [0, 79], all: [0, 109] },
+  default: { resources: [0, 79], all: [0, 110] },
   moved: { resources: [0, 16], all: [0, 31] },
 };
 

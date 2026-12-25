@@ -1,13 +1,14 @@
 /**
  * What does the game's own map show where a cliff, a tree, an ore and a rock
- * share a tile? (#535)
+ * share a tile (#535), and which tiles does it paint for a cliff (#84)?
  *
  *   node --experimental-strip-types scripts/probes/chart-draw-order/capture.ts [whole-window-dir]
  *
  * Run from the repository root, with `FACTORIO_PROBE_ROOT` set to an unpacked
- * Factorio folder and gdb on the PATH. It writes
- * `test/fixtures/oracle-chart-draw-order.json`: the charts of the chunks in
- * `CHUNKS`. Given a folder, it also writes each planet's whole window there.
+ * Factorio folder and gdb on the PATH. It writes the fixture of one of `SETS`,
+ * `FMW_SET` or `order`: the charts of that set's chunks. Given a folder, it also
+ * writes each planet's whole window there, with its cliffs and the boxes of its
+ * other entities, for `cliff-tiles.ts`.
  * See the README beside this file.
  */
 import { execFile } from "node:child_process";
@@ -23,42 +24,93 @@ const ORACLE = join(process.env.HOME ?? "", ".cargo", "bin", "factorio-oracle");
 const VERSION = process.env.FACTORIO_PROBE_VERSION ?? "2.1.28";
 const ROOT = process.env.FACTORIO_PROBE_ROOT;
 const WHOLE = process.argv[2];
-const FIXTURE = join(HERE, "..", "..", "..", "test", "fixtures", "oracle-chart-draw-order.json");
 if (!ROOT) throw new Error("set FACTORIO_PROBE_ROOT to an unpacked Factorio folder");
 
-const SEED = Number(process.env.FMW_SEED ?? "123456");
-/** Half the window, in chunks: the window is -HALF * 32 to HALF * 32. */
-const HALF = Number(process.env.FMW_HALF ?? "8");
-/**
- * The chunks kept: ones where the order decides a pixel and nothing else is in
- * the way (no left-out ore, no plant or chimney the app does not draw).
- */
-const CHUNKS: Record<string, [number, number][]> = {
-  nauvis: [
-    [7, -8],
-    [5, -5],
-    [-7, -2],
-    [-5, -2],
-  ],
-  vulcanus: [
-    [-5, 0],
-    [1, -5],
-  ],
-  fulgora: [
-    [1, 5],
-    [5, 2],
-    [5, 5],
-    [-1, -5],
-  ],
-  gleba: [
-    [-1, -7],
-    [1, -7],
-    [1, 1],
-    [5, -5],
-  ],
+interface CaptureSet {
+  fixture: string;
+  about: string;
+  seed: number;
+  /** Half the window, in chunks: the window is -half * 32 to half * 32. */
+  half: number;
+  /** Charting is queued and runs a few chunks a tick. */
+  ticks: number;
+  chunks: Record<string, [number, number][]>;
+}
+
+const SETS: Record<string, CaptureSet> = {
+  /**
+   * Chunks where the order decides a pixel and nothing else is in the way (no
+   * left-out ore, no plant or chimney the app does not draw).
+   */
+  order: {
+    fixture: "oracle-chart-draw-order.json",
+    about:
+      "The game's own map of chunks where a cliff, a tree, an ore or a rock share tiles, read with LuaForce.get_chunk_chart (#535). Captured by scripts/probes/chart-draw-order.",
+    seed: 123456,
+    half: 8,
+    ticks: 1200,
+    chunks: {
+      nauvis: [
+        [7, -8],
+        [5, -5],
+        [-7, -2],
+        [-5, -2],
+      ],
+      vulcanus: [
+        [-5, 0],
+        [1, -5],
+      ],
+      fulgora: [
+        [1, 5],
+        [5, 2],
+        [5, 5],
+        [-1, -5],
+      ],
+      gleba: [
+        [-1, -7],
+        [1, -7],
+        [1, 1],
+        [5, -5],
+      ],
+    },
+  },
+  /**
+   * Chunks with cliffs whose tiles depend on the side of the origin they are on:
+   * every orientation and quadrant where that happens.
+   */
+  cliffs: {
+    fixture: "oracle-cliff-chart-tiles.json",
+    about:
+      "The game's own map of chunks with cliffs whose tiles depend on the side of the origin they are on, read with LuaForce.get_chunk_chart (#84). Captured by scripts/probes/chart-draw-order with FMW_SET=cliffs.",
+    seed: 777001,
+    half: 16,
+    ticks: 4000,
+    chunks: {
+      nauvis: [
+        [-5, 9],
+        [11, -8],
+      ],
+      vulcanus: [
+        [-9, -15],
+        [-6, 13],
+      ],
+      fulgora: [
+        [-14, -15],
+        [-12, 4],
+      ],
+      gleba: [
+        [-14, -15],
+        [-3, -15],
+      ],
+    },
+  },
 };
-/** Charting is queued and runs a few chunks a tick. */
-const TICKS = 1200;
+const SET = SETS[process.env.FMW_SET ?? "order"];
+if (!SET) throw new Error(`FMW_SET is one of ${Object.keys(SETS).join(", ")}`);
+const FIXTURE = join(HERE, "..", "..", "..", "test", "fixtures", SET.fixture);
+const { chunks: CHUNKS, ticks: TICKS } = SET;
+const HALF = Number(process.env.FMW_HALF ?? SET.half);
+const SEED = Number(process.env.FMW_SEED ?? SET.seed);
 
 const controlLua = (planet: string): string => `
 local HALF, TICKS = ${String(HALF)}, ${String(TICKS)}
@@ -66,6 +118,8 @@ script.on_init(function()
   local s = ${planet === "nauvis" ? 'game.surfaces["nauvis"]' : `game.planets["${planet}"].create_surface()`}
   s.request_to_generate_chunks({ 0, 0 }, HALF + 3)
   s.force_generate_chunk_requests()
+  -- A demolisher breaks cliffs on its way while the map is charted.
+  for _, e in pairs(s.find_entities_filtered({ type = "segmented-unit" })) do e.destroy() end
   storage.surface = s.index
   helpers.write_file("oracle-dump.json", helpers.table_to_json({ seed = s.map_gen_settings.seed }))
 end)
@@ -82,7 +136,16 @@ script.on_event(defines.events.on_tick, function()
       chunks[#chunks + 1] = { x = x, y = y, rgb565 = helpers.encode_string(raw) }
     end
   end
-  helpers.write_file("chart.json", helpers.table_to_json({ chunks = chunks }))
+  local cliffs, others = {}, {}
+  for _, e in pairs(s.find_entities({ { -HALF * 32 - 8, -HALF * 32 - 8 }, { HALF * 32 + 8, HALF * 32 + 8 } })) do
+    if e.type == "cliff" and e.name ~= "crater-cliff" then
+      cliffs[#cliffs + 1] = { e.cliff_orientation, e.position.x, e.position.y }
+    else
+      local b = e.bounding_box
+      others[#others + 1] = { b.left_top.x, b.left_top.y, b.right_bottom.x, b.right_bottom.y }
+    end
+  end
+  helpers.write_file("chart.json", helpers.table_to_json({ chunks = chunks, cliffs = cliffs, others = others }))
 end)
 `;
 
@@ -135,12 +198,14 @@ async function capture(planet: string) {
     if (!gdb.stdout.includes("probe: charting")) {
       throw new Error(`gdb failed:\n${gdb.stdout.slice(-2000)}${gdb.stderr.slice(-2000)}`);
     }
-    const { chunks } = JSON.parse(await readFile(join(written, "chart.json"), "utf8")) as {
-      chunks: Chart[];
-    };
+    const { chunks, cliffs, others } = JSON.parse(
+      await readFile(join(written, "chart.json"), "utf8"),
+    ) as { chunks: Chart[]; cliffs: unknown[]; others: unknown[] };
     const arm = { planet, surfaceSeed: seed, chunks };
-    if (WHOLE)
-      await writeFile(join(WHOLE, `${planet}.json`), JSON.stringify({ ...arm, half: HALF }));
+    if (WHOLE) {
+      const whole = JSON.stringify({ ...arm, half: HALF, cliffs, others });
+      await writeFile(join(WHOLE, `${planet}.json`), whole);
+    }
     const kept = (CHUNKS[planet] ?? []).map(([x, y]) => {
       const chunk = chunks.find((c) => c.x === x && c.y === y);
       if (!chunk) throw new Error(`${planet} has no chunk ${String(x)}, ${String(y)}`);
@@ -156,8 +221,7 @@ const arms = await Promise.all(Object.keys(CHUNKS).map(capture));
 await writeFile(
   FIXTURE,
   `${JSON.stringify({
-    about:
-      "The game's own map of chunks where a cliff, a tree, an ore or a rock share tiles, read with LuaForce.get_chunk_chart (#535). Captured by scripts/probes/chart-draw-order.",
+    about: SET.about,
     field_notes: {
       rgb565:
         "32 x 32 pixels, row-major, RGB565 little-endian, zlib-compressed and base64-encoded by helpers.encode_string.",

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { type ChartMark, paintInChartOrder } from "./chartOrder";
-import { CLIFF_AABB, CLIFF_COLOR } from "./cliffFootprint";
+import { cliffBounds, CLIFF_COLOR } from "./cliffFootprint";
 import { withDiffArtifacts } from "./diffArtifacts";
 import defaultArm from "./fixtures/oracle-vulcanus-real-surface-entities-default.seed123456.json";
 import movedArm from "./fixtures/oracle-vulcanus-real-surface-entities-moved.seed123456.json";
@@ -115,7 +115,7 @@ function expectedFrom({ f, box }: Arm, terrain: Uint8ClampedArray, view: View) {
   for (const [k, x, y, o] of f.entities as [number, number, number, number][]) {
     const name = f.names[k]!;
     if (name === "cliff-vulcanus") {
-      const box = CLIFF_AABB[f.orientations[o]!]!;
+      const box = cliffBounds(f.orientations[o]!, x, y);
       if (on("cliffs")) marks.push({ x, y, box, color: CLIFF_COLOR, rank: -1 });
       continue;
     }
@@ -156,9 +156,9 @@ function grade(label: string, want: Uint8ClampedArray, ours: Uint8ClampedArray, 
 
 /** Pixels wrong per view in the 512 window: at High, and at Fast. */
 const FROZEN: Record<keyof typeof ARMS, Record<Exclude<View, "terrain">, [number, number]>> = {
-  default: { rocks: [0, 145], resources: [0, 69], cliffs: [0, 440], all: [0, 488] },
+  default: { rocks: [0, 145], resources: [0, 69], cliffs: [0, 438], all: [0, 486] },
   // The 61 are rocks we draw and a demolisher crushed.
-  moved: { rocks: [61, 324], resources: [0, 107], cliffs: [0, 748], all: [61, 932] },
+  moved: { rocks: [61, 324], resources: [0, 107], cliffs: [0, 750], all: [61, 930] },
 };
 
 describe("Vulcanus's entities against a real surface", () => {
