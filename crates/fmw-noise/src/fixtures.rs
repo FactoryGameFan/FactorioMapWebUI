@@ -2428,7 +2428,7 @@ fn pow_series<'a>(fixture: &'a Json, exponent: &str) -> &'a [Json] {
 ///
 /// | exponent | model | matches |
 /// | --- | --- | --- |
-/// | `1/3`, `2.5` | fastapprox via `Math::powSafe` | 123/123 |
+/// | `1/3`, `2.5` | fastapprox, the run-time `pow` | 123/123 |
 /// | `0.5` | exact `sqrt` | 123/123 |
 /// | integral | exact exponentiation by squaring | 123/123 |
 ///
@@ -2510,7 +2510,7 @@ fn the_pow_fixture_still_discriminates_between_the_three_branches() {
          special case has been misread or the fixture no longer discriminates"
     );
 
-    // An INTEGRAL exponent takes powSafe's exact squaring path. That matters
+    // An INTEGRAL exponent takes the operator's exact squaring path. That matters
     // because `fast_pow`'s other call sites pass an integer `octaves`, which
     // makes "so those are wrong too" a very natural inference - and it is
     // FALSE: swapping the multioctave norm to squaring makes its oracle error
@@ -2792,7 +2792,7 @@ fn reproduces_the_games_slider_rescale_at_all_seven_probe_points() {
     );
 
     // And the noise machine's fastapprox `^` misses almost all of them, which
-    // is why this resolves on the prototype side rather than through powSafe.
+    // is the evidence that the compiler folds this `^` with an exact power.
     let fastapprox_misses = points
         .iter()
         .filter(|key| {
@@ -9414,15 +9414,12 @@ fn reproduces_the_games_nauvis_cliffiness_gate_exactly_at_both_seeds() {
         let fields = NauvisCliffFields::new(&CliffFieldParams::defaults(seed));
 
         // The cutoff at the default levers, frozen so a lever-math slip shows
-        // up here rather than as a handful of moved gate answers.
-        // At the default levers `slider_to_linear(1, -1, 1)` is 0, so the gap
-        // size is exactly 0.5 and the cutoff is `2 * 0.5^1.5` - which is
-        // `1/sqrt(2)`, bit for bit. Written as the constant because it IS the
-        // constant, not because clippy asked: an identity is a stronger thing
-        // to freeze than a transcription of sixteen digits.
+        // up here rather than as a handful of moved gate answers. The gap is
+        // exactly 0.5 there, so the cutoff is `2 * 0.5^1.5` = `1/sqrt(2)`, as
+        // the game's f32. `oracle-noise-op-edges.json` grades the other levers.
         assert_eq!(
             fields.cliff_cutoff(),
-            std::f64::consts::FRAC_1_SQRT_2,
+            f64::from(std::f32::consts::FRAC_1_SQRT_2),
             "cliff_cutoff at the default levers"
         );
 
@@ -9501,7 +9498,7 @@ fn the_cliffiness_gate_sits_far_enough_from_its_cutoff_that_a_bent_leaf_cannot_f
     let fixture = load_captured_at("test/fixtures/oracle-cliffiness.seed123456.json", "2.1.11");
     let positions = fixture_positions(&fixture, "positions");
 
-    for &(seed, closest) in &[(123_456u32, 3.402_424e-3f64), (777_771, 2.343_776e-4)] {
+    for &(seed, closest) in &[(123_456u32, 3.402_412e-3f64), (777_771, 2.343_655e-4)] {
         let fields = NauvisCliffFields::new(&CliffFieldParams::defaults(seed));
         let cutoff = fields.cliff_cutoff();
         let mut nearest = f64::INFINITY;
@@ -9573,10 +9570,7 @@ fn the_rock_fixture_grades_the_intermediate_because_the_shipped_field_is_zero_th
 // Phase 6 (#226), the Nauvis enemy-base layer.
 // ---------------------------------------------------------------------------
 
-use crate::enemies::catalog::{
-    enemy_density, enemy_intensity, enemy_spot_quantity, enemy_spot_radius, EnemyControls,
-    ENEMY_PLACEMENT_CAP,
-};
+use crate::enemies::catalog::ENEMY_PLACEMENT_CAP;
 use crate::enemies::field::{EnemyBaseField, EnemyFieldParams};
 use crate::eval::math::min2;
 
@@ -9967,99 +9961,6 @@ fn the_port_and_the_game_never_straddle_the_footprint_cut() {
             "seed {seed}: a value sits {margin:e} from the cut - rounding could flip it"
         );
     }
-}
-
-#[test]
-fn every_enemy_distance_scalar_saturates_at_2400_tiles() {
-    // `enemy_intensity` clamps its distance at 2400, so the radius, quantity,
-    // frequency and density are all flat past it. A sweep placed beyond 2400
-    // would grade the clamp and nothing else, which is worth knowing before
-    // choosing tier-2 windows.
-    //
-    // The values are the TypeScript's, measured at the default controls.
-    let c = EnemyControls::defaults();
-    for &(d, radius, quantity) in &[
-        (0.0f64, 15.0f64, 117.809_724_509_617_24f64),
-        (325.0, 19.0, 239.424_266_788_582_1),
-        (1000.0, 27.307_692_307_692_307, 710.824_462_802_164_8),
-        (2400.0, 44.538_461_538_461_54, 3_083.990_258_184_562_7),
-    ] {
-        assert!(
-            (enemy_spot_radius(d, &c) - radius).abs() < 1e-12,
-            "radius at {d}: {} vs {radius}",
-            enemy_spot_radius(d, &c)
-        );
-        assert!(
-            (enemy_spot_quantity(d, &c) - quantity).abs() < 1e-9,
-            "quantity at {d}: {} vs {quantity}",
-            enemy_spot_quantity(d, &c)
-        );
-    }
-    // Flat past the clamp, all four of them.
-    for &d in &[2400.0f64, 3000.0, 6000.0, 1e9] {
-        assert_eq!(enemy_intensity(d), enemy_intensity(2400.0), "intensity {d}");
-        assert_eq!(enemy_spot_radius(d, &c), enemy_spot_radius(2400.0, &c));
-        assert_eq!(enemy_spot_quantity(d, &c), enemy_spot_quantity(2400.0, &c));
-        assert_eq!(enemy_density(d, &c), enemy_density(2400.0, &c));
-    }
-    // And NOT flat below it, or the assertions above would be vacuous.
-    assert_ne!(enemy_spot_radius(0.0, &c), enemy_spot_radius(2400.0, &c));
-    assert_ne!(enemy_density(0.0, &c), enemy_density(2399.0, &c));
-}
-
-#[test]
-fn the_spot_quantity_cube_is_powf_and_a_plain_product_would_diverge() {
-    // `enemySpotQuantity` writes `radius ** 3`, which is `Math.pow`. The obvious
-    // translation `r * r * r` is a different function, and this is not a
-    // stylistic claim: over every integer distance from 0 to 2400 at six size
-    // sliders - 14,406 radii - the two disagree on about a quarter of them by
-    // one f64 ULP. CLAUDE.md records the same trap for `p ** octaves`, where
-    // `powi` disagreed with V8.
-    //
-    // This test reproduces the measurement rather than citing it, so the claim
-    // cannot rot.
-    //
-    // **The exact count is NOT portable, and freezing one made CI red.** `powf`
-    // is the HOST libm, so the number is a property of the machine as much as
-    // of the arithmetic: 3,653 on macOS/aarch64 and 3,651 on the Linux/x86_64
-    // runner, measured on both. An `assert_eq!` on 3,653 passed locally and
-    // failed the `rust` job on every Linux run.
-    //
-    // So the assertion is on the FRACTION. This is deliberately an exception to
-    // this file's "a mismatch is a finding, never a bound to widen" rule, and
-    // the exception is narrow: that rule governs counts that grade the PORT
-    // against the game's own ground truth, where a bound can swallow a real
-    // defect. This test grades neither the port nor a fixture - it compares
-    // libm against algebra - and its content is that the two disagree OFTEN
-    // rather than by exactly how much. `total` stays exact, because the shape
-    // of the sweep is ours and does not depend on the host.
-    let mut differ = 0usize;
-    let mut total = 0usize;
-    for d in 0..=2400 {
-        for &size in &[1.0f64, 0.5, 2.0, 3.0, 6.0, 1.0 / 6.0] {
-            let c = EnemyControls {
-                frequency: 1.0,
-                size,
-            };
-            #[allow(clippy::cast_precision_loss)]
-            let r = enemy_spot_radius(f64::from(d), &c);
-            total += 1;
-            if r.powf(3.0) != r * r * r {
-                differ += 1;
-            }
-        }
-    }
-    assert_eq!(total, 14_406, "the sweep changed shape");
-    // Both known hosts land at 25.4%, so the window is wide enough for a libm
-    // we have not met and far too narrow for a port that used one function
-    // twice: identical operands give 0, and a wholly wrong radius gives 14,406.
-    #[allow(clippy::cast_precision_loss)]
-    let fraction = differ as f64 / total as f64;
-    assert!(
-        (0.20..0.30).contains(&fraction),
-        "powf vs a plain product: {differ} of {total} ({:.1}%)",
-        fraction * 100.0
-    );
 }
 
 // ---------------------------------------------------------------------------
@@ -13159,3 +13060,6 @@ mod gleba_towers;
 
 // Vulcanus (#22, #84): every autoplaced entity against a real surface.
 mod vulcanus_entities;
+
+// The noise machine's operators at their edges (#532).
+mod noise_op_edges;

@@ -35,6 +35,7 @@ use crate::eval::primitives::{basis_noise_expr, BasisExprParams};
 use crate::expressions::elevation_nauvis::{ElevationNauvis, ElevationNauvisParams};
 use crate::expressions::nauvis_map_type::{MapElevation, NauvisOverrides};
 use crate::expressions::nauvis_shared::{NauvisShared, NauvisSharedParams};
+use crate::fast_approx::folded_three_halves;
 
 use super::catalog::{
     modified_elevation_interval, modified_richness, CliffControls, CliffSettings,
@@ -138,11 +139,12 @@ impl NauvisCliffFields {
             f64::from(slider_to_linear(cliff_frequency, -1.7, 1.7)),
             f64::from(slider_to_linear(cliff_richness, -1.0, 1.0)),
         );
-        let cliff_gap_size = 0.5 - 0.5 * f64::from(slider_to_linear(cliff_richness, -1.0, 1.0));
-        // `**` in the TypeScript, which is `Math.pow` - exact, not the noise
-        // machine's fastapprox. This resolves on the prototype side, the same
-        // place `slider_rescale`'s `^` does.
-        let cliff_cutoff = 2.0 * cliff_gap_size.powf(1.5);
+        // `2 * cliff_gap_size ^ 1.5`. `cliff_richness` is a constant to the
+        // compiler, so it folds the whole of it: each step in f32, and the `^`
+        // exactly rather than by fastapprox (#532).
+        let cliff_gap_size =
+            f32r(0.5 - f32r(0.5 * f64::from(slider_to_linear(cliff_richness, -1.0, 1.0))));
+        let cliff_cutoff = f32r(2.0 * f64::from(folded_three_halves(cliff_gap_size as f32)));
 
         Self {
             shared,

@@ -26,7 +26,7 @@
 //! machine folds these scalars once. Folding does not change the precision the
 //! machine folds them at.
 
-use crate::eval::math::{f32r, max2, min2, PI};
+use crate::eval::math::{clamp, f32r, max2, min2, PI};
 use crate::fast_approx::{fast_cbrt, folded_cbrt};
 
 use super::nauvis_catalog::ResourceParams;
@@ -92,19 +92,6 @@ impl ResourceControlLevers {
             size: self.size,
         }
     }
-}
-
-/// `Math.min(Math.max(v, lo), hi)`, written as the TypeScript writes it.
-///
-/// NOT [`crate::eval::math::clamp`], which is the comparison form
-/// `v < lo ? lo : v > hi ? hi : v`. The two differ on a negative zero: with
-/// `lo = 0`, `Math.max(-0, 0)` is `+0` while the comparison form returns `-0`
-/// unchanged. No reachable input here produces a `-0` numerator, so this is
-/// fidelity rather than a fix - but the argument order is inventoried in the
-/// port survey for a reason, and picking the other helper would quietly change
-/// which one this is.
-fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
-    min2(max2(v, lo), hi)
 }
 
 /// -1 (no starting area), 0 (false), 1 (true). Base resources are only 1 or 0.

@@ -224,11 +224,11 @@ pub struct QuickPersistenceParams {
 /// this wrapper at 114/152 exact and worst 1.964e-3 even after the op beneath
 /// it was bit-exact; in f32 it is 152/152, worst 0.
 ///
-/// `^` has an integral exponent, so [`noise_machine_pow`] takes its
-/// exponentiation-by-squaring branch. **The fixture cannot discriminate that
-/// branch** - `Math.pow` narrowed to f32 also scores 152/152, because the only
-/// bases are 0.5 and 0.6 at exponents 0, 2, 3 and 4. Squaring is used because
-/// it is what the game does, not because the fixture chose it.
+/// Both operands of each `^` are constants, so the game folds them with the
+/// exact `Math::powPrecise` and narrows (#532). [`noise_machine_pow`]'s repeated
+/// squaring stands in for that: it agrees at every base the game's data has, 0.5
+/// and 2, where both are exact, and at the fixture's 0.5 and 0.6 (152/152 either
+/// way).
 #[must_use]
 pub fn quick_persistence_terms(params: &QuickPersistenceParams) -> QuickOctaves {
     let oism = params.octave_input_scale_multiplier as f32;

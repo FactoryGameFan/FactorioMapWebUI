@@ -226,7 +226,7 @@ fn cube_f32(a: f32) -> f32 {
 /// could reach zero away from any point.
 ///
 /// It then goes through the fastapprox pair rather than a real cube root -
-/// `Math::log2f`, multiply by `f32(1/3)`, `Math::exp2f` - which is worth ~1e-5
+/// `fast_log2`, multiply by `f32(1/3)`, `fast_exp2` - which is worth ~1e-5
 /// relative error and is required for a bit-exact match. An exact cube root
 /// scores 25 of 175.
 #[must_use]

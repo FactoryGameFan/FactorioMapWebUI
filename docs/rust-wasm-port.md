@@ -505,6 +505,7 @@ are about 5e-5 apart.
 
 `fast_approx::folded_cbrt` is the folded one. It is a chain of 25 square roots,
 so it uses no libm and gives the same bits on every host and in WASM.
+`folded_three_halves` is the same fold for the cliff cutoff's `^ 1.5`.
 
 **Do not take a cone-versus-basement split off a subtraction.** `field -
 blobTerm == basement` looks like the spot field and is not: `(a + b) - b` is not
@@ -544,6 +545,23 @@ byte-identical across them - 2.1.17's whole diff against 2.1.16 is four
 map-gen. So `refs:sync --fixtures` overstates staleness by four versions, and a
 fixture captured at any of them is comparable with one captured at any other.
 `oracle-slider-to-linear.seed123456.json` is the first captured at 2.1.17.
+
+### The machine's operators at their edges
+
+Graded by `fixtures/noise_op_edges.rs` against 33 captured expressions (#532).
+Use the shared helpers, not Rust's own operators:
+
+| Lua                | port                | what differs from the obvious translation                     |
+| ------------------ | ------------------- | ------------------------------------------------------------- |
+| `x ^ 3`            | f32 multiplies      | not `powf`: an f64 enemy density missed 77% of values         |
+| `x ^ (-3)`         | `noise_machine_pow` | 1 over the f32 multiplies                                     |
+| `x ^ (1/3)`        | `fast_cbrt`         | 0 at 0, and NaN below it; the raw approximation gives 1.8e-13 |
+| `a % b`            | `eval::math::modulo` | floored, so not Rust's `%` for a negative `a`                |
+| `clamp(v, lo, hi)` | `eval::math::clamp` | swapped bounds give `hi`, a NaN gives `lo`                    |
+
+**The last bits of a spot density can add or remove a base.** Its mean sets the
+total quantity a region gets, so a tiny error now and then moves the cut by one
+spot. Eight maps where that happens are in the fixture, with the game's answer.
 
 ### The findings this port produced, and how they were settled
 

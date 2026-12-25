@@ -1,6 +1,8 @@
 //! Enemy-base constants and distance scalars, ported from
 //! `src/noise/enemies/enemyCatalog.ts`.
 
+use crate::eval::math::{clamp, f32r, max2};
+
 /// `basis_noise` / `spot_noise` `seed1` for the enemy layer.
 pub const ENEMY_SEED1: u32 = 123;
 
@@ -120,71 +122,52 @@ impl EnemyControls {
 ///
 /// **Everything below saturates at `distance = 2400`**, so a sweep placed past
 /// it grades the clamp and nothing else.
+///
+/// This and the scalars after it round to f32 at every step, in the Lua's
+/// order, as the noise machine does.
 #[must_use]
 pub fn enemy_intensity(distance: f64) -> f64 {
-    crate::eval::math::clamp(distance, 0.0, 2400.0) / 325.0
+    f32r(clamp(distance, 0.0, 2400.0) / 325.0)
 }
 
-/// `max(0, sqrt(size) * (15 + 4*intensity))`.
+/// `max(0, sqrt(size) * (15 + 4 * intensity))`.
 #[must_use]
 pub fn enemy_spot_radius(distance: f64, controls: &EnemyControls) -> f64 {
     let intensity = enemy_intensity(distance);
-    crate::eval::math::max2(0.0, controls.size.sqrt() * (15.0 + 4.0 * intensity))
+    max2(
+        0.0,
+        f32r(f32r(controls.size.sqrt()) * f32r(15.0 + f32r(4.0 * intensity))),
+    )
 }
 
-/// `(PI/90) * radius^3`.
+/// `pi / 90 * radius ^ 3`.
 ///
-/// # `powf`, not `powi`, and not `r * r * r`
-///
-/// The TypeScript writes `radius ** 3`, which is `Math.pow`. Measured over
-/// every integer distance from 0 to 2400 at six size sliders - 14,406 radii -
-/// `r ** 3` and `r * r * r` differ at **about a quarter of them**, by one f64
-/// ULP. `powi(3)` is the same trap: CLAUDE.md records it disagreeing with V8 by
-/// one ULP on `p ** octaves`, which is why `multioctave_noise` uses `powf`.
-///
-/// **This is Nauvis's first transcendental**, so it looked like the layer's #270
-/// exposure: `cargo test` runs on the host libm and cannot see a
-/// `wasm32-unknown-unknown` difference, and the usual mitigation - computing the
-/// value in V8 and passing it across - does not apply, because this is evaluated
-/// per SPOT at a position-dependent distance rather than once per render.
-///
-/// **Measured, that exposure is almost entirely absorbed, and by something one
-/// level down.** The consumer narrows to f32: the cone's `peak` is
-/// `f32(f32(3q) / ...)`, and an f32 carries about 1.2e-7 of relative precision.
-/// Bracketed by planting a multiplicative error into the TypeScript and running
-/// the tier-2 sweep:
-///
-/// | relative change in `quantity` | tier 2 |
-/// | --- | --- |
-/// | 1e-7 | RED |
-/// | 1e-9, 1e-12 | not seen |
-///
-/// One f64 ULP is 2.2e-16, so `powf` against `r * r * r` is **two orders of
-/// magnitude below what any tier can resolve** - planted, it is not seen. The
-/// same argument covers a one-ULP wasm-libm difference in `powf` itself.
-///
-/// So write `powf` because it is what the reference writes, not because a
-/// fixture would catch you. The thing that pins it is
-/// `fixtures::the_spot_quantity_cube_is_powf_and_a_plain_product_would_diverge`,
-/// which measures the divergence directly rather than through a consumer that
-/// rounds it away.
+/// The cube is two f32 multiplies. The game compiles a `^` with a constant
+/// whole exponent to repeated squaring (`PowInt`), not to a libm power (#532).
 #[must_use]
 pub fn enemy_spot_quantity(distance: f64, controls: &EnemyControls) -> f64 {
-    let radius = enemy_spot_radius(distance, controls);
-    (std::f64::consts::PI / 90.0) * radius.powf(3.0)
+    let r = enemy_spot_radius(distance, controls);
+    f32r(f32r(std::f64::consts::PI / 90.0) * f32r(f32r(r * r) * r))
 }
 
-/// `(1e-5 + 3e-6*intensity) * controls.frequency`.
+/// `(0.00001 + 0.000003 * intensity) * controls.frequency`.
 #[must_use]
 pub fn enemy_frequency(distance: f64, controls: &EnemyControls) -> f64 {
-    let intensity = enemy_intensity(distance);
-    (1e-5 + 3e-6 * intensity) * controls.frequency
+    let per_tile = f32r(f32r(1e-5) + f32r(f32r(3e-6) * enemy_intensity(distance)));
+    f32r(per_tile * f32r(controls.frequency))
 }
 
-/// `quantity * max(0, frequency)`.
+/// `quantity * max(0, frequency)`, the field's `density_expression`.
+///
+/// Its mean over a region's candidates is the total quantity that region gets,
+/// so its last bits can decide whether one more base fits. In f64 one base in the
+/// 121 regions around the start came or went on about 1 default map in 50,000, and on
+/// 1 in 3,000 at frequency 600% and size 33% (#532).
 #[must_use]
 pub fn enemy_density(distance: f64, controls: &EnemyControls) -> f64 {
     let quantity = enemy_spot_quantity(distance, controls);
     let frequency = enemy_frequency(distance, controls);
-    quantity * crate::eval::math::max2(0.0, frequency)
+    f64::from(crate::poison::f32_result(
+        (quantity * max2(0.0, frequency)) as f32,
+    ))
 }

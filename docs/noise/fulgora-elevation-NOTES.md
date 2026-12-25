@@ -770,6 +770,12 @@ this file - a hypothesis that only shrinks a residual is still a hypothesis.
 
 ### The `%` sign convention - checked the OPERAND, not the modulo result; CLOSED by a wide sweep
 
+**Settled 2026-12-24 (#532): the game's `%` is a FLOORED modulo**, so it is not
+JavaScript's or Rust's `%`. The port now uses `eval::math::modulo`. The finding
+below still holds: neither operand goes below 0. The game agrees at 25 pairs of
+island sliders, 20,000 positions each: the smallest operands were 2.2e-5 and
+0.52.
+
 `pyramidsBanding` is `(fulgora_pyramids * 8) % 1` and `spotsBanding` is
 `spotsPrebanding % 1` - both JS `%`, whose sign follows the dividend the way
 C's `fmod` does, unlike a flooring modulo (whose sign follows the divisor and

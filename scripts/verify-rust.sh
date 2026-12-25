@@ -484,6 +484,13 @@ POISONED_TESTS=(
   # hook bends both sides alike.
   fixtures::the_vulcanus_ore_roll_is_the_chunk_batch
   resources::vulcanus_ore_roll::tests::every_tile_of_a_chunk_reads_its_own_draw_of_the_chunk_batch
+
+  # The operators at their edges (#532): the hooks in `modulo`,
+  # `folded_three_halves`, `enemy_density` and the reciprocal branch of
+  # `noise_machine_pow`, which nothing above reaches on its own.
+  fixtures::noise_op_edges::reproduces_the_games_pow_modulo_and_clamp_at_their_edges
+  fixtures::noise_op_edges::reproduces_the_games_cliff_cutoff_at_every_richness
+  fixtures::noise_op_edges::reproduces_the_games_enemy_spot_density_with_both_sliders_moved
 )
 
 # The poisoned run executes ONLY the listed tests (`--exact` with every name as

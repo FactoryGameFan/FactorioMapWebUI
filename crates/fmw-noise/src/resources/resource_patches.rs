@@ -19,7 +19,7 @@
 //! being re-derived here. A trait object would hide which of the two is running.
 
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
-use crate::eval::math::{f32r, max2, min2};
+use crate::eval::math::{clamp, f32r, max2};
 
 use super::nauvis_catalog::ResourceParams;
 use super::regular_patches::{richness_distance_factor, RegularPatches, RegularPatchesCtx};
@@ -151,7 +151,7 @@ impl ResourcePatches {
             Self::RegularOnly(regular) => regular.probability(x, y),
             Self::Combined { levers, .. } => {
                 if levers.size > 0.0 {
-                    min2(max2(self.field(x, y), 0.0), 1.0)
+                    clamp(self.field(x, y), 0.0, 1.0)
                 } else {
                     0.0
                 }
@@ -301,7 +301,7 @@ impl ChunkPatches<'_> {
             (Some(v), None) | (None, Some(v)) => v,
             (None, None) => return 0.0,
         };
-        min2(max2(field, 0.0), 1.0)
+        clamp(field, 0.0, 1.0)
     }
 }
 
