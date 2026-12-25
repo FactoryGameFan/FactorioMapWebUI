@@ -11,6 +11,7 @@
 //! memory, read a result back - before any noise math depended on it.
 
 pub mod abi;
+mod chart;
 pub mod render;
 
 use fmw_noise::{

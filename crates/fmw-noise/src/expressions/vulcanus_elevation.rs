@@ -277,7 +277,7 @@ impl<'a> VulcanusElevation<'a> {
     /// in a traced Vulcanus preview - and reads it one column and row over in
     /// the SAME chunk. So the last tile's neighbour is column 32 of this
     /// chunk, which [`At::shifted`] keeps, not column 0 of the next. `grid` is
-    /// 1 for every tile consumer, the only ones that build an [`At::Grid`].
+    /// 1 for every tile consumer and 4 for the cliff generator (#535).
     #[must_use]
     pub fn basalt_lakes_multisample_at(&self, at: At, grid: f64) -> f64 {
         match at {

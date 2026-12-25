@@ -491,6 +491,9 @@ POISONED_TESTS=(
   fixtures::noise_op_edges::reproduces_the_games_pow_modulo_and_clamp_at_their_edges
   fixtures::noise_op_edges::reproduces_the_games_cliff_cutoff_at_every_richness
   fixtures::noise_op_edges::reproduces_the_games_enemy_spot_density_with_both_sliders_moved
+  # Ore patches whose spacing ties, and the cliff generator's corners (#535).
+  fixtures::noise_op_edges::the_ore_patches_agree_with_the_game_where_the_spacing_ties
+  fixtures::cliff_lattice::the_cliff_generator_reads_the_grid
 )
 
 # The poisoned run executes ONLY the listed tests (`--exact` with every name as

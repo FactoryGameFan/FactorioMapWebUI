@@ -446,21 +446,6 @@ impl GlebaEntity {
             _ => GlebaPaint::Blend(crate::trees::catalog::TREE_MAP_COLOR, 102),
         }
     }
-
-    /// The order a render paints entities in: the blended trees first, then
-    /// the two white plants, then stone and the stromatolites, then the nests. Footprints are
-    /// whole tiles, so two entities whose boxes do not meet can still share a
-    /// tile; a fixed class order makes the pixels independent of the order
-    /// entities were placed in (blends of one colour commute).
-    #[must_use]
-    pub fn paint_pass(self) -> u8 {
-        match self.paint() {
-            GlebaPaint::Blend(..) => 0,
-            GlebaPaint::Solid(_) if self.is_plant() => 1,
-            GlebaPaint::Solid(_) if self.is_nest() => 3,
-            GlebaPaint::Solid(_) => 2,
-        }
-    }
 }
 
 /// The colour a map draws a pentapod nest in.

@@ -359,6 +359,13 @@ phase and match `src/noise/spotSelection.ts` instruction-for-instruction:
   eventually guaranteed, so the game has nothing like `spotSelection.ts`'s
   `MAX_TRIED` (that is a pure safety net). The inline candidate RNG re-confirms
   the primes `0x1ee3/0x1eef/0x1ef7` (7907/7919/7927) and base `0x3fbe2c`.
+  **Every step of that test is f32** (2.1.28, #535): the spacing, its square,
+  the decay and the squared distance. It matters only at a tie. The default ore
+  spacing is `32 * sqrt(2)`, whose f64 square is 2048.0000000000005 and whose f32
+  square is 2048, and 2048 is a distance two whole-tile candidates can have. The
+  f64 form refused such a candidate, which could move or drop a patch: 56 of
+  20,000 regions chose different spots. `scripts/probes/ore-patch-spacing` has
+  the captures and the counts.
 - **`generateSpotList`** - the skip set. Copies accepted indices
   `skip_offset, skip_offset + skip_span, skip_offset + 2*skip_span, ...` into the
   working set, i.e. exactly `accepted.filter(j => j % span === offset)`. So the

@@ -18,6 +18,7 @@
 //! [`CliffBands::default`] is the game: `L, T, R, B`, the repair sweep on, no
 //! cascade, and the rejections acting on the crossing.
 
+use crate::at::At;
 use crate::cliffs::catalog::{
     is_cliff_placed, CHUNK_CELLS, CLIFF_CELL_CENTER_X, CLIFF_CELL_CENTER_Y, CLIFF_GRID_SIZE,
 };
@@ -29,6 +30,12 @@ use crate::poison;
 /// every corner of every chunk the query touches and dominates the pass - the
 /// TypeScript's own measurement says so - so it is the one call here worth
 /// keeping static.
+///
+/// **The generator reads both on a GRID**: a 9x9 cache from the chunk's origin
+/// at step 4, so noise on the raw coordinates goes through the grid kernel
+/// ([`crate::at`]). `calculate_tile_properties` reads the same expressions as
+/// points, and the two differ in the last bits
+/// (`fixtures::cliff_lattice`, #535).
 pub trait CliffFields {
     /// `cliff_elevation`, which band a cliff sits on.
     ///
@@ -36,14 +43,25 @@ pub trait CliffFields {
     /// `multisample`'s offsets are in the CONSUMING program's grid units, and
     /// the cliff generator walks a 4-tile lattice where every per-tile consumer
     /// walks 1, so a 2x2 min-filter spans 4 tiles here and 1 there (#83).
-    fn cliff_elevation(&self, x: f64, y: f64) -> f64;
+    fn cliff_elevation_at(&self, at: At) -> f64;
 
     /// `cliffiness`, the gate on whether a cell may carry a cliff at all.
     ///
     /// Its SHAPE is planet-specific: Nauvis's `cliffiness_nauvis` is a hard 0
     /// or 10, Vulcanus's `cliffiness_basic` is continuous on `[0.5, 1.5]`. The
     /// comparison below is the same either way.
-    fn cliffiness(&self, x: f64, y: f64) -> f64;
+    fn cliffiness_at(&self, at: At) -> f64;
+
+    /// [`Self::cliff_elevation_at`] a point, as `calculate_tile_properties`
+    /// reads it.
+    fn cliff_elevation(&self, x: f64, y: f64) -> f64 {
+        self.cliff_elevation_at(At::point(x, y))
+    }
+
+    /// [`Self::cliffiness_at`] a point.
+    fn cliffiness(&self, x: f64, y: f64) -> f64 {
+        self.cliffiness_at(At::point(x, y))
+    }
 }
 
 /// A tile-collision rejection: `true` for a tile a cliff cannot occupy.
@@ -205,26 +223,25 @@ pub fn cell_code(l: i8, r: i8, t: i8, b: i8) -> u8 {
 ///
 /// `crossingsForChunk` walks each chunk's own 9x9 corner block and, per axis,
 /// takes `lo = i & ~3`, `hi = min(lo + 4, CHUNK_CELLS - 1)`, `t = (i & 3) /
-/// (hi - lo)` on the IN-CHUNK index. So the knots land at in-chunk indices 0, 4
-/// and 7 - the second span is three corners wide, not four, because `hi` clamps
-/// to 7 rather than to the block edge at 8.
+/// (hi - lo)` on the IN-CHUNK index, 0 to 8. So the knots land at 0, 4 and 7 -
+/// the second span is three corners wide, not four, because `hi` clamps to 7
+/// rather than to the block edge at 8.
 ///
 /// That asymmetry is not a misreading. It is what makes smoothing "inaccurate"
 /// in the prototype docs' own words, and it anchors the smoothed field to the
-/// chunk grid, so it is deliberately discontinuous every 32 tiles. Index 8
-/// falls out with `t = 0` on itself, which is the same world point as the next
-/// chunk's index 0 - also a knot - so the two chunks agree there and this
-/// reduces to a function of the GLOBAL corner index with no chunk loop.
+/// chunk grid, so it is deliberately discontinuous every 32 tiles. Index 8 is a
+/// knot on itself: `t` is 0, so its `hi`, which the clamp puts at 7, counts for
+/// nothing.
 #[must_use]
-pub fn smoothing_knots(index: i64) -> (i64, i64, f64) {
-    let n = CHUNK_CELLS as i64;
-    let i = index.rem_euclid(n);
-    let base = index - i;
+pub fn smoothing_knots(i: usize) -> (usize, usize, f64) {
     let lo = i & !3;
-    let hi = (lo + 4).min(n - 1);
+    let hi = (lo + 4).min(CHUNK_CELLS - 1);
+    if i & 3 == 0 {
+        return (lo, hi, 0.0);
+    }
     #[allow(clippy::cast_precision_loss)]
     let t = ((i & 3) as f64) / ((hi - lo) as f64);
-    (base + lo, base + hi, t)
+    (lo, hi, t)
 }
 
 /// `CellEdgeCliffCrossingArray::fixImpossibleCells`, the pass that runs at the
@@ -417,71 +434,10 @@ impl<'a, F: CliffFields> CliffPlacement<'a, F> {
         }
 
         let n = CHUNK_CELLS;
-        let (chunk_x0, chunk_x1, chunk_y0, chunk_y1) = if self.bands.fix_impossible_cells {
-            (
-                cx_min.div_euclid(n as i64),
-                cx_max.div_euclid(n as i64),
-                cy_min.div_euclid(n as i64),
-                cy_max.div_euclid(n as i64),
-            )
-        } else {
-            // The unswept path walks the cell range directly, so its corner
-            // rectangle is the cells' own, one wider on each high side.
-            (cx_min, cx_max, cy_min, cy_max)
-        };
-
-        // The corner indices actually sampled. The swept path walks each
-        // chunk's own 9x9 block, so it reaches one corner past the last chunk.
-        let (ci0, ci1, cj0, cj1) = if self.bands.fix_impossible_cells {
-            (
-                chunk_x0 * n as i64,
-                (chunk_x1 + 1) * n as i64,
-                chunk_y0 * n as i64,
-                (chunk_y1 + 1) * n as i64,
-            )
-        } else {
-            (cx_min, cx_max + 1, cy_min, cy_max + 1)
-        };
-        let mut corners = CornerCache::new(
-            self.fields,
-            self.bands.smoothing,
-            CornerRect::covering(ci0, ci1, cj0, cj1),
-        );
-
+        let (chunk_x0, chunk_x1) = (cx_min.div_euclid(n as i64), cx_max.div_euclid(n as i64));
+        let (chunk_y0, chunk_y1) = (cy_min.div_euclid(n as i64), cy_max.div_euclid(n as i64));
         let e0 = self.bands.elevation0;
         let interval = self.bands.interval;
-
-        if !self.bands.fix_impossible_cells {
-            let mut result = Vec::new();
-            for cy in cy_min..=cy_max {
-                for cx in cx_min..=cx_max {
-                    let a = corners.get(cx, cy);
-                    let b = corners.get(cx, cy + 1);
-                    let c = corners.get(cx + 1, cy);
-                    let d = corners.get(cx + 1, cy + 1);
-                    let l = cross(a, b, e0, interval);
-                    let r = cross(c, d, e0, interval);
-                    let t = cross(a, c, e0, interval);
-                    let bo = cross(b, d, e0, interval);
-                    let code = cell_code(l, r, t, bo);
-                    if !is_cliff_placed(code) {
-                        continue;
-                    }
-                    #[allow(clippy::cast_precision_loss)]
-                    let x = cx as f64 * CLIFF_GRID_SIZE + CLIFF_CELL_CENTER_X;
-                    #[allow(clippy::cast_precision_loss)]
-                    let y = cy as f64 * CLIFF_GRID_SIZE + CLIFF_CELL_CENTER_Y;
-                    if x < x0 || x >= x1 || y < y0 || y >= y1 {
-                        continue;
-                    }
-                    if self.rejected(code, x, y) || self.cell_rejected(code, x, y) {
-                        continue;
-                    }
-                    result.push(PlacedCliffCell { x, y, code });
-                }
-            }
-            return result;
-        }
 
         let mut result = Vec::new();
         let mut v = vec![0i8; (n + 1) * n];
@@ -491,23 +447,27 @@ impl<'a, F: CliffFields> CliffPlacement<'a, F> {
             for ch_x in chunk_x0..=chunk_x1 {
                 let base_x = ch_x * n as i64;
                 let base_y = ch_y * n as i64;
+                let mut corners =
+                    ChunkCorners::new(self.fields, self.bands.smoothing, (ch_x, ch_y));
 
                 for cy in 0..n {
                     for cx in 0..=n {
-                        let a = corners.get(base_x + cx as i64, base_y + cy as i64);
-                        let b = corners.get(base_x + cx as i64, base_y + cy as i64 + 1);
+                        let a = corners.get(cx, cy);
+                        let b = corners.get(cx, cy + 1);
                         v[cy * (n + 1) + cx] = cross(a, b, e0, interval);
                     }
                 }
                 for cy in 0..=n {
                     for cx in 0..n {
-                        let a = corners.get(base_x + cx as i64, base_y + cy as i64);
-                        let b = corners.get(base_x + cx as i64 + 1, base_y + cy as i64);
+                        let a = corners.get(cx, cy);
+                        let b = corners.get(cx + 1, cy);
                         h[cy * n + cx] = cross(a, b, e0, interval);
                     }
                 }
 
-                fix_impossible_cells_sweep(&mut v, &mut h, n, n, self.bands.sweep_edge_order);
+                if self.bands.fix_impossible_cells {
+                    fix_impossible_cells_sweep(&mut v, &mut h, n, n, self.bands.sweep_edge_order);
+                }
 
                 if self.bands.reject_at_crossing_stage {
                     self.apply_crossing_stage_rejections(&mut v, &mut h, n, base_x, base_y);
@@ -611,123 +571,57 @@ fn cross(p: CornerSample, q: CornerSample, e0: f64, interval: f64) -> i8 {
     crosses_cliff(p.elev, q.elev, (p.cliff + q.cliff) / 2.0, e0, interval)
 }
 
-/// The inclusive corner-index rectangle one `placed_cells` call touches,
-/// widened to cover the smoothing knots those corners read.
-#[derive(Clone, Copy)]
-struct CornerRect {
-    i0: i64,
-    j0: i64,
-    i1: i64,
-    j1: i64,
-}
+/// Corners along one side of a chunk: one more than its cells.
+const CHUNK_CORNERS: usize = CHUNK_CELLS + 1;
 
-impl CornerRect {
-    /// Widen a sampled corner range to every index [`smoothing_knots`] can
-    /// return for it.
-    ///
-    /// The low side rounds down to a chunk boundary, because `base` is the
-    /// largest multiple of `CHUNK_CELLS` at or below the index. The high side
-    /// gains `CHUNK_CELLS - 1`, because `hi` is at most `base + 7`.
-    ///
-    /// **The high pad is load-bearing at `t = 0`, which is the case that looks
-    /// safe to drop.** A corner sitting exactly on a chunk boundary is its own
-    /// `lo` knot with `t = 0`, so its `hi` knot is multiplied by zero and
-    /// contributes nothing to the result - but it is still READ, exactly as the
-    /// TypeScript reads it. Skipping the read instead of padding for it would
-    /// change the arithmetic from `a + 0.0 * b` to `a`, which agree only while
-    /// `b` is finite. `cliff_elevation` is finite today; that is a property of
-    /// the field, not of this cache, and it is not this module's to assume.
-    fn covering(i0: i64, i1: i64, j0: i64, j1: i64) -> Self {
-        let n = CHUNK_CELLS as i64;
-        Self {
-            i0: i0.div_euclid(n) * n,
-            j0: j0.div_euclid(n) * n,
-            i1: i1 + n - 1,
-            j1: j1 + n - 1,
-        }
-    }
-}
-
-/// The two per-corner caches, as dense grids over [`CornerRect`].
+/// One chunk's own 9x9 corners, sampled as they are asked for.
 ///
-/// The TypeScript keys these by a `"i,j"` string in a `Map`; the query's corner
-/// range is a known dense rectangle, so an index into a `Vec` is both cheaper
-/// and simpler. Nothing about the OUTPUT depends on the choice - both fields are
-/// pure functions of position - but the smoothing knots are read repeatedly and
-/// `cliffiness` dominates the pass, so the cache is not optional.
-///
-/// **It allocates for the whole rectangle up front, and there is no cap on
-/// that.** Worth stating rather than leaving to be discovered, because this
-/// module sits behind a boundary whose contract is that errors return a status
-/// and never trap: a caller-supplied query box large enough to exhaust linear
-/// memory would abort the instance instead.
-///
-/// No cap is imposed anyway, and that is a deliberate choice rather than an
-/// oversight. The chunk-structured pass VISITS essentially every corner of its
-/// rectangle, so the TypeScript's `Map` ends up holding the same count - as
-/// string keys and boxed numbers, so strictly more memory for the same query.
-/// A cap here would reject renders the TypeScript performs happily, which is a
-/// behaviour difference, and behaviour parity is the whole point of the port.
-///
-/// The exposure is small in practice and that is measured rather than hoped:
-/// the app tiles cliff renders into 64-pixel workers, so a request's rectangle
-/// is a few thousand corners whatever the zoom. A cap belongs here only if a
-/// whole-image cliff render at a high tiles-per-pixel ever becomes a real call
-/// site, and then it belongs on BOTH sides.
-struct CornerCache<'a, F: CliffFields> {
+/// **A corner on a chunk's edge is sampled again by each chunk that has it**,
+/// as the game does. It is one world point, but it is column 8 of one chunk's
+/// grid and column 0 of the next one's, and the two round differently: on the
+/// 2.1.28 captures the game's own two answers differ at up to 4% of them.
+struct ChunkCorners<'a, F: CliffFields> {
     fields: &'a F,
     smoothing: f64,
-    rect: CornerRect,
-    w: usize,
-    raw: Vec<f64>,
-    raw_seen: Vec<bool>,
-    sample: Vec<CornerSample>,
-    sample_seen: Vec<bool>,
+    origin: (i32, i32),
+    raw: [Option<f64>; CHUNK_CORNERS * CHUNK_CORNERS],
+    sample: [Option<CornerSample>; CHUNK_CORNERS * CHUNK_CORNERS],
 }
 
-impl<'a, F: CliffFields> CornerCache<'a, F> {
-    fn new(fields: &'a F, smoothing: f64, rect: CornerRect) -> Self {
-        let w = (rect.i1 - rect.i0 + 1) as usize;
-        let hh = (rect.j1 - rect.j0 + 1) as usize;
-        let cells = w * hh;
+impl<'a, F: CliffFields> ChunkCorners<'a, F> {
+    #[allow(clippy::cast_possible_truncation)]
+    fn new(fields: &'a F, smoothing: f64, chunk: (i64, i64)) -> Self {
         Self {
             fields,
             smoothing,
-            rect,
-            w,
-            raw: vec![0.0; cells],
-            raw_seen: vec![false; cells],
-            sample: vec![
-                CornerSample {
-                    elev: 0.0,
-                    cliff: 0.0
-                };
-                cells
-            ],
-            sample_seen: vec![false; cells],
+            origin: (chunk.0 as i32 * At::CHUNK, chunk.1 as i32 * At::CHUNK),
+            raw: [None; CHUNK_CORNERS * CHUNK_CORNERS],
+            sample: [None; CHUNK_CORNERS * CHUNK_CORNERS],
         }
     }
 
-    fn index(&self, i: i64, j: i64) -> usize {
-        debug_assert!(i >= self.rect.i0 && i <= self.rect.i1);
-        debug_assert!(j >= self.rect.j0 && j <= self.rect.j1);
-        (j - self.rect.j0) as usize * self.w + (i - self.rect.i0) as usize
+    /// Corner `(i, j)` on the chunk's grid. Sampled at the BARE lattice - the
+    /// prototype's `grid_offset` is a CENTRE offset and `crossingsForChunk`
+    /// never reads it.
+    ///
+    /// The game's grid is 9 wide at step 4 and this names the same point as
+    /// column `4 * i` at step 1. That rounds the same: the step only ever
+    /// multiplies the index, and 4 is a power of two.
+    fn at(&self, i: usize, j: usize) -> At {
+        #[allow(clippy::cast_possible_truncation)]
+        At::Grid {
+            cx: self.origin.0,
+            cy: self.origin.1,
+            i: i as u32 * CLIFF_GRID_SIZE as u32,
+            r: j as u32 * CLIFF_GRID_SIZE as u32,
+        }
     }
 
-    /// The unsmoothed `cliff_elevation` at a corner. Sampled at the BARE lattice
-    /// `(i*4, j*4)` - the prototype's `grid_offset` is a CENTRE offset and
-    /// `crossingsForChunk` never reads it.
-    fn raw_elevation(&mut self, i: i64, j: i64) -> f64 {
-        let k = self.index(i, j);
-        if !self.raw_seen[k] {
-            #[allow(clippy::cast_precision_loss)]
-            let value = self
-                .fields
-                .cliff_elevation(i as f64 * CLIFF_GRID_SIZE, j as f64 * CLIFF_GRID_SIZE);
-            self.raw[k] = value;
-            self.raw_seen[k] = true;
-        }
-        self.raw[k]
+    /// The unsmoothed `cliff_elevation` at a corner.
+    fn raw_elevation(&mut self, i: usize, j: usize) -> f64 {
+        let at = self.at(i, j);
+        let fields = self.fields;
+        *self.raw[j * CHUNK_CORNERS + i].get_or_insert_with(|| fields.cliff_elevation_at(at))
     }
 
     /// `cliff_smoothing` applied to the cliff ELEVATION register only -
@@ -737,7 +631,7 @@ impl<'a, F: CliffFields> CornerCache<'a, F> {
     /// At `s = 1` the `E(i,j)` term vanishes exactly, so the raw sample is
     /// skipped and only the knot corners are ever evaluated. That makes
     /// smoothing slightly cheaper than no smoothing rather than dearer.
-    fn elevation_at(&mut self, i: i64, j: i64) -> f64 {
+    fn elevation_at(&mut self, i: usize, j: usize) -> f64 {
         if self.smoothing == 0.0 {
             return self.raw_elevation(i, j);
         }
@@ -753,18 +647,17 @@ impl<'a, F: CliffFields> CornerCache<'a, F> {
         (1.0 - self.smoothing) * self.raw_elevation(i, j) + self.smoothing * bilinear
     }
 
-    fn get(&mut self, i: i64, j: i64) -> CornerSample {
-        let k = self.index(i, j);
-        if !self.sample_seen[k] {
-            let elev = self.elevation_at(i, j);
-            #[allow(clippy::cast_precision_loss)]
-            let cliff = self
-                .fields
-                .cliffiness(i as f64 * CLIFF_GRID_SIZE, j as f64 * CLIFF_GRID_SIZE);
-            self.sample[k] = CornerSample { elev, cliff };
-            self.sample_seen[k] = true;
+    fn get(&mut self, i: usize, j: usize) -> CornerSample {
+        let k = j * CHUNK_CORNERS + i;
+        if let Some(s) = self.sample[k] {
+            return s;
         }
-        self.sample[k]
+        let s = CornerSample {
+            elev: self.elevation_at(i, j),
+            cliff: self.fields.cliffiness_at(self.at(i, j)),
+        };
+        self.sample[k] = Some(s);
+        s
     }
 }
 
@@ -1095,19 +988,14 @@ mod tests {
     /// mean by smoothing making placement "inaccurate".
     #[test]
     fn the_smoothing_knots_are_zero_four_and_seven_with_an_uneven_second_span() {
-        let spans: Vec<(i64, i64, f64)> = (0..9).map(smoothing_knots).collect();
+        let spans: Vec<(usize, usize, f64)> = (0..9).map(smoothing_knots).collect();
         assert_eq!(spans[0], (0, 4, 0.0));
         assert_eq!(spans[1], (0, 4, 0.25));
         assert_eq!(spans[4], (4, 7, 0.0));
         // Three wide, so the step is a third rather than a quarter.
         assert_eq!(spans[5], (4, 7, 1.0 / 3.0));
         assert_eq!(spans[7], (4, 7, 1.0));
-        // Index 8 is the next chunk's index 0 - a knot on itself, `t = 0`, which
-        // is what makes the smoothed field agree across the chunk seam.
-        assert_eq!(spans[8], (8, 12, 0.0));
-        // ...and it holds on the negative side, where a truncating remainder
-        // would fold the knots onto the wrong chunk.
-        assert_eq!(smoothing_knots(-1), (-4, -1, 1.0));
-        assert_eq!(smoothing_knots(-8), (-8, -4, 0.0));
+        // Index 8 is a knot on itself: `t = 0`, so its clamped `hi` is unread.
+        assert_eq!(spans[8], (8, 7, 0.0));
     }
 }

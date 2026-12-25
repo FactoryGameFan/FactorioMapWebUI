@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
+import { type ChartMark, inStreamOrder, paintInChartOrder } from "./chartOrder";
 import { CLIFF_AABB, CLIFF_COLOR } from "./cliffFootprint";
 import { withDiffArtifacts } from "./diffArtifacts";
 import graded from "./fixtures/oracle-gleba-real-surface-entities.seed123456.json";
@@ -123,7 +124,7 @@ type Fixture = { names: string[]; entities: number[][] };
  * own facts: a `tree` with no `map_color` blends toward the chart's default
  * tree colour `{0.19, 0.39, 0.19}` at alpha 0.4 (102 / 256, rounded as the
  * Nauvis tree overlay rounds it); a `plant` (yumako-tree, jellystem) is its
- * `map_color`, white. `pass` is the order they paint in.
+ * `map_color`, white. `rank` is its place in the generator's list.
  */
 const TREE_BLEND: readonly number[] = [48, 99, 48];
 const WHITE: readonly number[] = [255, 255, 255];
@@ -132,7 +133,7 @@ const WHITE: readonly number[] = [255, 255, 255];
  * every one in (255, 25, 25), its `default_enemy_color` `{1, 0.1, 0.1}`.
  */
 const NEST: readonly number[] = [255, 25, 25];
-type Autoplacer = { name: string; type: string; collisionBox: number[] };
+type Autoplacer = { name: string; type: string; order: string; collisionBox: number[] };
 /**
  * Each entity paints the box it occupies on the surface, its collision box.
  * Only the small nest's differs from its map-gen box (+-1.35 against +-2.35).
@@ -140,17 +141,14 @@ type Autoplacer = { name: string; type: string; collisionBox: number[] };
 function paintRules(autoplacers: Autoplacer[]) {
   const rules = new Map<
     string,
-    { box: number[]; color: readonly number[]; blend: boolean; pass: number }
+    { box: number[]; color: readonly number[]; blend: boolean; type: string; rank: number }
   >();
-  for (const a of autoplacers) {
-    const box = a.collisionBox.map((v) => Math.round(v * 256));
-    if (a.type === "tree") rules.set(a.name, { box, color: TREE_BLEND, blend: true, pass: 0 });
-    else if (a.type === "plant") rules.set(a.name, { box, color: WHITE, blend: false, pass: 1 });
-    else if (a.type === "unit-spawner")
-      rules.set(a.name, { box, color: NEST, blend: false, pass: 3 });
-    else if (a.name in COLOR)
-      rules.set(a.name, { box, color: COLOR[a.name] as readonly number[], blend: false, pass: 2 });
-  }
+  inStreamOrder(autoplacers).forEach(({ name, type, collisionBox }, rank) => {
+    const blend = type === "tree";
+    const color = { tree: TREE_BLEND, plant: WHITE, "unit-spawner": NEST }[type] ?? COLOR[name];
+    const box = collisionBox.map((v) => Math.round(v * 256));
+    if (color) rules.set(name, { box, color, blend, type, rank });
+  });
   return rules;
 }
 const PLANT_RULES = paintRules(nestArm.autoplacers as Autoplacer[]);
@@ -165,11 +163,10 @@ type EntityFixture = {
 };
 
 /**
- * `terrain` with a fixture's entities painted on it the way the module paints
- * them: the tree blends, then the cliffs (when `withCliffs`), then the white
- * plants, then stone and the stromatolites, then the nests; each over the tiles `floor(low)`
- * to `ceil(high) - 1` of its box (for a cliff, its oriented box's AABB),
- * keeping only the names `keep` allows.
+ * `terrain` with a fixture's entities painted on it, in the map's order: the
+ * cliffs when `withCliffs`, and the names `keep` allows; each over the tiles
+ * `floor(low)` to `ceil(high) - 1` of its box (for a cliff, its oriented box's
+ * AABB).
  */
 function expectedFrom(
   f: EntityFixture,
@@ -178,54 +175,20 @@ function expectedFrom(
   withCliffs: boolean,
 ): Uint8ClampedArray {
   const out = terrain.slice();
-  type Mark = {
-    x: number;
-    y: number;
-    box: readonly number[];
-    color: readonly number[];
-    blend: boolean;
-    order: number;
-  };
-  const marks: Mark[] = [];
-  for (const e of f.entities) {
-    const [k, x, y, o] = e as [number, number, number, number?];
+  const marks: ChartMark[] = [];
+  for (const [k, x, y, o] of f.entities as [number, number, number, number][]) {
     const name = f.names[k] as string;
     if (name === "cliff-gleba") {
-      if (!withCliffs) continue;
-      const orientation = (f.orientations as string[])[o as number] as string;
-      marks.push({ x, y, box: CLIFF_AABB[orientation]!, color: CLIFF, blend: false, order: 1 });
+      const box = CLIFF_AABB[f.orientations![o]!]!;
+      if (withCliffs) marks.push({ x, y, box, color: CLIFF, rank: -1 });
       continue;
     }
     if (!keep(name)) continue;
-    const rule = PLANT_RULES.get(name)!;
-    // Passes 0 (trees), 1 (white plants), 2 (resources), 3 (nests); cliffs go
-    // between 0 and 1.
-    marks.push({
-      x,
-      y,
-      box: rule.box,
-      color: rule.color,
-      blend: rule.blend,
-      order: rule.pass === 0 ? 0 : rule.pass + 1,
-    });
+    const { box, color, blend, rank } = PLANT_RULES.get(name)!;
+    const kind = name === "stone" ? "ore" : isNest(name) ? "enemy" : undefined;
+    marks.push({ x, y, box, color, kind, rank, blend: blend ? [102, 256] : undefined });
   }
-  marks.sort((a, b) => a.order - b.order);
-  for (const { x, y, box, color, blend } of marks) {
-    const [l, t, r, b] = box as [number, number, number, number];
-    const fx0 = Math.floor((x + l) / 256);
-    const fx1 = Math.floor((x + r - 1) / 256);
-    const fy0 = Math.floor((y + t) / 256);
-    const fy1 = Math.floor((y + b - 1) / 256);
-    for (let ty = Math.max(fy0, X0); ty <= Math.min(fy1, X0 + SIDE - 1); ty++) {
-      for (let tx = Math.max(fx0, X0); tx <= Math.min(fx1, X0 + SIDE - 1); tx++) {
-        const p = ((ty - X0) * SIDE + (tx - X0)) * 4;
-        for (let c = 0; c < 3; c++) {
-          const want = color[c] as number;
-          out[p + c] = blend ? ((256 - 102) * (out[p + c] as number) + 102 * want) >> 8 : want;
-        }
-      }
-    }
-  }
+  paintInChartOrder(out, { x0: X0, y0: X0, side: SIDE }, marks);
   return out;
 }
 
@@ -237,8 +200,8 @@ function expectedPlants(
   return expectedFrom(plants as EntityFixture, terrain, keep, false);
 }
 
-const isPlant = (name: string) => PLANT_RULES.get(name)!.pass < 2;
-const isNest = (name: string) => PLANT_RULES.get(name)!.pass === 3;
+const isPlant = (name: string) => ["tree", "plant"].includes(PLANT_RULES.get(name)!.type);
+const isNest = (name: string) => PLANT_RULES.get(name)!.type === "unit-spawner";
 
 /**
  * `terrain` with the fixture's entities painted on it: each covers the tiles
@@ -413,14 +376,14 @@ describe("the WASM engine against the real Gleba surface's plants", () => {
   });
 
   /**
-   * **The `all` view against the real surface: 4 of 1,048,576 pixels.** They
+   * **The `all` view against the real surface: 6 of 1,048,576 pixels.** They
    * are two footprints, of the two plants the game kept against stone's
    * tree-removal roll (odds 0.04 and 0.19). The engine takes the expected
    * outcome of that roll, which comes from a random generator the whole
    * surface shares (`placement::gleba`); on the cliffs arm, another
    * generation of the same plants, the game removed both and kept two
-   * others. The stingfrond's other two tiles hold stone, painted over it
-   * either way.
+   * others. It was 4 until #535, when stone was painted over two of the
+   * stingfrond's tiles; the map draws the stingfrond on top there.
    */
   it("paints every plant, stone and stromatolite of the real surface but one", async () => {
     const e = await engine();
@@ -452,7 +415,7 @@ describe("the WASM engine against the real Gleba surface's plants", () => {
     // Each render is a view into the module's memory: copy it before the next.
     const trees = renderThroughWasm(e, { ...PLANT_WINDOW, view: "trees" }).slice();
     const resources = renderThroughWasm(e, { ...PLANT_WINDOW, view: "resources" }).slice();
-    expect(differingTiles(expectedPlants(terrain, isPlant), trees)).toEqual(TREES_DIFFERING_TILES);
+    expect(differingTiles(expectedPlants(terrain, isPlant), trees)).toEqual(PLANT_DIFFERING_TILES);
     expect(
       differing(
         expectedPlants(terrain, (n) => !isPlant(n)),
@@ -480,16 +443,6 @@ describe("the WASM engine against the real Gleba surface's plants", () => {
  * (-324.9375, 451.1875) (odds 0.19). See the `all` view test above.
  */
 const PLANT_DIFFERING_TILES: [number, number][] = [
-  [-46, -28],
-  [-45, -28],
-  [-326, 450],
-  [-326, 451],
-];
-/**
- * The same two in the `trees` view: the stingfrond's four tiles there,
- * because no stone paints over two of them.
- */
-const TREES_DIFFERING_TILES: [number, number][] = [
   [-46, -28],
   [-45, -28],
   [-326, 450],
@@ -576,10 +529,12 @@ describe("the WASM engine against the real Gleba surface's cliffs", () => {
 /**
  * Frozen, by position: the stingfrond at (-326.4375, 441.375), which the
  * game kept against odds of 0.43 on this generation (and removed on the
- * plants arm's). The other plant it kept, the sunnycomb at (-62.75, 0.125),
- * lies wholly under stone paint, so no pixel shows it.
+ * plants arm's), and two tiles of the other plant it kept, the sunnycomb at
+ * (-62.75, 0.125). The map draws stone over that one's other two tiles.
  */
 const CLIFF_ARM_DIFFERING_TILES: [number, number][] = [
+  [-64, 0],
+  [-63, 0],
   [-328, 440],
   [-327, 440],
   [-326, 440],
@@ -630,7 +585,7 @@ describe("the WASM engine against the real Gleba surface's pentapod nests", () =
 
   /**
    * **The `all` view against the map a player gets.** The differing tiles
-   * are the cliffs arm's: the stingfrond the game kept against stone's
+   * are the cliffs arm's: the two plants the game kept against stone's
    * tree-removal roll on this generation, as there.
    */
   it("paints every entity of the real surface", async () => {
@@ -691,7 +646,7 @@ const NEST_PX = 1456;
 /**
  * Frozen, by position: the `trees` view against the nests arm. The two
  * plants the game kept against stone's tree-removal roll on this generation,
- * the sunnycomb at (-62.75, 0.125), whose tiles stone paints over in the
+ * the sunnycomb at (-62.75, 0.125), two of whose tiles stone covers in the
  * `all` view, and the stingfrond at (-326.4375, 441.375).
  */
 const NEST_ARM_TREES_DIFFERING_TILES: [number, number][] = [
@@ -800,7 +755,7 @@ describe("the Fast accuracy setting", () => {
 
   /**
    * Frozen: the `all` view at Fast against the map a player gets, the same
-   * comparison that leaves High at `CLIFF_ARM_DIFFERING_TILES` (5 tiles).
+   * comparison that leaves High at `CLIFF_ARM_DIFFERING_TILES` (7 tiles).
    */
   it("draws the map a player gets to the frozen count of differing pixels", async () => {
     const e = await engine();
@@ -845,12 +800,13 @@ describe("the Fast accuracy setting", () => {
 });
 
 /**
- * Pixels where Fast's `all` view differs from the map a player gets: 1,709
- * of 1,048,576 (0.16%), against High's 5. It was 1,730 before #606, when Fast
- * placed cliffs with no tiles under them past the window, which trimmed the
- * cliffs at its edge.
+ * Pixels where Fast's `all` view differs from the map a player gets: 1,719
+ * of 1,048,576 (0.16%), against High's 7. It was 1,709 before #535, when an
+ * entity in the wrong place could lie hidden under another, and 1,730 before
+ * #606, when Fast placed cliffs with no tiles under them past the window, which
+ * trimmed the cliffs at its edge.
  */
-const FAST_ALL_DIFFERING_PX = 1709;
+const FAST_ALL_DIFFERING_PX = 1719;
 
 /**
  * Pixels where sixteen Fast 256-pixel tiles differ from one Fast render of

@@ -716,6 +716,22 @@
       "evidence": "captured 2026-10-22 by `node --experimental-strip-types scripts/probes/native-ops/capture.ts` through factorio-oracle with --factorio and --version for each install; the script refuses to write unless each report's buildLine contains its version: 'Version: 2.1.23 (build 87750, linux64, headless)' and 'Version: 2.0.77 (build 84539, linux64, headless)'. 13 named noise expressions (VM sin/cos, terrace, pow/^/sqrt of exponent 0.5) read through calculate_tile_properties on Nauvis at 1,024 positions on the 1/256 grid, stored as f32 bits. The writer throws on any bit difference between the two versions.",
       "versionDifferences": "none: all 13 x 1,024 values are bit-identical between 2.1.23 and 2.0.77."
     },
+    "oracle-chart-draw-order.json": {
+      "factorioVersion": "2.1.28",
+      "evidence": "captured 2026-12-25 by `node --experimental-strip-types scripts/probes/chart-draw-order/capture.ts` from the 2.1.28 headless build, run through factorio-oracle with --factorio and --version and then again under gdb; the script refuses to write unless the report's buildLine contains the version: 'Version: 2.1.28 (build 88205, linux64, headless)', which the fixture also holds"
+    },
+    "oracle-cliff-lattice.json": {
+      "factorioVersion": "2.1.28",
+      "evidence": "captured 2026-12-24 by `node --experimental-strip-types scripts/probes/cliff-lattice/capture.ts` from the 2.1.28 headless build, run through factorio-oracle with --factorio and --version and then again under gdb; the script refuses to write unless the report's buildLine contains the version: 'Version: 2.1.28 (build 88205, linux64, headless)', which the fixture also holds"
+    },
+    "oracle-ore-patch-spacing.json": {
+      "factorioVersion": "2.1.28",
+      "evidence": "captured 2026-12-24 by `node --experimental-strip-types scripts/probes/ore-patch-spacing/capture.ts` through factorio-oracle with --factorio and --version; the script refuses to write unless the report's buildLine contains the version: 'Version: 2.1.28 (build 88205, linux64, headless)'"
+    },
+    "oracle-water-level.json": {
+      "factorioVersion": "2.1.28",
+      "evidence": "captured 2026-12-24 by `node --experimental-strip-types scripts/probes/water-level/capture.ts` through factorio-oracle with --factorio and --version; the script refuses to write unless the report's buildLine contains the version: 'Version: 2.1.28 (build 88205, linux64, headless)'"
+    },
     "oracle-noise-op-edges.json": {
       "factorioVersion": "2.1.28",
       "evidence": "captured 2026-12-24 by `node --experimental-strip-types scripts/probes/noise-op-edges/capture.ts` through factorio-oracle with --factorio and --version; the script refuses to write unless the report's buildLine contains the version: 'Version: 2.1.28 (build 88205, linux64, headless)'. Two runs agreed on every value they share."

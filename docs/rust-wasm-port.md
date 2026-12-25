@@ -116,7 +116,8 @@ sweep moves `elevation_lakes` from 2.5% to 42.0%. The -1000 island bias swamps
 the water term. That is a property of the tree, not of the port - both renderers
 do it, which the byte-identical arms already say.
 
-**The Nauvis paint order is trees, resources, rocks, enemies, cliffs**, and it
+**The zoomed-out Nauvis paint order is cliffs, trees, resources, rocks,
+enemies** (a real surface has no layers, see "The order the map draws in"), and it
 was WRONG in the module for four slices with nothing able to tell. A
 single-overlay request triggers exactly one pass, so `all` is the first request
 that runs more than one and therefore the first thing that grades the order at
@@ -418,8 +419,16 @@ the raw coordinates. The two are different functions of the same algebra; see
 - **All three terrain sweeps pass `At::Grid`**, and only at exactly one tile
   per pixel on whole-tile coordinates (`terrain_at` in
   `crates/fmw-wasm/src/render.rs`). Traced previews showed that case is grid
-  for every tile-stage op on the raw coordinates. Every other zoom and every
-  overlay is still the point path; the grid at other zooms is unmeasured.
+  for every tile-stage op on the raw coordinates. Every other zoom is still the
+  point path there; the grid at other zooms is unmeasured.
+- **The cliff generator reads the grid too, at step 4 (#535).** Corner (i, j) of
+  a chunk is `At::Grid` at column `4 * i`, row `4 * j`. The chunk matters: the
+  last column of one chunk and the first of the next are the same place and can
+  round differently, so `ChunkCorners` holds 9 by 9 corners per chunk and shares
+  none. Read out of the running game, the grid gives every corner of Nauvis,
+  Fulgora and Gleba and 99.8% or more of Vulcanus's elevations; the point path gave 4% to
+  53% of the elevations. It moves 15 to 202 cells of 90,000 chunks.
+  `scripts/probes/cliff-lattice` has the captures and the counts.
 - **Warped coordinates stay points, on every planet.** Nauvis's
   `nauvis_hills_offset`; Fulgora's `fulgora_basis` (at `fulgora_wx`),
   `fulgora_basis_oil` and the road subnoise, which the traced Fulgora preview
@@ -1210,10 +1219,8 @@ step, so no stone removing plants either) is what this slice does not copy.
   trees, `{0.19, 0.39, 0.19, 0.40}` (`utility-constants.lua`): each blends
   its footprint toward (48, 99, 48) at 102/256, rounded as the Nauvis tree
   overlay rounds. yumako-tree and jellystem are `plant`s with `map_color =
-  {255, 255, 255}`, painted solid. Two footprints can share a tile, so they
-  paint in a fixed class order: trees, then the two white plants, then stone
-  and the stromatolites. Blends of one colour commute, so the pixels do not
-  depend on placement order.
+  {255, 255, 255}`, painted solid. Two footprints can share a tile; see "The
+  order the map draws in".
 - **`gleba_plants` at size 0** makes every plant probability 0, so the
   generator skips the plant groups: the stromatolites draw first and stone
   needs no stream, so nothing reads the draws they would have spent. Slice
@@ -1331,8 +1338,7 @@ On this surface the plants differ from the default map's by 1 water-cane and
   cliffs of the entity's own chunk and earlier ones in columns order (#589); all
   cliffs, or touching boxes too, scored the same, so this capture does not
   tell those apart.
-- **Paint.** Solid `map_color` {144, 119, 87}, after the tree blend and before
-  the solid entities, over the tiles of its orientation's box AABB, from one
+- **Paint.** Solid `map_color` {144, 119, 87} over the tiles of its orientation's box AABB, from one
   fixed table (`CLIFF_FOOTPRINT_AABB`). The rotated box's AABB is rounded at
   the cliff's absolute position and moves by a 1/256 tile from cell to cell,
   which first put 1,066 tiles of disagreement between the module and the
@@ -2353,8 +2359,7 @@ which a resource removes trees). Each resource carries its `amount`.
   never pays. `the_chunk_path_is_the_point_path` checks the chunk path
   against the point path bit for bit over eight chunks.
 - **Paint.** Each resource solid in its `map_color` over the tiles of its
-  collision box, after the trees and before the rocks, as the old `all`
-  order had it.
+  collision box.
 - **ABI.** Unchanged. `ACCURACY_VIEWS` gains Nauvis `resources`.
 
 **Grades.**
@@ -2604,8 +2609,8 @@ Gleba's boxes (`create_cliff_data_specification`).
   A cascade reaches only cliffs that exist, so it never trims a later
   chunk's cliff (until #606 the port did). `docs/noise/entity-generation-NOTES.md` has each
   rule with its evidence.
-- **Paint.** Solid `map_color` {144, 119, 87}, after the trees' blend and
-  before the solid entities, as Gleba's, from the fixed footprint table
+- **Paint.** Solid `map_color` {144, 119, 87}, as Gleba's, from the fixed
+  footprint table
   that moved to `cliffs::standing` (`CLIFF_FOOTPRINT_AABB`, shared with
   Gleba; `test/cliffFootprint.ts` holds the specs' copy).
 - **The rings.** Entities and cliffs over the window's chunks plus one ring,
@@ -2746,11 +2751,11 @@ Graded over 512 x 512 windows at map seed 123456 on Factorio 2.1.28
 
 | arm           | tiles              | cliffs         | all entities (matched / ours / game) | `all` view, pixels off |
 | ------------- | ------------------ | -------------- | ------------------------------------ | ---------------------: |
-| lakes         | 262,144 of 262,144 | 114 of 114     | 8,193 / 8,193 / 8,195                |                      3 |
-| island        | 262,144 of 262,144 | 228 of 228     | 11,202 / 11,205 / 11,210             |                     51 |
-| lakes-preset  | 262,144 of 262,144 | 1,186 of 1,186 | 12,630 / 12,630 / 12,634             |                      5 |
-| island-preset | 262,144 of 262,144 | 828 of 828     | 14,515 / 14,517 / 14,529             |                     65 |
-| ribbon        | 262,144 of 262,144 | 114 of 114     | 15,748 / 15,748 / 15,749             |                      0 |
+| lakes         | 262,144 of 262,144 | 114 of 114     | 8,193 / 8,193 / 8,195                |                      6 |
+| island        | 262,144 of 262,144 | 228 of 228     | 11,202 / 11,205 / 11,210             |                     60 |
+| lakes-preset  | 262,144 of 262,144 | 1,186 of 1,186 | 12,630 / 12,630 / 12,634             |                     11 |
+| island-preset | 262,144 of 262,144 | 828 of 828     | 14,515 / 14,517 / 14,529             |                     83 |
+| ribbon        | 262,144 of 262,144 | 114 of 114     | 15,748 / 15,748 / 15,749             |                      1 |
 
 **Every miss is the ores' tree-removal roll**, the one thing a preview cannot
 reproduce ("Nauvis resources" above). Hand the replay the trees the game kept
@@ -2931,8 +2936,7 @@ the sliders the app sent, which left scrap's out:
 
 **Paint rules**, read off the game's preview PNG of this map: `map_color` is
 blended by its alpha (64 for a fulgurite, 128 for the ruins and vault, 255 for
-the rest) and rounded down; cliffs lie under everything; an earlier group lies
-on top. The PNG draws scrap as a 2 x 2 checkerboard (`map_grid`); we draw it
+the rest) and rounded down. The PNG draws scrap as a 2 x 2 checkerboard (`map_grid`); we draw it
 solid, as we do every ore.
 
 **The scrap sliders reach the preview now.** The panel never sent them, so the
@@ -3302,11 +3306,7 @@ Gleba's recipe):
   up to 324 chunks (a 512-pixel tile and its ring).
 - **Paint.** Each entity over the tiles `floor(left)` to `ceil(right) - 1`,
   with no clip to its own chunk (that clip is the preview's). Where a well
-  and an iceberg share a tile, the earlier autoplace group is on top: vent
-  and brine over icebergs, icebergs over crude oil. That is the preview's
-  rule, measured on its PNG in #492; how a player's map draws two
-  overlapping entities was not measured, and the pixel tests paint both
-  sides by the same rule, so they do not grade it.
+  and an iceberg share a tile, see "The order the map draws in".
 - **Other zooms** draw no entity, as Gleba's do: the entities depend on the
   corrected tiles, which exist only at one tile per pixel. The app's preview
   is always at one tile per pixel. Before #553 the preview's entities were
@@ -4061,6 +4061,47 @@ caught only by asserting the placement halo is symmetric about the pixel box.
 The structural checks (four distinct edges, not inverted, no edge shared between
 the boxes) caught none of the eleven and constrain the FIXTURE.
 
+### The order the map draws in (#535)
+
+Entities of two kinds can share a tile, so a render has to say which one shows.
+At one tile per pixel the app draws a real surface, so it follows the game's own
+map (`Chart::chartChunkInternal`), not the preview. `crates/fmw-wasm/src/chart.rs`
+has the rule, and every planet's real-surface render goes through it. In short:
+
+- The map has **no layers**. It walks a chunk's 2-tile cells column by column
+  and draws each entity at the first cell its box touches, so the entity that
+  starts further right, then further down, is on top. Inside one cell the oldest
+  is on top.
+- An entity that reaches into the next chunk is drawn again there, by that
+  chunk's own cells.
+- Enemies are drawn last.
+- A solid ore is left out of every other cell. The app fills those gaps, and in
+  them the ore goes under everything else.
+
+Until 2026-12-25 each planet painted in a fixed order of kinds. Against charts of
+the four cliff planets (512 by 512 tiles round spawn, seed 123456), the change
+brought 611 pixels to the game's colour and took 7 away from it. In those 7 the
+app shows a cliff and the map a rock. The likely cause is the cliff's footprint:
+on Gleba there are tiles where the app draws a cliff and the map plainly has none.
+On Aquilo (1024 by 1024), 21 of 21 pixels that changed now match.
+
+**The `all` counts against captured entities went up, and nothing moved.** The
+entities the ores' or stone's removal roll gets wrong used to lie hidden under
+ore, stone or rock, and some now show. On Nauvis, every pixel the `all` view gets
+wrong is wrong in a single-kind view too (checked on the default map, the
+resources arm and the five map types). High, old -> new: Nauvis default 75 -> 124,
+resources arm 67 -> 147, lakes 3 -> 6, island 51 -> 60, lakes-preset 5 -> 11,
+island-preset 65 -> 83, ribbon 0 -> 1; Gleba 4 -> 6 on the plants arm and 5 -> 7
+on the map a player gets. Sections above quote the counts of their own date.
+
+**The map blends in RGB565 and the app in 8 bits**, so a blended pixel can be one
+or two steps off; `wasmChartDrawOrder.spec.ts` allows that much. The specs that
+compare a render with a captured entity list paint the list through
+`test/chartOrder.ts`, a second writing of the rule.
+
+Zoomed out, nothing changed: those passes draw marks, not a surface, and keep the
+preview's order (cliffs first).
+
 ### Fast and High (#589)
 
 The app's preview has one global setting beside it, **Accuracy: Fast / High**,
@@ -4096,7 +4137,7 @@ still 10, 3 and 7 pixels:
 
 | planet, view                   | Fast px | High px |
 | ------------------------------ | ------: | ------: |
-| Gleba `all`, map a player gets |   1,709 |       5 |
+| Gleba `all`, map a player gets |   1,719 |       7 |
 | Aquilo `all`                   |   1,437 |   1,427 |
 | Aquilo `resources`             |   1,430 |   1,427 |
 | Aquilo `rocks`                 |   1,500 |   1,493 |
@@ -4105,11 +4146,11 @@ still 10, 3 and 7 pixels:
 | Nauvis `all`, trees arm        |     329 |       0 |
 | Nauvis `trees`, default map    |     405 |     104 |
 | Nauvis `cliffs`, default map   |     128 |       0 |
-| Nauvis `all`, default map      |     518 |      75 |
+| Nauvis `all`, default map      |     567 |     124 |
 | Nauvis `enemies`, enemies arm  |       8 |       0 |
 | Nauvis `all`, enemies arm      |     329 |       0 |
 | Nauvis `resources`, resources arm |    8 |       0 |
-| Nauvis `all`, resources arm    |     390 |      67 |
+| Nauvis `all`, resources arm    |     470 |     147 |
 | Nauvis `resources`, oil arm    |       7 |       0 |
 | Nauvis `all`, oil arm          |   1,075 |       0 |
 
@@ -4119,7 +4160,7 @@ included, so they are in "Vulcanus: the entities a real surface has" and
 
 And the seams: cut into the app's tiles, a Fast render no longer stitches to
 the whole Fast render. Gleba's sixteen 256-pixel tiles differ from it at
-2,095 pixels (0.20%), Aquilo's sixty-four 128-pixel tiles at 520 (0.05%; 432 before #586),
+2,095 pixels (0.20%), Aquilo's sixty-four 128-pixel tiles at 528 (0.05%; 520 before #535, 432 before #586),
 and Nauvis's sixteen 256-pixel tiles at 1,278 (`trees`), 155 (`rocks`) and 227 (`cliffs`).
 #606 lowered every Fast count that draws cliffs: Fast used to place a ring of
 cliff cells with no tiles under them, which trimmed the cliffs at its edge.
@@ -4459,7 +4500,7 @@ map seed makes the Fulgora terrain comparison collapse from 22 differing pixels
 (0.002%; it was 3% before the terrain-only re-capture, when the count was mostly
 entities) to over 40%, and that is asserted rather than described.
 
-**The composite's paint ORDER is asserted, not described.** Cliffs paint FIRST
+**The zoomed-out composite's paint ORDER is asserted, not described.** Cliffs paint FIRST
 and everything else over them, which is the game's own preview order
 (`MapPreviewGenerator::Worker::computeEntities` draws the cliff list, then every
 other autoplaced entity on top; Factorio 2.1.23). On Vulcanus that is cliffs,

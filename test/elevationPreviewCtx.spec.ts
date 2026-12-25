@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, it, expect } from "vite-plus/test";
 import { elevationCtxFromPreset } from "../src/model/elevationPreviewCtx";
 import { getBuiltinPreset, getBuiltinPresets } from "../src/model/builtins";
@@ -117,6 +119,24 @@ describe("elevationCtxFromPreset", () => {
     const r = elevationCtxFromPreset(p);
     expect(r.ctx.waterLevel).toBeCloseTo(20, 10); // 10*log2(4)
     expect(r.ctx.segmentationMultiplier).toBe(0.5);
+  });
+
+  it("derives the game's own waterLevel, to the last bit", () => {
+    const { size, waterLevel } = JSON.parse(
+      readFileSync(resolve("test/fixtures/oracle-water-level.json"), "utf8"),
+    ) as { size: number[]; waterLevel: number[] };
+    expect(size).toHaveLength(64);
+    const ours = size.map((s) => {
+      const p = lakesPreset();
+      p.autoplaceControls.water = { frequency: 1, size: s, richness: 1 };
+      return elevationCtxFromPreset(p).ctx.waterLevel;
+    });
+    expect(ours).toEqual(waterLevel);
+    // The form before #535, one rounding at the end, misses 17 of them, the
+    // 75%, 150% and 600% notches included.
+    const once = size.filter((s, i) => Math.fround(10 * Math.log2(s)) !== waterLevel[i]);
+    expect(once).toHaveLength(17);
+    expect(once.slice(0, 3)).toEqual([0.75, 1.5, 6]);
   });
 
   it("falls back to renderer defaults when water is absent", () => {

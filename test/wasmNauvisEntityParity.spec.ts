@@ -238,7 +238,7 @@ describe("Nauvis rocks and trees against a real surface", () => {
     grade("trees-arm-rocks", want, ours, 0);
   }, 300000);
 
-  it("draws both in the all view, trees under rocks", async () => {
+  it("draws both in the all view", async () => {
     const terrain = await render({ ...TREES_WINDOW, view: "terrain" });
     const ours = await render({ ...TREES_WINDOW, view: "all" });
     const want = expectedFrom(treesArm as Fixture, terrain, { trees: true, rocks: true });
@@ -663,9 +663,11 @@ const CLIFF_PX = { cliffs: 12581, far: 8575, default: 12475 } as const;
  * Pixels where each arm's `all` view differs from the game at High: the
  * trees the ores' roll removed or kept against the expected outcome, and
  * what that moved (none on the cliffs arm, which has no resource, or far
- * out, past the removal distance).
+ * out, past the removal distance). The default was 75 until #535: the ore used
+ * to be painted over those trees, and the map draws some of them on top. Each
+ * of the 124 also differs in the `trees` or `enemies` view.
  */
-const CLIFF_ALL_PX = { cliffs: 0, far: 0, default: 75 } as const;
+const CLIFF_ALL_PX = { cliffs: 0, far: 0, default: 124 } as const;
 /** Pixels the enemies arm's 91 spawners and worms cover. */
 const ENEMY_ARM_ENEMY_PX = 1466;
 /** Pixels where the default map's spawners and worms differ from ours. */
@@ -677,7 +679,7 @@ const RESOURCE_PX = { resources: 9321, oil: 12742 } as const;
  * the ores' roll removed or kept against the expected outcome, and what
  * that moved (0 for the oil arm, past the removal distance).
  */
-const ALL_PX = { resources: 67, oil: 0 } as const;
+const ALL_PX = { resources: 147, oil: 0 } as const;
 
 /**
  * Pixels where each Fast view differs from the real surface (#589): the
@@ -692,7 +694,7 @@ const FAST_ENEMY_PX = { enemies: 8, all: 329 } as const;
  * (High: 0 for `resources`, `ALL_PX` for `all`).
  */
 const FAST_RESOURCE_PX = {
-  resources: { resources: 8, all: 390 },
+  resources: { resources: 8, all: 470 },
   oil: { resources: 7, all: 1075 },
 } as const;
 /**
@@ -707,7 +709,7 @@ const FAST_CLIFF_PX = {
   all: 449,
   far: 1119,
   defaultCliffs: 128,
-  defaultAll: 518,
+  defaultAll: 567,
 } as const;
 /** Pixels where sixteen Fast 256-pixel tiles differ from one Fast render. */
 const FAST_SEAM_PX_256 = { trees: 1278, rocks: 155, cliffs: 227 } as const;

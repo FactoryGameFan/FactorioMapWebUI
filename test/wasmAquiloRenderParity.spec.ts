@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 
+import { paintInChartOrder } from "./chartOrder";
 import { withDiffArtifacts } from "./diffArtifacts";
 import { decodePng, type DecodedImage } from "./oracle/decodePng";
 import realSurface from "./fixtures/oracle-aquilo-real-surface.seed123456.json";
@@ -452,20 +453,16 @@ describe("the game's terrain PNG, for reference only", () => {
   }, 300000);
 });
 
-/**
- * Each prototype's map-gen box in 1/256 tile (half width, half height), and
- * its place in the paint order: the module paints the HIGHER rank first, so
- * the earlier autoplace group ends on top (`AquiloPlaced::paint_rank`).
- */
+/** Each prototype's map-gen box in 1/256 tile (half width, half height), in the generator's order. */
 const REAL_ENTITY_SPECS: Record<
   string,
-  { readonly half: readonly [number, number]; readonly rank: number; readonly name: EntityName }
+  { readonly half: readonly [number, number]; readonly name: EntityName }
 > = {
-  "fluorine-vent": { half: [358, 358], rank: 0, name: "fluorineVent" },
-  "lithium-brine": { half: [358, 358], rank: 1, name: "lithiumBrine" },
-  "lithium-iceberg-huge": { half: [473, 320], rank: 2, name: "iceberg" },
-  "lithium-iceberg-big": { half: [256, 192], rank: 3, name: "iceberg" },
-  "crude-oil": { half: [358, 358], rank: 4, name: "crudeOil" },
+  "fluorine-vent": { half: [358, 358], name: "fluorineVent" },
+  "lithium-brine": { half: [358, 358], name: "lithiumBrine" },
+  "lithium-iceberg-huge": { half: [473, 320], name: "iceberg" },
+  "lithium-iceberg-big": { half: [256, 192], name: "iceberg" },
+  "crude-oil": { half: [358, 358], name: "crudeOil" },
 };
 type RealEntityView = "all" | "resources" | "rocks";
 const shownIn = (view: RealEntityView, name: EntityName): boolean =>
@@ -474,37 +471,31 @@ const shownIn = (view: RealEntityView, name: EntityName): boolean =>
 /**
  * OUR terrain render of the 1024 window with the GAME's entities painted on
  * it the way the module paints its own: each covers the tiles `floor(left)`
- * to `ceil(right) - 1`, the higher paint rank first. A pixel where this
- * differs from our view render is a misplaced, missing or extra entity.
+ * to `ceil(right) - 1`, in the map's order. A pixel where this differs from
+ * our view render is a misplaced, missing or extra entity.
  */
 function terrainWithGameEntities(
   terrain: Uint8ClampedArray,
   view: RealEntityView,
   gameEntities: readonly (readonly (string | number)[])[] = realEntities.entities,
 ): DecodedImage {
-  const rgb = new Uint8Array(SIZE * SIZE * 3);
-  for (let i = 0; i < SIZE * SIZE; i++) rgb.set(terrain.subarray(i * 4, i * 4 + 3), i * 3);
-  const list = gameEntities
-    .map(([name, x, y]) => {
-      const spec = REAL_ENTITY_SPECS[name as string];
-      if (!spec) throw new Error(`unknown entity ${String(name)}`);
-      return { spec, x: Math.round((x as number) * 256), y: Math.round((y as number) * 256) };
-    })
-    .filter((e) => shownIn(view, e.spec.name))
-    .sort((a, b) => b.spec.rank - a.spec.rank);
-  for (const { spec, x, y } of list) {
+  const out = terrain.slice(0, SIZE * SIZE * 4);
+  const marks = gameEntities.flatMap(([name, x, y]) => {
+    const spec = REAL_ENTITY_SPECS[name as string];
+    if (!spec) throw new Error(`unknown entity ${String(name)}`);
+    if (!shownIn(view, spec.name)) return [];
     const [hw, hh] = spec.half;
-    const x0 = Math.floor((x - hw) / 256) - PNG_WINDOW.originX;
-    const x1 = Math.floor((x + hw - 1) / 256) - PNG_WINDOW.originX;
-    const y0 = Math.floor((y - hh) / 256) - PNG_WINDOW.originY;
-    const y1 = Math.floor((y + hh - 1) / 256) - PNG_WINDOW.originY;
-    const colour = ENTITY_COLORS[spec.name];
-    for (let py = Math.max(0, y0); py <= Math.min(SIZE - 1, y1); py++) {
-      for (let px = Math.max(0, x0); px <= Math.min(SIZE - 1, x1); px++) {
-        rgb.set(colour, (py * SIZE + px) * 3);
-      }
-    }
-  }
+    return {
+      x: Math.round((x as number) * 256),
+      y: Math.round((y as number) * 256),
+      box: [-hw, -hh, hw, hh],
+      color: ENTITY_COLORS[spec.name],
+      rank: Object.keys(REAL_ENTITY_SPECS).indexOf(name as string),
+    };
+  });
+  paintInChartOrder(out, { x0: PNG_WINDOW.originX, y0: PNG_WINDOW.originY, side: SIZE }, marks);
+  const rgb = new Uint8Array(SIZE * SIZE * 3);
+  for (let i = 0; i < SIZE * SIZE; i++) rgb.set(out.subarray(i * 4, i * 4 + 3), i * 3);
   return { width: SIZE, height: SIZE, rgb };
 }
 
@@ -623,9 +614,8 @@ describe("the WASM engine draws the wells and icebergs a real surface holds (#55
    * game's random cluster, so the tiles differ at `REWRITE_TILE_PX`; with no
    * rewrite drawn they would differ at its `undrawn` count.
    *
-   * The paint order where a well and an iceberg share a tile is the module's
-   * own rule, used on both sides here, so this does not grade it; see the
-   * overlap test below for where it comes from.
+   * Where a well and an iceberg share a tile, both sides follow the game map's
+   * order (`chartOrder.ts`); the overlap test below checks it against the game.
    */
   it.each(["all", "resources", "rocks"] as const)(
     "the %s view matches the real surface's entities at every pixel, and its tiles at the frozen count",
@@ -839,7 +829,7 @@ const FAST_DIFFERING_PX = { all: 1437, resources: 1430, rocks: 1500 } as const;
  * 432 before #586. A Fast tile places no well outside its own chunks, so it
  * also draws no rewrite from a well just past its edge.
  */
-const FAST_SEAM_PX_128 = 520;
+const FAST_SEAM_PX_128 = 528;
 
 /**
  * **The app's Fast setting (#589).** Fast places only the window's own
@@ -1182,8 +1172,7 @@ describe("the WASM engine renders Aquilo's views to their frozen bytes", () => {
    * "A window must contain the thing it grades." Each window's composite holds
    * a well and an iceberg, and its rocks view really paints `ICEBERG_COLOR`.
    * The rocks view can show MORE iceberg pixels than the composite, never
-   * fewer: in the composite an earlier-queued well keeps a tile both cover
-   * (see the overlap test below).
+   * fewer: in the composite a well can keep a tile both cover (see the overlap test below).
    */
   it("every window holds a well and an iceberg, and the rocks view paints icebergs", async () => {
     const e = await engine();
@@ -1207,43 +1196,38 @@ describe("the WASM engine renders Aquilo's views to their frozen bytes", () => {
   });
 
   /**
-   * Where a well and an iceberg cover the same tile, the one of the earlier
-   * autoplace group is drawn. The groups queue in `order`: fluorine vent and
-   * lithium brine before the icebergs, crude oil after them. So the composite
-   * shows brine or vent over an iceberg, and an iceberg over crude oil. Both
-   * kinds of overlap are found from the two single-layer views over both
-   * windows; each must occur, so neither half of the rule is vacuous.
+   * Where a well and an iceberg cover the same tile, the game's own map draws
+   * whichever its cell walk reaches last (`crates/fmw-wasm/src/chart.rs`), so
+   * neither kind is always on top. A real surface lets the two overlap, because
+   * their collision masks share no layer.
    *
-   * This is the preview's rule (the first queued wins), measured on its PNG
-   * in #492. A real surface lets a well and an iceberg overlap, because their
-   * collision masks share no layer, but how a player's map draws two such
-   * entities on one tile was not measured; the real-surface test above paints
-   * both sides by this rule, so it cannot grade it.
+   * These are tiles of the seed-123456 map, each with what the game's chart
+   * shows there (#535, `scripts/probes/chart-draw-order`, whose README has the
+   * count). Before #535 the engine drew the earlier autoplace group on top, the
+   * preview's rule, and got every one of them wrong.
    */
-  it("an overlap shows whichever entity the game queued first", async () => {
+  it("an overlap shows whichever entity the game's map draws last", async () => {
+    const shown: [number, number, EntityName, EntityName][] = [
+      // x, y, what the map shows, what it covers
+      [191, -348, "iceberg", "lithiumBrine"],
+      [192, -346, "iceberg", "lithiumBrine"],
+      [-82, -305, "iceberg", "fluorineVent"],
+      [-401, -87, "iceberg", "lithiumBrine"],
+      [-64, 383, "iceberg", "lithiumBrine"],
+      [332, -183, "crudeOil", "iceberg"],
+      [-317, 21, "crudeOil", "iceberg"],
+    ];
     const e = await engine();
-    const iceberg = colorKey(...ENTITY_COLORS.iceberg);
-    const seen = { earlyWellOverIceberg: 0, icebergOverCrude: 0 };
-    for (const w of WINDOWS) {
-      const resources = renderThroughWasm(e, windowRequest(w, { view: "resources" })).slice();
-      const rocks = renderThroughWasm(e, windowRequest(w, { view: "rocks" })).slice();
-      const all = renderThroughWasm(e, windowRequest(w, { view: "all" }));
-      for (let i = 0; i < WINDOW_SIDE * WINDOW_SIDE; i++) {
-        const well = ENTITY_BY_KEY.get(oursKey(resources, i));
-        if (!well || oursKey(rocks, i) !== iceberg) continue;
-        if (well === "crudeOil") {
-          seen.icebergOverCrude++;
-          expect(oursKey(all, i), `${w.label}: iceberg over crude oil`).toBe(iceberg);
-        } else {
-          seen.earlyWellOverIceberg++;
-          expect(oursKey(all, i), `${w.label}: ${well} over an iceberg`).toBe(
-            oursKey(resources, i),
-          );
-        }
-      }
+    for (const [x, y, top, under] of shown) {
+      const at = (view: RealEntityView) => {
+        const window = { label: "", originX: x, originY: y };
+        const rgba = renderThroughWasm(e, windowRequest(window, { view, width: 1, height: 1 }));
+        return ENTITY_BY_KEY.get(oursKey(rgba, 0));
+      };
+      const tile = `${String(x)}, ${String(y)}`;
+      expect(at("all"), tile).toBe(top);
+      expect(at(top === "iceberg" ? "resources" : "rocks"), `under ${tile}`).toBe(under);
     }
-    expect(seen.earlyWellOverIceberg).toBeGreaterThan(0);
-    expect(seen.icebergOverCrude).toBeGreaterThan(0);
   });
 
   it("the windows are not the same picture", async () => {

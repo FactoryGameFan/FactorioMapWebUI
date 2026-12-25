@@ -54,15 +54,15 @@ impl<'a> GlebaCliffFields<'a> {
 }
 
 impl CliffFields for GlebaCliffFields<'_> {
-    fn cliff_elevation(&self, x: f64, y: f64) -> f64 {
-        self.stack.eval_at(At::point(x, y)).elevation
+    fn cliff_elevation_at(&self, at: At) -> f64 {
+        self.stack.eval_at(at).elevation
     }
 
-    fn cliffiness(&self, x: f64, y: f64) -> f64 {
-        let rockpools = self.stack.eval_at(At::point(x, y)).rockpools;
+    fn cliffiness_at(&self, at: At) -> f64 {
+        let rockpools = self.stack.eval_at(at).rockpools;
         let pool = if rockpools > 0.0 { 1.0 } else { 0.0 };
         max2(
-            f32r(f32r(0.95) * self.basic.eval(x, y)),
+            f32r(f32r(0.95) * self.basic.eval_at(at)),
             f32r(f32r(0.99) * pool),
         )
     }

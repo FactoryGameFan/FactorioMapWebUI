@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
+import { type ChartMark, paintInChartOrder } from "./chartOrder";
 import { CLIFF_AABB, CLIFF_COLOR } from "./cliffFootprint";
 import { withDiffArtifacts } from "./diffArtifacts";
 import defaultArm from "./fixtures/oracle-vulcanus-real-surface-entities-default.seed123456.json";
@@ -103,48 +104,30 @@ async function render(
   );
 }
 
-/** `terrain` with the game's cliffs, then resources, then rocks painted on it. */
+/** `terrain` with the game's cliffs, resources and rocks painted on it, in the map's order. */
 function expectedFrom({ f, box }: Arm, terrain: Uint8ClampedArray, view: View) {
   const out = terrain.slice();
   const boxes = new Map(
     f.autoplacers.map((a) => [a.name, a.collisionBox.map((v) => Math.round(v * 256))]),
   );
-  const paint = (
-    colorOf: (name: string) => readonly number[] | undefined,
-    boxOf: (name: string, orientation: number) => readonly number[],
-  ) => {
-    for (const [k, x, y, o] of f.entities as [number, number, number, number][]) {
-      const name = f.names[k]!;
-      const color = colorOf(name);
-      if (color === undefined) continue;
-      const [l, t, r, b] = boxOf(name, o) as [number, number, number, number];
-      for (let ty = Math.floor((y + t) / 256); ty <= Math.floor((y + b - 1) / 256); ty++) {
-        for (let tx = Math.floor((x + l) / 256); tx <= Math.floor((x + r - 1) / 256); tx++) {
-          const [px, py] = [tx - box.originX, ty - box.originY];
-          if (px < 0 || py < 0 || px >= SIDE || py >= SIDE) continue;
-          out.set(color, (py * SIDE + px) * 4);
-        }
-      }
-    }
-  };
   const on = (v: View) => view === v || view === "all";
-  if (on("cliffs")) {
-    paint(
-      (n) => (n === "cliff-vulcanus" ? CLIFF_COLOR : undefined),
-      (_, o) => CLIFF_AABB[f.orientations[o]!]!,
-    );
+  const marks: ChartMark[] = [];
+  for (const [k, x, y, o] of f.entities as [number, number, number, number][]) {
+    const name = f.names[k]!;
+    if (name === "cliff-vulcanus") {
+      const box = CLIFF_AABB[f.orientations[o]!]!;
+      if (on("cliffs")) marks.push({ x, y, box, color: CLIFF_COLOR, rank: -1 });
+      continue;
+    }
+    const at = { x, y, box: boxes.get(name)!, rank: [...boxes.keys()].indexOf(name) };
+    const resource = RESOURCE_COLOR[name];
+    if (resource && on("resources")) {
+      const kind = name === "sulfuric-acid-geyser" ? undefined : "ore";
+      marks.push({ ...at, color: resource, kind });
+    }
+    if (name.includes("volcanic-rock") && on("rocks")) marks.push({ ...at, color: ROCK_MAP_COLOR });
   }
-  if (on("resources"))
-    paint(
-      (n) => RESOURCE_COLOR[n],
-      (n) => boxes.get(n)!,
-    );
-  if (on("rocks")) {
-    paint(
-      (n) => (n.includes("volcanic-rock") ? ROCK_MAP_COLOR : undefined),
-      (n) => boxes.get(n)!,
-    );
-  }
+  paintInChartOrder(out, { x0: box.originX, y0: box.originY, side: SIDE }, marks);
   return out;
 }
 
@@ -173,9 +156,9 @@ function grade(label: string, want: Uint8ClampedArray, ours: Uint8ClampedArray, 
 
 /** Pixels wrong per view in the 512 window: at High, and at Fast. */
 const FROZEN: Record<keyof typeof ARMS, Record<Exclude<View, "terrain">, [number, number]>> = {
-  default: { rocks: [0, 145], resources: [0, 69], cliffs: [0, 440], all: [0, 486] },
+  default: { rocks: [0, 145], resources: [0, 69], cliffs: [0, 440], all: [0, 488] },
   // The 61 are rocks we draw and a demolisher crushed.
-  moved: { rocks: [61, 324], resources: [0, 107], cliffs: [0, 748], all: [61, 925] },
+  moved: { rocks: [61, 324], resources: [0, 107], cliffs: [0, 748], all: [61, 932] },
 };
 
 describe("Vulcanus's entities against a real surface", () => {
