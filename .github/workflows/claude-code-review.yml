@@ -72,8 +72,11 @@ jobs:
             ${{ github.event.pull_request.head.sha }}, and do not repeat a finding
             that an earlier comment already made.
             (2) Do the whole review yourself in this session. Do not launch
-            subagents. Read the full diff, then read the changed files around
-            anything that looks wrong before you report it.
+            subagents. Read the diff of every changed file, tests, scripts and
+            docs included, in as many calls as it takes. The only files you may
+            skip are binaries, lockfiles and JSON data. Then read the changed
+            files around anything that looks wrong before you report it. A long
+            diff is not a reason to stop early.
             (3) Always finish with exactly one `gh pr comment`, whether or not you
             found anything, and even if you stopped early. Start it with
             "Claude review of ${{ github.event.pull_request.head.sha }}". Say how
