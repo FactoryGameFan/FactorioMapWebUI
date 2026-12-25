@@ -32,7 +32,7 @@
 //! These are the port's worked examples of the same rule needing opposite
 //! fixes. `crates/fmw-noise/src/eval/mod.rs` carries the general form.
 
-use crate::eval::math::{f32r, lerp_f32, max2, min2};
+use crate::eval::math::{f32r, lerp_f32, max2, min2, modulo};
 use crate::expressions::fulgora_cells::CellFields;
 use crate::expressions::fulgora_shared::{FulgoraCtx, SharedFields};
 use crate::multioctave_noise::MultioctaveParams;
@@ -149,10 +149,9 @@ impl FulgoraRoads {
         // literal too: `road_cells < 0.6` tests against f32(0.6), which is
         // 2.4e-8 above the f64 `0.6`.
         //
-        // `%` is a truncated remainder in both languages and both take the sign
-        // of the dividend, so this needs no adjustment. It is exact in f32, so
-        // only the operand needs rounding.
-        let pyramids_banding = f32r(cells.pyramids * 8.0) % 1.0;
+        // The game's `%` is a floored modulo, not Rust's truncated one (#532).
+        // Neither dividend here goes below 0 on a map, where the two agree.
+        let pyramids_banding = modulo(f32r(cells.pyramids * 8.0), 1.0);
         let spots_prebanding = f32r(
             f32r(
                 min2(
@@ -161,7 +160,7 @@ impl FulgoraRoads {
                 ) * 9.0,
             ) + 0.5,
         );
-        let spots_banding = spots_prebanding % 1.0;
+        let spots_banding = modulo(spots_prebanding, 1.0);
 
         let thin_road = lt(road_pyramids, f32r(0.03)) * f32r(0.9);
         let thin_facets = lt(structure_facets, f32r(0.06)) * 0.5;
@@ -273,19 +272,17 @@ mod tests {
         );
     }
 
-    /// `%` is a TRUNCATED remainder and keeps the dividend's sign in both Rust
-    /// and JavaScript, so the banding fields need no adjustment in the port.
-    ///
-    /// The audit (2026-11-26) changed this: it used to apply `%` to its own
-    /// inputs and never ran the roads code. It now takes `pyramids_banding` and
-    /// `spots_banding` from `FulgoraRoads::eval`, which sees `cells.pyramids`
-    /// and `starting_vault_cone` as inputs, so negative dividends are fed in
-    /// directly. A floored remainder would put those results in [0, 1).
+    /// The game's `%` is a FLOORED modulo, so both banding fields stay in
+    /// [0, 1) for a negative dividend too (#532). Maps do not reach one:
+    /// `pyramids * 8` was never below 1.9e-6 over 255,792 points of three seeds
+    /// (`docs/noise/fulgora-elevation-NOTES.md`). So the dividends are fed in
+    /// directly, and the operator itself is graded against the game by
+    /// `fixtures::noise_op_edges`.
     #[test]
-    fn the_banding_fields_are_a_truncated_remainder() {
+    fn the_banding_fields_are_a_floored_modulo() {
         let mut r = roads();
-        let mut negative_pyramids = 0;
-        let mut negative_spots = 0;
+        // Where Rust's truncated `%` would have given another answer.
+        let mut told_apart = [0usize; 2];
         for k in -50..=50i32 {
             let value = f64::from(k) / 100.0;
             let cells = CellFields {
@@ -299,28 +296,16 @@ mod tests {
                 ..SharedFields::default()
             };
             let got = r.eval(10.0, 20.0, &shared, &cells);
-            let band = f64::from((value * 8.0) as f32) % 1.0;
-            assert_eq!(got.pyramids_banding, band, "pyramids {value}");
-            if value < 0.0 {
-                assert!(got.pyramids_banding <= 0.0, "kept no sign at {value}");
-                if got.pyramids_banding < 0.0 {
-                    negative_pyramids += 1;
-                }
-            } else {
-                assert!((0.0..1.0).contains(&got.pyramids_banding));
-            }
-            assert_eq!(got.spots_banding, got.spots_prebanding % 1.0);
-            if got.spots_prebanding < 0.0 && got.spots_banding < 0.0 {
-                negative_spots += 1;
+            let bands = [
+                (f32r(value * 8.0), got.pyramids_banding),
+                (got.spots_prebanding, got.spots_banding),
+            ];
+            for (n, (dividend, band)) in bands.into_iter().enumerate() {
+                assert_eq!(band, modulo(dividend, 1.0), "field {n} at {value}");
+                assert!((0.0..1.0).contains(&band), "field {n} at {value}: {band}");
+                told_apart[n] += usize::from(band != dividend % 1.0);
             }
         }
-        assert!(
-            negative_pyramids > 30,
-            "only {negative_pyramids} negatives kept their sign"
-        );
-        assert!(
-            negative_spots > 10,
-            "only {negative_spots} negative spots inputs kept their sign"
-        );
+        assert_eq!(told_apart, [48, 37], "dividends that tell the two apart");
     }
 }

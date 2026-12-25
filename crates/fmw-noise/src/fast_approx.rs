@@ -1,10 +1,10 @@
-//! Paul Mineiro's `fastapprox` `log2` / `exp2` / `pow`, as Factorio's
-//! `Math::log2` / `Math::exp2f` / `Math::powSafe`.
+//! Paul Mineiro's `fastapprox` `log2` / `exp2` / `pow`, which the game's noise
+//! machine uses inside its `^`, and the machine's `^` itself.
 //!
-//! Ported from `src/noise/fastApprox.ts`. The game's noise machine evaluates
-//! every power and cube root through these, so a ported expression that takes
-//! a `pow` must too - matching them is what closes the last ~1e-4 relative
-//! error.
+//! Ported from `src/noise/fastApprox.ts`. A `^` the machine evaluates at run
+//! time with an exponent that is not whole goes through these, so a ported
+//! expression that takes one must too - matching them is what closes the last
+//! ~1e-4 relative error. A `^` of two constants does not: see [`folded_cbrt`].
 //!
 //! **The rounding is per operation.** Both functions used to evaluate the whole
 //! polynomial in double and round once at the end; the binary rounds after
@@ -37,10 +37,10 @@
 /// re-run that enumeration before assuming the same holds.
 const _DIVISION_ROUNDING_IS_MEASURED: () = ();
 
-/// Paul Mineiro `fastlog2`, matching Factorio's `Math::log2`.
+/// Paul Mineiro `fastlog2`, the first half of the game's run-time `pow`.
 ///
-/// (`Math::log2`, not `Math::log2f` - the symbols are `__ZN4Math4log2Ef` and
-/// `__ZN4Math5exp2fEf`, so only exp2 carries the `f`.)
+/// Not the noise machine's `log2` operator, which is a double-precision log2
+/// (#531): that one is [`crate::eval::math::log2`].
 #[must_use]
 pub fn fast_log2(x: f32) -> f32 {
     let bits = x.to_bits();
@@ -55,7 +55,7 @@ pub fn fast_log2(x: f32) -> f32 {
     acc + f32::from_bits(0xbfdc_e9a3) / (mx + f32::from_bits(0x3eb4_44f9))
 }
 
-/// Paul Mineiro `fastpow2`, matching Factorio's `Math::exp2f`.
+/// Paul Mineiro `fastpow2`, the second half of the game's run-time `pow`.
 #[must_use]
 pub fn fast_pow2(p: f32) -> f32 {
     let clipp = if p < -126.0 { -126.0 } else { p };
@@ -78,7 +78,8 @@ pub fn fast_pow2(p: f32) -> f32 {
     f32::from_bits(scaled as i64 as u32)
 }
 
-/// `x^p` via the fastapprox pair, as the game computes powers in noise programs.
+/// `x^p` via the fastapprox pair alone. `x` must be above 0: at 0 this gives a
+/// tiny positive number, not 0. [`running_pow`] is the game's operator.
 #[must_use]
 pub fn fast_pow(x: f32, p: f32) -> f32 {
     crate::poison::f32_result(fast_pow2(p * fast_log2(x)))
@@ -87,18 +88,39 @@ pub fn fast_pow(x: f32, p: f32) -> f32 {
 /// `f32(1/3)`, bit pattern `0x3eaaaaab` - the exact multiplier the binary uses.
 pub const ONE_THIRD_F32: f32 = f32::from_bits(0x3eaa_aaab);
 
-/// `x^(1/3)` via the fastapprox pair. `x` must be > 0.
+/// The game's `x ^ p` at run time, for a `p` that is not a whole number.
+///
+/// Around the fastapprox pair the game tests the base (`pow::run`, 0x25267f0 in
+/// 2.1.23): 0 of either sign gives +0, or +infinity for a negative `p`, and a
+/// base below 0 or NaN gives NaN. Without the tests the pair returns finite
+/// numbers there, such as 1.8e-13 for `0 ^ (1/3)` (#532).
+#[must_use]
+pub fn running_pow(x: f32, p: f32) -> f32 {
+    if x > 0.0 {
+        fast_pow(x, p)
+    } else if x == 0.0 {
+        if p < 0.0 {
+            f32::INFINITY
+        } else {
+            0.0
+        }
+    } else {
+        f32::NAN
+    }
+}
+
+/// `x^(1/3)` as the game evaluates it at run time ([`running_pow`]).
 ///
 /// **The exponent is `f32(1/3)`, not the double `1/3`, and that is worth 3.0%
 /// of all inputs** (#163). The game reaches this through
-/// `Math::powSafe(float, float)` - both parameters are `float` and the multiply
+/// `pow(float, float)` - both parameters are `float` and the multiply
 /// by the exponent is `fmul s0, s0, s1` - so `0.3333333333333333` never
 /// appears; `0.3333333432674408` does. At the 24 positions in
 /// `oracle-fastpow.seed123456.json` chosen because the two differ, the double
 /// scores 0/24 and this scores 24/24.
 #[must_use]
 pub fn fast_cbrt(x: f32) -> f32 {
-    fast_pow(x, ONE_THIRD_F32)
+    running_pow(x, ONE_THIRD_F32)
 }
 
 /// `x^(1/3)` as the game folds it when `x` is a CONSTANT, in f32. `x` must be
@@ -138,35 +160,52 @@ pub fn folded_cbrt(x: f32) -> f32 {
     crate::poison::f32_result(r as f32)
 }
 
-/// The noise machine's `^`, in f32.
+/// `x^1.5` as the game folds it when `x` is a CONSTANT, in f32.
 ///
-/// It is **three different functions**, dispatched on the exponent: exact
-/// exponentiation by squaring for an integer, exact `sqrt` for 0.5, and
-/// fastapprox (`Math::powSafe`) otherwise. Settled against
-/// `oracle-fastpow.seed123456.json` at 123/123 per branch (#161, #163), where
-/// the 0.5 case was a refutation of the then-current model rather than a
-/// confirmation. Do not collapse these into one call.
+/// The same fold as [`folded_cbrt`]: the exact f64 power of the f32 operand,
+/// narrowed. It is written `x * sqrt(x)` so that no libm is involved, and is
+/// within two units in the last place of the f64 result, 29 bits below the f32
+/// it is narrowed to. NaN below 0 and infinity at infinity, as the game's.
+#[must_use]
+pub fn folded_three_halves(x: f32) -> f32 {
+    let x = f64::from(x);
+    crate::poison::f32_result((x * x.sqrt()) as f32)
+}
+
+/// The noise machine's `^` with a CONSTANT exponent, in f32.
+///
+/// It is **three different functions**, dispatched on the exponent: repeated
+/// squaring for a whole number, exact `sqrt` for 0.5, and [`running_pow`]
+/// otherwise. Settled against `oracle-fastpow.seed123456.json` at 123/123 per
+/// branch (#161, #163), where the 0.5 case was a refutation of the then-current
+/// model rather than a confirmation. Do not collapse these into one call.
+///
+/// A negative whole exponent is 1 over the squarings, so it is exact too, and a
+/// base of -0 keeps its sign (#532, `oracle-noise-op-edges.json`). An exponent
+/// that is itself a variable differs at 0.5 and at -0; no shipped expression
+/// has one.
 #[must_use]
 pub fn noise_machine_pow(base: f32, exponent: f32) -> f32 {
     if exponent == 0.5 {
         return crate::poison::f32_result(base.sqrt());
     }
-    if exponent.fract() != 0.0 || exponent < 0.0 {
+    if exponent.fract() != 0.0 {
         // Already bent inside `fast_pow`; bending again here would only make
         // the perturbation larger, not more detectable.
-        return fast_pow(base, exponent);
+        return running_pow(base, exponent);
     }
     let mut result = 1.0f32;
     let mut b = base;
-    // Exact for every exponent this is reachable with: `octaves` is a whole
-    // number and small.
-    let mut e = exponent as u32;
+    let mut e = exponent.abs() as u32;
     while e > 0 {
         if e & 1 == 1 {
             result *= b;
         }
         b *= b;
         e >>= 1;
+    }
+    if exponent < 0.0 {
+        result = 1.0 / result;
     }
     crate::poison::f32_result(result)
 }

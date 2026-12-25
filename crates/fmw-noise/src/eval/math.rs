@@ -26,17 +26,16 @@
 //! misses 6 of the 7 probe points, including breaking the exact `1` at the
 //! default slider.
 //!
-//! **The REASON given here used to be wrong.** This said the two "resolve on the
-//! PROTOTYPE side - Lua, not the noise VM". They do not: both are declared
-//! `type = "noise-function"` in `core/prototypes/noise-functions.lua`, so they
-//! are inlined into their callers and evaluated by the machine like anything
-//! else. The conclusion survives and is now better supported - #324's probe
-//! passes `x`, a position variable, so nothing can be constant-folded, and exact
-//! `log2` still takes all 39 captured cells. Do not restate the old reason.
+//! Both are a `noise-function` in `core/prototypes/noise-functions.lua`, so the
+//! machine evaluates them like anything else, and two facts make exact math
+//! right. The machine's `log2` operator is a double-precision log2 (#531):
+//! #324's probe passes `x`, a position, so nothing there is folded, and exact
+//! `log2` takes all 39 captured cells. And the `^` in `slider_rescale` has two
+//! constant operands, because a slider is a constant to the compiler, so the
+//! compiler folds it with the exact `Math::powPrecise` (#261).
 //!
-//! So this module calls `f64::log2` and `f64::powf`, which reach libm - the same
-//! class of function the game itself reaches from Lua. **What is graded is 7
-//! probe points and a tier-2 sweep, not every input.**
+//! So this module calls `f64::log2` and `f64::powf`, which reach libm. **What is
+//! graded is 7 probe points and a tier-2 sweep, not every input.**
 //!
 //! **That risk was OBSERVED, and the f32 narrowing is what contains it** (#270,
 //! measured 2026-08-19). Sweeping 600 slider positions through the WASM module:
@@ -60,21 +59,37 @@ use crate::poison;
 /// Ratio of a circle's circumference to its diameter (the DSL's `pi`).
 pub const PI: f64 = std::f64::consts::PI;
 
-/// Clamp `v` into `[lo, hi]`.
+/// Clamp `v` into `[lo, hi]`, as the noise machine's `clamp` does.
 ///
-/// Written as the TypeScript's two comparisons rather than `f64::clamp`,
-/// because they differ on NaN: `f64::clamp` panics when `lo > hi` and this
-/// returns `v` unchanged for a NaN `v`, exactly as `v < lo ? lo : v > hi ? hi
-/// : v` does in JavaScript.
+/// The game's op (`Clamp::run`, 0x25246e0 in 2.1.23) is a `maxps` and then a
+/// `minps`, and each of those returns its SECOND operand when neither is
+/// greater. So the bound wins a tie, which decides three edges (#532, graded
+/// by `oracle-noise-op-edges.json`):
+///
+/// - a NaN `v` gives `lo`;
+/// - `lo > hi` gives `hi`;
+/// - `clamp(-0, 0, 1)` is `+0`, the bound's zero.
+///
+/// `f64::clamp` differs on all three, and panics on the second.
 #[must_use]
 pub fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
-    if v < lo {
-        lo
-    } else if v > hi {
-        hi
+    let raised = if v > lo { v } else { lo };
+    if raised < hi {
+        raised
     } else {
-        v
+        hi
     }
+}
+
+/// The noise machine's `%`: `a - floor(a / b) * b`, each step in f32.
+///
+/// **It is a FLOORED modulo, so it is not Rust's `%`**, which truncates: for a
+/// positive `b` the result is never negative (#532). The two also differ where
+/// the f32 quotient rounds up to a whole number, such as `8 % 0.1`.
+#[must_use]
+pub fn modulo(a: f64, b: f64) -> f64 {
+    let (a, b) = (a as f32, b as f32);
+    f64::from(poison::f32_result(a - (a / b).floor() * b))
 }
 
 /// Linear interpolate: `a` at `t = 0`, `b` at `t = 1`.
@@ -313,9 +328,10 @@ pub fn slider_to_linear(s: f64, lo: f64, hi: f64) -> f32 {
 ///   shape `slider_to_linear` was corrected for, and again invisible at most
 ///   slider positions, since 2, 3 and 4 agree between the two forms.
 /// - **The `^` is EXACT, not the noise machine's fastapprox**, which misses 6
-///   of the 7. This resolves on the prototype side, so `Math::powSafe` never
-///   enters it - which is why exact `powf` is right here while
-///   `fast_approx::fast_pow` is right inside `multioctave_noise`.
+///   of the 7. A slider is a constant to the compiler, so both operands are
+///   constants and it folds the `^` with the exact `Math::powPrecise` - which
+///   is why exact `powf` is right here while `fast_approx::fast_pow` is right
+///   inside `multioctave_noise`.
 #[must_use]
 pub fn slider_rescale(s: f64, n: f64) -> f32 {
     let ratio = slider_ratio(s);
@@ -429,13 +445,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clamp_holds_the_bounds_and_passes_nan_through() {
+    fn clamp_holds_the_bounds_and_sends_nan_to_the_lower_one() {
         assert_eq!(clamp(5.0, 0.0, 1.0), 1.0);
         assert_eq!(clamp(-5.0, 0.0, 1.0), 0.0);
         assert_eq!(clamp(0.25, 0.0, 1.0), 0.25);
-        // Both comparisons are false for NaN, so `v` falls through unchanged -
-        // matching JavaScript. `f64::clamp` would panic on some inputs instead.
-        assert!(clamp(f64::NAN, 0.0, 1.0).is_nan());
+        // The game's answers, not JavaScript's: `oracle-noise-op-edges.json`.
+        assert_eq!(clamp(f64::NAN, 0.0, 1.0), 0.0);
+        assert_eq!(clamp(0.25, 1.0, -1.0), -1.0);
     }
 
     #[test]

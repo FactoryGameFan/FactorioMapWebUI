@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 
 use crate::basis_noise::{basis_noise, tables_from_seed, BasisNoiseTables};
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
-use crate::eval::math::{f32r, max2, min2};
+use crate::eval::math::{clamp, f32r, max2, min2};
 use crate::fast_approx::fast_cbrt;
 use crate::random_penalty::{random_penalty_batch, RandomPenaltyParams, RandomPenaltyPosition};
 use crate::spot_candidates::{SpotPoint, SpotRegionKey};
@@ -361,7 +361,7 @@ impl RegularPatches {
     #[must_use]
     pub fn probability(&self, x: f64, y: f64) -> f64 {
         if self.levers.size > 0.0 {
-            min2(max2(self.field(x, y), 0.0), 1.0)
+            clamp(self.field(x, y), 0.0, 1.0)
         } else {
             0.0
         }

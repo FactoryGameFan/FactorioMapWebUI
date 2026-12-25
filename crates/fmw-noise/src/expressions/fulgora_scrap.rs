@@ -36,7 +36,7 @@
 //!   0.10000002384185791. Measured: this drops the fixture's worst relative
 //!   error from 2.235e-7 to exactly 0.
 
-use crate::eval::math::slider_to_linear;
+use crate::eval::math::{clamp, slider_to_linear};
 use crate::expressions::fulgora_cells::CellFields;
 use crate::expressions::fulgora_elevation::{ElevationFields, COASTLINE};
 use crate::expressions::fulgora_masks::MaskFields;
@@ -136,11 +136,7 @@ impl FulgoraScrap {
         // The game rolls `U < probability`, so a negative value is simply never
         // and a value above 1 always. Clamping is what makes an expectation sum
         // meaningful and keeps the roll honest.
-        // `clamp` rather than the TypeScript's ternary chain, and they are the
-        // same function here: `raw` cannot be NaN (every input is finite and
-        // the ops are add/multiply), which is the one case where `f64::clamp`
-        // and the ternary differ.
-        let probability = raw.clamp(0.0, 1.0);
+        let probability = clamp(raw, 0.0, 1.0);
         ScrapFields {
             probability,
             struct_term,

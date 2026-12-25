@@ -53,7 +53,7 @@ use crate::cliffs::collision::{
 use crate::cliffs::placement::TileCollision;
 use crate::cliffs::standing::{LiveCliffs, QueuedCliff, StandingCliff};
 use crate::eval::ctx::VulcanusResourceControls;
-use crate::eval::math::{clamp, f32r, max2, min2, slider_rescale};
+use crate::eval::math::{clamp, f32r, max2, min2, modulo, slider_rescale};
 use crate::expressions::vulcanus_stack::VulcanusStack;
 use crate::multioctave_noise::Prepared;
 use crate::random_penalty::{random_penalty_batch, RandomPenaltyParams, RandomPenaltyPosition};
@@ -300,17 +300,9 @@ impl KeptInputs {
 /// `place_every_n{x_spacing = n, y_spacing = n, x_offset = 0, y_offset = 0}`
 /// (`core/prototypes/noise-functions.lua`), as 1 or 0: a sparse skewed grid.
 fn place_every_n(n: f64, x: f64, y: f64) -> f64 {
-    let modulo = |a: f64| {
-        let r = f32r(a % n);
-        if r < 0.0 {
-            f32r(r + n)
-        } else {
-            r
-        }
-    };
     let a = f32r(f32r(x + f32r(y * f32r(0.93819))) / f32r(1.41983));
     let b = f32r(f32r(f32r(x / f32r(4.187_583_9)) - y) * f32r(0.913_853_883));
-    f64::from(u8::from(modulo(a) <= 1.0 && modulo(b) <= 1.0))
+    f64::from(u8::from(modulo(a, n) <= 1.0 && modulo(b, n) <= 1.0))
 }
 
 /// The noise expressions of the sixteen autoplacers for one surface.

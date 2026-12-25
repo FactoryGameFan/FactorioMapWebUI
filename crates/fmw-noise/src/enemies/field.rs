@@ -32,16 +32,16 @@ use std::collections::BTreeMap;
 
 use crate::basis_noise::{tables_from_seed, BasisNoiseTables};
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
-use crate::eval::math::{clamp, f32r, max2, min2};
+use crate::eval::math::{clamp, f32r, min2};
 use crate::eval::primitives::{basis_noise_expr, BasisExprParams};
 use crate::spot_candidates::SpotRegionKey;
 use crate::spot_field::{spot_cone_max, SpotGeometry};
 use crate::spot_selection::{select_spots, SelectedSpot, SpotSelectParams};
 
 use super::catalog::{
-    enemy_density, enemy_spacing, EnemyControls, DEFAULT_STARTING_AREA_RADIUS, ENEMY_BASEMENT,
-    ENEMY_CANDIDATE_SPOT_COUNT, ENEMY_MAX_SPOT_BASEMENT_RADIUS, ENEMY_PLACEMENT_CAP,
-    ENEMY_REGION_SIZE, ENEMY_SEED1,
+    enemy_density, enemy_spacing, enemy_spot_quantity, enemy_spot_radius, EnemyControls,
+    DEFAULT_STARTING_AREA_RADIUS, ENEMY_BASEMENT, ENEMY_CANDIDATE_SPOT_COUNT,
+    ENEMY_MAX_SPOT_BASEMENT_RADIUS, ENEMY_PLACEMENT_CAP, ENEMY_REGION_SIZE, ENEMY_SEED1,
 };
 
 /// Free variables of the enemy-base field.
@@ -139,7 +139,7 @@ impl EnemyBaseField {
             region_y,
         };
         let density = |x: f64, y: f64| enemy_density(self.distance_at(x, y), &self.controls);
-        let quantity = |x: f64, y: f64| self.quantity_f32(self.distance_at(x, y));
+        let quantity = |x: f64, y: f64| enemy_spot_quantity(self.distance_at(x, y), &self.controls);
         // Constant 1 - every candidate is equally favoured, so the trim runs in
         // acceptance order. That is a legitimate expression, not a stub.
         let favorability = |_x: f64, _y: f64| 1.0;
@@ -188,24 +188,7 @@ impl EnemyBaseField {
             x,
             y,
             |region_x, region_y| self.region_spots(region_x, region_y),
-            |s| self.radius_f32(self.distance_at(s.x as f64, s.y as f64)),
-        )
-    }
-
-    /// `pi / 90 * spot_radius ^ 3`, one f32 step at a time. The cube is two f32
-    /// multiplies: a `powf` narrowed once misses 11 and 142 mid-bucket
-    /// positions of the tier-1 fixture.
-    fn quantity_f32(&self, d: f64) -> f64 {
-        let r = self.radius_f32(d);
-        f32r(f32r(std::f64::consts::PI / 90.0) * f32r(f32r(r * r) * r))
-    }
-
-    /// `max(0, sqrt(size) * (15 + 4 * intensity))` one f32 step at a time.
-    fn radius_f32(&self, d: f64) -> f64 {
-        let intensity = f32r(clamp(d, 0.0, 2400.0) / 325.0);
-        max2(
-            0.0,
-            f32r(f32r(self.controls.size.sqrt()) * f32r(15.0 + f32r(4.0 * intensity))),
+            |s| enemy_spot_radius(self.distance_at(s.x as f64, s.y as f64), &self.controls),
         )
     }
 
@@ -243,7 +226,7 @@ impl EnemyBaseField {
             ) - 0.5,
         );
         let d = self.distance_at(x, y);
-        let radius = self.radius_f32(d);
+        let radius = enemy_spot_radius(d, &self.controls);
         let ramp = f32r(f32r(0.1) + f32r(f32r(0.9) * clamp(f32r(d / 3000.0), 0.0, 1.0)));
         f32r(f32r(f32r(b * radius) / 150.0) * ramp)
     }

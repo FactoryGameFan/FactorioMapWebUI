@@ -50,7 +50,7 @@ use super::vulcanus::chunk_unit_penalties;
 use crate::at::At;
 use crate::cliffs::collision::{box_collide, get_aabb, FixedBox, RotationWord, NO_ROTATION};
 use crate::cliffs::standing::{CliffApply, LiveCliffs, QueuedCliff, StandingCliff};
-use crate::eval::math::{f32r, max, max2, min2};
+use crate::eval::math::{f32r, max, max2, min2, modulo};
 use crate::expressions::fulgora_stack::{FulgoraStack, StackFields};
 use crate::resources::fulgora_catalog::SCRAP_MAP_COLOR;
 use crate::tiles::fulgora_catalog::FulgoraTile;
@@ -149,17 +149,9 @@ pub fn tile_blocks_entity(proto: usize, tile: FulgoraTile) -> bool {
 /// (`core/prototypes/noise-functions.lua`), as 1 or 0.
 fn place_every_fifteen(x: f64, y: f64) -> f64 {
     let (x, y) = (f32r(x + 1.0), f32r(y + 1.0));
-    let modulo = |a: f64| {
-        let r = f32r(a % 15.0);
-        if r < 0.0 {
-            f32r(r + 15.0)
-        } else {
-            r
-        }
-    };
     let a = f32r(f32r(x + f32r(y * f32r(0.93819))) / f32r(1.41983));
     let b = f32r(f32r(f32r(x / f32r(4.187_583_9)) - y) * f32r(0.913_853_883));
-    f64::from(u8::from(modulo(a) <= 1.0 && modulo(b) <= 1.0))
+    f64::from(u8::from(modulo(a, 15.0) <= 1.0 && modulo(b, 15.0) <= 1.0))
 }
 
 /// What the generator reads at one tile, as the f32 values the game's noise

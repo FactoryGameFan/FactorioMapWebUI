@@ -27,9 +27,9 @@
  *   shape `slider_to_linear` was corrected for, and again invisible at most
  *   slider positions (2, 3 and 4 agree between the two forms).
  * - **The `^` is EXACT, not the noise machine's fastapprox.** `fastPow` misses
- *   6 of the 7. Like `slider_to_linear`, this resolves on the prototype side,
- *   so `Math::powSafe` never enters it - which is why `Math.pow` is correct
- *   here while `fastPow` is correct inside `multioctaveNoise`.
+ *   6 of the 7. A slider is a constant to the game's compiler, which folds a
+ *   `^` of two constants with an exact power - which is why `Math.pow` is
+ *   correct here while `fastPow` is correct inside `multioctaveNoise`.
  */
 export function sliderRescale(s: number, n: number): number {
   const f = Math.fround;
