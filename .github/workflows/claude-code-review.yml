@@ -57,7 +57,29 @@ jobs:
           allowed_bots: "${{ vars.CLAUDE_ALLOWED_BOTS || 'coderabbitai[bot]' }}"
           plugin_marketplaces: "https://github.com/anthropics/claude-code.git"
           plugins: "code-review@claude-code-plugins"
-          prompt: "/code-review:code-review --comment ${{ github.repository }}/pull/${{ github.event.pull_request.number }}"
+          # The text after the link overrides two of the plugin's own steps
+          # (#421). Its step 1 stops once Claude has commented on the PR, so no
+          # later push was reviewed. It also hands the reading to subagents, and
+          # whole runs ended in under 30 seconds, too short for those to finish.
+          # The comment names the commit, so a green check with no comment for
+          # the head commit means nobody reviewed it.
+          prompt: >-
+            /code-review:code-review --comment
+            ${{ github.repository }}/pull/${{ github.event.pull_request.number }}
+            These rules replace the steps above wherever they disagree.
+            (1) Do not stop because Claude has already commented on this pull
+            request. Review the whole diff as it stands at commit
+            ${{ github.event.pull_request.head.sha }}, and do not repeat a finding
+            that an earlier comment already made.
+            (2) Do the whole review yourself in this session. Do not launch
+            subagents. Read the full diff, then read the changed files around
+            anything that looks wrong before you report it.
+            (3) Always finish with exactly one `gh pr comment`, whether or not you
+            found anything, and even if you stopped early. Start it with
+            "Claude review of ${{ github.event.pull_request.head.sha }}". Say how
+            many findings you posted, which changed files you read, and which you
+            did not read and why. Do not say "No issues found" about a file you
+            did not read.
           claude_args: '--allowedTools "mcp__github_inline_comment__create_inline_comment"'
           # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
           # or https://code.claude.com/docs/en/cli-reference for available options
