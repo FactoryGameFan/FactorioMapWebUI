@@ -26,12 +26,13 @@
 //! gate. See [`crate::poison`] and `scripts/verify-rust.sh` for what
 //! that meant for the hook.
 
+use crate::at::At;
 use crate::basis_noise::{tables_from_seed, BasisNoiseTables};
 use crate::cliffs::placement::CliffFields;
 use crate::cliffs::vulcanus_fields::CliffinessBasic;
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
 use crate::eval::math::{f32r, min, min2, slider_to_linear};
-use crate::eval::primitives::{basis_noise_expr, BasisExprParams};
+use crate::eval::primitives::{basis_noise_expr_at, BasisExprParams};
 use crate::expressions::elevation_nauvis::{ElevationNauvis, ElevationNauvisParams};
 use crate::expressions::nauvis_map_type::{MapElevation, NauvisOverrides};
 use crate::expressions::nauvis_shared::{NauvisShared, NauvisSharedParams};
@@ -189,43 +190,53 @@ impl NauvisCliffFields {
     /// map's `elevation` under `cliff_elevation_from_elevation`.
     #[must_use]
     pub fn cliff_elevation(&self, x: f64, y: f64) -> f64 {
+        self.cliff_elevation_at(At::point(x, y))
+    }
+
+    /// [`Self::cliff_elevation`] at an [`At`].
+    #[must_use]
+    pub fn cliff_elevation_at(&self, at: At) -> f64 {
         if let Some(e) = &self.from_elevation {
-            return e.eval(x, y);
+            return e.eval_at(at);
         }
         // One f32 step at a time, in the Lua's order (#521):
         // `10 + 30 * (hills - cliff_level)`.
-        let diff = f32r(self.shared.hills(x, y) - self.shared.cliff_level(x, y));
+        let diff = f32r(self.shared.hills_at(at) - self.shared.cliff_level_at(at));
         f32r(10.0 + f32r(30.0 * diff))
     }
 
     /// `main_cliffiness`, the `min` of the six sub-terms.
     ///
-    /// `pub(crate)` rather than `pub`: the gate above it is what every consumer
-    /// wants, and the only reader of this is
+    /// Only for tests: the gate above it is what every consumer wants, and the
+    /// first reader of this is
     /// `the_cliffiness_gate_sits_far_enough_from_its_cutoff_that_a_bent_leaf_cannot_flip_it`,
-    /// which measures how far these values sit from the cutoff. Widening it to
-    /// `pub` would put a method on the crate's surface for one test's sake.
-    #[must_use]
+    /// which measures how far these values sit from the cutoff.
+    #[cfg(test)]
     pub(crate) fn main_cliffiness(&self, x: f64, y: f64) -> f64 {
-        self.main_cliffiness_with_ringbreak(x, y, self.shared.cliff_ringbreak(x, y))
+        self.main_cliffiness_at(At::point(x, y))
     }
 
-    /// [`Self::main_cliffiness`] with the ringbreak term supplied. The tests use
+    /// `main_cliffiness` at an [`At`].
+    fn main_cliffiness_at(&self, at: At) -> f64 {
+        self.main_cliffiness_with_ringbreak(at, self.shared.cliff_ringbreak_at(at))
+    }
+
+    /// `main_cliffiness` with the ringbreak term supplied. The tests use
     /// it to put the old f64 offset chain's value through the same gate.
-    pub(crate) fn main_cliffiness_with_ringbreak(&self, x: f64, y: f64, ringbreak: f64) -> f64 {
+    pub(crate) fn main_cliffiness_with_ringbreak(&self, at: At, ringbreak: f64) -> f64 {
         // Every step is an f32 operation in the Lua's order, literals included
         // (#521). The sub-terms are each `(field - c) * k`.
         let base = f32r(f32r(f32r(ringbreak) - f32r(0.01)) * 60.0);
-        let forest = f32r(f32r(self.shared.forest_path_billows(x, y) - f32r(0.03)) * 12.0);
-        let bridge = f32r(f32r(self.shared.bridge_billows(x, y) - f32r(0.05)) * 15.0);
-        let elev = f32r(f32r(self.no_cliff_elevation.eval(x, y) - 4.0) / 2.0);
+        let forest = f32r(f32r(self.shared.forest_path_billows_at(at) - f32r(0.03)) * 12.0);
+        let bridge = f32r(f32r(self.shared.bridge_billows_at(at) - f32r(0.05)) * 15.0);
+        let elev = f32r(f32r(self.no_cliff_elevation.eval_at(at) - 4.0) / 2.0);
 
         // The PLAIN segmentation multiplier, not `nauvis_seg`, and an UNCAPPED
         // distance: the game's expression carries no `maximum_distance`, which
         // the TypeScript records as oracle-confirmed past 14,000 tiles.
         let distance = f64::from(distance_from_nearest_point(
-            x,
-            y,
+            at.x(),
+            at.y(),
             &self.starting_positions,
             f64::INFINITY,
         ));
@@ -238,7 +249,7 @@ impl NauvisCliffFields {
         // where `start_area` above reads the plain multiplier. The two really
         // do disagree on which one they take.
         let low_freq = f32r(
-            f32r(1.5 + basis_noise_expr(x, y, &self.low_freq_params, &self.low_freq_tables))
+            f32r(1.5 + basis_noise_expr_at(at, &self.low_freq_params, &self.low_freq_tables))
                 + self.low_freq_lever,
         );
 
@@ -264,10 +275,16 @@ impl NauvisCliffFields {
     /// rather than assumed from it.
     #[must_use]
     pub fn cliffiness(&self, x: f64, y: f64) -> f64 {
+        self.cliffiness_at(At::point(x, y))
+    }
+
+    /// [`Self::cliffiness`] at an [`At`].
+    #[must_use]
+    pub fn cliffiness_at(&self, at: At) -> f64 {
         if let Some(basic) = &self.basic {
-            return basic.eval(x, y);
+            return basic.eval_at(at);
         }
-        if crate::poison::bool_result(self.main_cliffiness(x, y) >= self.cliff_cutoff) {
+        if crate::poison::bool_result(self.main_cliffiness_at(at) >= self.cliff_cutoff) {
             10.0
         } else {
             0.0
@@ -289,17 +306,17 @@ impl NauvisCliffFields {
 /// engine, `connections.rs` included, had been ported for a year with no Nauvis
 /// caller.
 impl CliffFields for NauvisCliffFields {
-    fn cliff_elevation(&self, x: f64, y: f64) -> f64 {
+    fn cliff_elevation_at(&self, at: At) -> f64 {
         // **`cliff_elevation`, not the tile generator's `elevation`.**
         // `multisample`'s offsets are in the CONSUMING program's grid units and
         // the cliff generator walks a 4-tile lattice, so the same expression
         // spans 4 tiles here and 1 there (#83). `NauvisCliffFields` builds the
         // cliff-grid form; nothing here may substitute the per-tile one.
-        NauvisCliffFields::cliff_elevation(self, x, y)
+        NauvisCliffFields::cliff_elevation_at(self, at)
     }
 
-    fn cliffiness(&self, x: f64, y: f64) -> f64 {
-        NauvisCliffFields::cliffiness(self, x, y)
+    fn cliffiness_at(&self, at: At) -> f64 {
+        NauvisCliffFields::cliffiness_at(self, at)
     }
 }
 

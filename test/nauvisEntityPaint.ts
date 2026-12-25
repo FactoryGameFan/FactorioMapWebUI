@@ -1,3 +1,4 @@
+import { type ChartMark, inStreamOrder, paintInChartOrder } from "./chartOrder";
 import { CLIFF_AABB, CLIFF_COLOR } from "./cliffFootprint";
 import treesArm from "./fixtures/oracle-nauvis-real-surface-trees.seed123456.json";
 
@@ -27,7 +28,7 @@ const RESOURCE_COLOR: Readonly<Record<string, readonly number[]>> = {
   "uranium-ore": [0, 179, 0],
 };
 
-type Autoplacer = { name: string; type: string; collisionBox: number[] };
+type Autoplacer = { name: string; type: string; order: string; collisionBox: number[] };
 export type Fixture = {
   names: string[];
   entities: number[][];
@@ -35,11 +36,11 @@ export type Fixture = {
   orientations?: string[];
 };
 
-/** Each tree's and rock's collision box, in 1/256 tile, from the game's facts. */
+/** Each autoplacer's collision box, in 1/256 tile, from the game's facts, and its rank. */
 const BOXES = new Map(
-  (treesArm.autoplacers as Autoplacer[]).map((a) => [
+  inStreamOrder(treesArm.autoplacers as Autoplacer[]).map((a, rank) => [
     a.name,
-    { box: a.collisionBox.map((v) => Math.round(v * 256)), tree: a.type === "tree" },
+    { box: a.collisionBox.map((v) => Math.round(v * 256)), tree: a.type === "tree", rank },
   ]),
 );
 const isTree = (name: string) => BOXES.get(name)?.tree === true;
@@ -48,13 +49,10 @@ const isEnemy = (name: string) => name.endsWith("-spawner") || name.endsWith("-w
 const isResource = (name: string) => RESOURCE_COLOR[name] !== undefined;
 
 /**
- * `terrain` with a fixture's trees (when `trees`), then cliffs (when
- * `cliffs`), then resources (when `resources`), then rocks (when `rocks`),
- * then spawners and worms (when `enemies`) painted on it, each over the
- * tiles `floor(left)` to `ceil(right) - 1` of its collision box (a cliff's:
- * its orientation's box AABB), as the module paints them: trees first,
- * blended, then the rest solid. `side` is the square window's side and `x0`,
- * `y0` its origin.
+ * `terrain` with a fixture's entities painted on it, those of the layers asked
+ * for, each over the tiles `floor(left)` to `ceil(right) - 1` of its collision
+ * box (a cliff's: its orientation's box AABB), in the map's order. `side` is
+ * the square window's side and `x0`, `y0` its origin.
  */
 export function expectedFrom(
   f: Fixture,
@@ -79,51 +77,25 @@ export function expectedFrom(
   },
 ): Uint8ClampedArray {
   const out = terrain.slice();
-  const paint = (
-    keep: (name: string) => boolean,
-    blend: boolean,
-    solidOf: (name: string) => readonly number[] = () => ROCK,
-  ) => {
-    for (const [k, x, y] of f.entities) {
-      const name = f.names[k as number] as string;
-      if (!keep(name)) continue;
-      const solid = solidOf(name);
-      const [l, t, r, b] = BOXES.get(name)!.box as [number, number, number, number];
-      const fx0 = Math.floor(((x as number) + l) / 256);
-      const fx1 = Math.floor(((x as number) + r - 1) / 256);
-      const fy0 = Math.floor(((y as number) + t) / 256);
-      const fy1 = Math.floor(((y as number) + b - 1) / 256);
-      for (let ty = Math.max(fy0, y0); ty <= Math.min(fy1, y0 + side - 1); ty++) {
-        for (let tx = Math.max(fx0, x0); tx <= Math.min(fx1, x0 + side - 1); tx++) {
-          const p = ((ty - y0) * side + (tx - x0)) * 4;
-          for (let c = 0; c < 3; c++) {
-            const want = (blend ? TREE_BLEND : solid)[c] as number;
-            out[p + c] = blend ? ((256 - 102) * (out[p + c] as number) + 102 * want) >> 8 : want;
-          }
-        }
-      }
+  const marks: ChartMark[] = [];
+  for (const [k, x, y, o] of f.entities as [number, number, number, number][]) {
+    const name = f.names[k] as string;
+    if (name === "cliff") {
+      const box = CLIFF_AABB[f.orientations![o]!]!;
+      if (cliffs) marks.push({ x, y, box, color: CLIFF_COLOR, rank: -1 });
+      continue;
     }
-  };
-  if (trees) paint(isTree, true);
-  if (cliffs) {
-    for (const [k, x, y, o] of f.entities) {
-      if (f.names[k as number] !== "cliff") continue;
-      const [l, t, r, b] = CLIFF_AABB[f.orientations![o as number]!]!;
-      const fx0 = Math.floor(((x as number) + l) / 256);
-      const fx1 = Math.floor(((x as number) + r - 1) / 256);
-      const fy0 = Math.floor(((y as number) + t) / 256);
-      const fy1 = Math.floor(((y as number) + b - 1) / 256);
-      for (let ty = Math.max(fy0, y0); ty <= Math.min(fy1, y0 + side - 1); ty++) {
-        for (let tx = Math.max(fx0, x0); tx <= Math.min(fx1, x0 + side - 1); tx++) {
-          const p = ((ty - y0) * side + (tx - x0)) * 4;
-          for (let c = 0; c < 3; c++) out[p + c] = CLIFF_COLOR[c] as number;
-        }
-      }
+    const { box, rank } = BOXES.get(name)!;
+    const at = { x, y, box, rank };
+    if (trees && isTree(name)) marks.push({ ...at, color: TREE_BLEND, blend: [102, 256] });
+    if (rocks && isRock(name)) marks.push({ ...at, color: ROCK });
+    if (enemies && isEnemy(name)) marks.push({ ...at, color: ENEMY, kind: "enemy" });
+    if (resources && isResource(name)) {
+      const kind = name === "crude-oil" ? undefined : "ore";
+      marks.push({ ...at, color: RESOURCE_COLOR[name] as number[], kind });
     }
   }
-  if (resources) paint(isResource, false, (name) => RESOURCE_COLOR[name] as number[]);
-  if (rocks) paint(isRock, false);
-  if (enemies) paint(isEnemy, false, () => ENEMY);
+  paintInChartOrder(out, { x0, y0, side }, marks);
   return out;
 }
 

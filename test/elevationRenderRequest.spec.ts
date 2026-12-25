@@ -383,7 +383,7 @@ describe("runRenderRequest", () => {
     // cliffs, and every overlay paints opaquely, so on any contended pixel the
     // last one to run wins. Checked here: a pixel resources paint that no LATER
     // overlay paints must equal the resources render exactly - trees underneath
-    // must not show through. (Rocks-over-resources is the test below.)
+    // must not show through. (Rocks against resources is the test below.)
     let treesUnder = 0;
     for (const i of resources) {
       // Skip anything a later overlay also paints - rocks included, even though
@@ -402,31 +402,29 @@ describe("runRenderRequest", () => {
     expect(treesUnder, "window must have pixels both trees and resources paint").toBeGreaterThan(0);
   }, 120000);
 
-  it("view 'all' composites rocks OVER resources", () => {
-    // Split out of the union test above when Nauvis rocks moved from a
-    // probability threshold to the game's per-tile placement roll: rocks now
-    // cover ~0.07% of tiles instead of ~0.9%, so the two overlays almost never
-    // contend, and the union test's window lost its last shared pixel.
+  it("view 'all' shows the rock or the ore, whichever the game's map does", () => {
+    // Rocks and ore rarely share a tile. This window is the best of those
+    // searched, with 89 such tiles, all of them coal.
     //
-    // **Re-chosen in Task 8, when crude oil stopped being a threshold.** The
-    // previous window (origin (0, 1024)) rested on 3-4 shared pixels, and it
-    // turned out they were OIL pixels: once oil moved to a per-tile roll its
-    // 1234-tile blob in that neighbourhood collapsed to a handful of wells, the
-    // shared count went to exactly 0, and this test failed. That is the guard
-    // working - `progress.md` had flagged the 4-pixel margin as "thin but
-    // deterministic" one task earlier - but it also means the old window was
-    // never really testing rocks against *ore*.
-    //
-    // The replacement is picked against the post-oil predicates directly rather
-    // than by rendering: every tile in [-1600, 1600)^2 where
-    // `makeResourceResolver` (now oil-free) returns non-null AND
-    // `makeNauvisRockPlacement` places was collected - 86 of them across the
-    // whole 3200x3200 area, which is how scarce this contention now is - then
-    // 128x128 windows scored by how many they contain. Origin (71, 1302) holds
-    // **11**, the best available, against the old window's 0.
-    //
-    // Nothing about this window is load-bearing except that the shared count is
-    // non-zero, which the final assertion proves rather than assumes.
+    // Until #535 the rock was drawn on every one of them. The game's own map of
+    // these chunks (2.1.28, read as `scripts/probes/chart-draw-order` does) shows
+    // the rock on 52 and the coal on the 37 below: it has no layers, and whichever
+    // starts further right, then further down, is on top. The engine agreed with
+    // the game on all 89.
+    const coalOnTop = new Map<number, number[]>([
+      [1415, [176, 177, 180]],
+      [1416, [175, 178, 179, 191]],
+      [1417, [175, 178, 179, 191]],
+      [1418, [180, 192, 193]],
+      [1419, [180]],
+      [1420, [174, 175, 178, 179, 182, 183]],
+      [1422, [176, 177, 180, 181, 184, 185]],
+      [1423, [177, 184, 185]],
+      [1424, [183, 186]],
+      [1426, [184, 185]],
+      [1427, [184, 185]],
+      [1428, [183]],
+    ]);
     const req: ElevationRenderRequest = {
       id: 22,
       seed0: 123456,
@@ -458,22 +456,29 @@ describe("runRenderRequest", () => {
     const allBuf = bufFor("all");
     const resources = diffPixels(bufFor("resources"));
     const rocks = diffPixels(bufFor("rocks"));
-    // The two overlays that composite AFTER rocks; a pixel either of them paints
-    // says nothing about rock-vs-resource order. Empty in this window today, but
-    // rendered rather than assumed so the exclusion stays honest.
+    // A pixel an enemy or a cliff paints says nothing about rock against
+    // resource. Empty in this window today, but rendered rather than assumed so
+    // the exclusion stays honest.
     const enemies = diffPixels(bufFor("enemies"));
     const cliffs = diffPixels(bufFor("cliffs"));
 
-    let rocksOver = 0;
+    const [seen, shared] = [new Map<number, number[]>(), { rock: 0, coal: 0 }];
     for (const i of resources) {
       if (enemies.has(i) || cliffs.has(i) || !rocks.has(i)) continue;
-      rocksOver++;
-      expect(
-        [allBuf[i], allBuf[i + 1], allBuf[i + 2]],
-        `pixel ${i}: rocks must composite OVER resources`,
-      ).toEqual([...ROCK_MAP_COLOR]);
+      const pixel = i / 4;
+      const x = req.originX + (pixel % req.width);
+      const y = req.originY + Math.floor(pixel / req.width);
+      const got = [allBuf[i], allBuf[i + 1], allBuf[i + 2]];
+      if (got.join() === ROCK_MAP_COLOR.join()) {
+        shared.rock++;
+        continue;
+      }
+      expect(got, `${x}, ${y}: neither the rock nor the coal`).toEqual([0, 0, 0]);
+      shared.coal++;
+      seen.set(y, [...(seen.get(y) ?? []), x]);
     }
-    expect(rocksOver, "window must have pixels both rocks and resources paint").toBeGreaterThan(0);
+    expect(shared).toEqual({ rock: 52, coal: 37 });
+    expect(seen).toEqual(coalOnTop);
   });
 });
 

@@ -7661,7 +7661,8 @@ fn reproduces_the_nauvis_cliff_offset_chain_and_gate_at_the_flip_corners() {
             for (n, got) in old_chain.iter().enumerate() {
                 old[n] += usize::from(f32_eq(*got, game[n]));
             }
-            let old_gate = if fields.main_cliffiness_with_ringbreak(x, y, chain.ringbreak)
+            let old_gate = if fields
+                .main_cliffiness_with_ringbreak(At::point(x, y), chain.ringbreak)
                 >= fields.cliff_cutoff()
             {
                 10.0
@@ -13060,6 +13061,9 @@ mod gleba_towers;
 
 // Vulcanus (#22, #84): every autoplaced entity against a real surface.
 mod vulcanus_entities;
+
+// The cliff generator's own registers, corner by corner (#535).
+mod cliff_lattice;
 
 // The noise machine's operators at their edges (#532).
 mod noise_op_edges;

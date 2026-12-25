@@ -8,6 +8,7 @@ use crate::abi::{
     self, Accuracy, AquiloParams, FulgoraParams, GlebaParams, NauvisParams, Params, Request,
     Status, VulcanusBearing, VulcanusParams,
 };
+use crate::chart::{self, Ink, Mark};
 use core::cell::RefCell;
 use fmw_noise::at::At;
 use fmw_noise::cliffs::catalog::{modified_elevation_interval, CliffControls, CliffSettings};
@@ -50,18 +51,17 @@ use fmw_noise::expressions::starting_spot_at_angle::AngleTrig;
 use fmw_noise::expressions::vulcanus_biomes::VulcanusBiomes;
 use fmw_noise::expressions::vulcanus_stack::{VulcanusBase, VulcanusStack};
 use fmw_noise::placement::aquilo::{
-    real_surface_window, AquiloEntityView, AquiloPlaced, AQUILO_ENTITY_RING_CHUNKS,
+    real_surface_window, AquiloEntityView, AQUILO_ENTITY_RING_CHUNKS,
 };
 use fmw_noise::placement::fulgora::{
     apply_chunks as fulgora_apply_chunks, corrected_tiles_keeping as fulgora_corrected_keeping,
     queue_chunks as fulgora_queue_chunks, FulgoraEntityFields, FulgoraSurface,
-    KeptInputs as FulgoraKeptInputs, FULGORA_ENTITY_COUNT, FULGORA_ENTITY_RING_CHUNKS,
-    SCRAP as FULGORA_SCRAP,
+    KeptInputs as FulgoraKeptInputs, FULGORA_ENTITY_RING_CHUNKS, SCRAP as FULGORA_SCRAP,
 };
 use fmw_noise::placement::fulgora_cliffs::{fulgora_cliffs, FulgoraCliffControls};
 use fmw_noise::placement::gleba::{
-    columns, place_chunks_with_cliffs as place_gleba_chunks_with_cliffs, GlebaLayer, GlebaPaint,
-    GlebaPlaced,
+    columns, place_chunks_with_cliffs as place_gleba_chunks_with_cliffs, GlebaEntity, GlebaLayer,
+    GlebaPaint,
 };
 use fmw_noise::placement::gleba_cliffs::{
     queued_gleba_cliffs, GlebaCliffControls, GLEBA_CLIFF_COLOR,
@@ -69,14 +69,15 @@ use fmw_noise::placement::gleba_cliffs::{
 use fmw_noise::placement::gleba_towers::surface_tower_grid;
 use fmw_noise::placement::nauvis::{
     columns as nauvis_columns, nauvis_groups, place_chunks_with_cliffs, queue_chunks, CliffApply,
-    NauvisEntityFields, NauvisGroups, NauvisPlaced, FIRST_RESOURCE, NAUVIS_ENTITY_RING_CHUNKS,
+    NauvisEntityFields, NauvisGroups, NauvisPlaced, CRUDE_OIL as NAUVIS_CRUDE_OIL, FIRST_RESOURCE,
+    NAUVIS_ENTITY_RING_CHUNKS,
 };
 use fmw_noise::placement::nauvis_cliffs::{nauvis_cliffs, NauvisCliffRules, ResourceTiles};
 use fmw_noise::placement::roll::PLACEMENT_MARK_RADIUS_PX;
 use fmw_noise::placement::vulcanus::{
     apply_chunks as vulcanus_apply_chunks, queue_chunks as vulcanus_queue_chunks,
-    KeptInputs as VulcanusKeptInputs, VulcanusApply, VulcanusEntityFields, VulcanusPlaced,
-    VulcanusSurface, VULCANUS_ENTITY_RING_CHUNKS,
+    KeptInputs as VulcanusKeptInputs, VulcanusApply, VulcanusEntityFields, VulcanusSurface,
+    GEYSER as VULCANUS_GEYSER, VULCANUS_ENTITY_RING_CHUNKS,
 };
 use fmw_noise::placement::vulcanus_cliffs::vulcanus_cliffs;
 use fmw_noise::resources::aquilo_wells::AquiloWell;
@@ -606,51 +607,19 @@ impl FulgoraRealSurface {
         tiles
     }
 
-    /// Paint what the view shows, as the game's preview layers it: the cliffs,
-    /// then the prototypes from the last group to the first, each blended by
-    /// its `map_color`'s alpha.
+    /// Draw what the view shows, in the order the game's map does.
     fn paint(&self, req: &Request, out: &mut [u8]) {
-        if req.view != VIEW_ALL {
-            self.paint_prototype(req, out, FULGORA_SCRAP);
-            return;
-        }
-        for c in &self.surface.cliffs {
-            paint_tiles(req, out, c.footprint(), CLIFF_MAP_COLOR);
-        }
-        for proto in (0..FULGORA_ENTITY_COUNT).rev() {
-            self.paint_prototype(req, out, proto);
-        }
-    }
-
-    fn paint_prototype(&self, req: &Request, out: &mut [u8], proto: usize) {
-        for e in self.surface.placed.iter().filter(|e| e.proto == proto) {
-            let (color, alpha) = e.map_color();
-            blend_tiles(req, out, e.footprint(), color, alpha);
-        }
-    }
-}
-
-/// [`paint_tiles`] with an alpha of 255: the game's preview blends an entity's
-/// colour over what is already there, rounding down.
-fn blend_tiles(
-    req: &Request,
-    out: &mut [u8],
-    (fx0, fx1, fy0, fy1): (i64, i64, i64, i64),
-    color: [u8; 3],
-    alpha: u8,
-) {
-    let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
-    let (w, h) = (i64::from(req.width), i64::from(req.height));
-    let a = u32::from(alpha);
-    for ty in fy0.max(y0)..=fy1.min(y0 + h - 1) {
-        for tx in fx0.max(x0)..=fx1.min(x0 + w - 1) {
-            let o = (((ty - y0) * w + (tx - x0)) * 4) as usize;
-            for (px, c) in out[o..o + 3].iter_mut().zip(color) {
-                #[allow(clippy::cast_possible_truncation)]
-                let v = ((u32::from(c) * a + u32::from(*px) * (255 - a)) / 255) as u8;
-                *px = v;
-            }
-        }
+        let all = req.view == VIEW_ALL;
+        let cliffs = self.surface.cliffs.iter().filter(|_| all);
+        let placed = self.surface.placed.iter();
+        let marks = cliffs
+            .map(|c| Mark::cliff(c, Ink::Solid(CLIFF_MAP_COLOR)))
+            .chain(placed.filter(|e| all || e.proto == FULGORA_SCRAP).map(|e| {
+                let (color, alpha) = e.map_color();
+                Mark::entity((e.x, e.y), e.footprint(), Ink::BlendUnit(color, alpha))
+                    .ore(e.proto == FULGORA_SCRAP)
+            }));
+        chart::draw(req, out, marks.collect());
     }
 }
 
@@ -809,7 +778,13 @@ fn render_vulcanus(req: &Request, p: &VulcanusParams, out: &mut [u8]) {
         }
     }
 
-    // Cliffs FIRST, then resources, then rocks - the game's own preview order.
+    // One tile per pixel draws a real surface, in the map's order (`chart`).
+    if let Some(r) = &real {
+        r.paint(req, out);
+        return;
+    }
+
+    // Zoomed out: cliffs FIRST, then resources, then rocks - the game's own preview order.
     // `MapPreviewGenerator::Worker::computeEntities` draws the cliff list in one
     // loop (0x20ab1c0-0x20ab251), then every other autoplaced entity on top of
     // it (Factorio 2.1.23, `pipeline/REVIEW.md` finding 1). The composite used to
@@ -827,18 +802,6 @@ fn render_vulcanus(req: &Request, p: &VulcanusParams, out: &mut [u8]) {
     // a different difference and is left alone.) Inside the entity list the
     // game's order is queue order, earliest on top; this port keeps its own fixed
     // layer order there.
-    if let Some(r) = &real {
-        if matches!(req.view, VIEW_CLIFFS | VIEW_ALL) {
-            r.paint_cliffs(req, out);
-        }
-        if matches!(req.view, VIEW_RESOURCES | VIEW_ALL) {
-            r.paint(req, out, VulcanusPlaced::is_resource);
-        }
-        if matches!(req.view, VIEW_ROCKS | VIEW_ALL) {
-            r.paint(req, out, VulcanusPlaced::is_rock);
-        }
-        return;
-    }
     if matches!(req.view, VIEW_CLIFFS | VIEW_ALL) {
         paint_vulcanus_cliffs(req, p, &ctx, &stack, out);
     }
@@ -871,24 +834,6 @@ struct VulcanusRealSurface {
     oy: i64,
     aw: i64,
     surface: VulcanusSurface,
-}
-
-/// Paint `color` solid over the tiles `(x0, x1, y0, y1)`, inclusive, clipped
-/// to the window. One tile per pixel.
-fn paint_tiles(
-    req: &Request,
-    out: &mut [u8],
-    (fx0, fx1, fy0, fy1): (i64, i64, i64, i64),
-    color: [u8; 3],
-) {
-    let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
-    let (w, h) = (i64::from(req.width), i64::from(req.height));
-    for ty in fy0.max(y0)..=fy1.min(y0 + h - 1) {
-        for tx in fx0.max(x0)..=fx1.min(x0 + w - 1) {
-            let o = (((ty - y0) * w + (tx - x0)) * 4) as usize;
-            out[o..o + 3].copy_from_slice(&color);
-        }
-    }
 }
 
 impl VulcanusRealSurface {
@@ -957,20 +902,20 @@ impl VulcanusRealSurface {
         tiles
     }
 
-    /// Paint every standing cliff in its `map_color` over the tiles of its
-    /// orientation's box AABB, as Nauvis's.
-    fn paint_cliffs(&self, req: &Request, out: &mut [u8]) {
-        for c in &self.surface.cliffs {
-            paint_tiles(req, out, c.footprint(), CLIFF_MAP_COLOR);
-        }
-    }
-
-    /// Paint every placed entity `which` selects in its `map_color`, over the
-    /// tiles its collision box covers.
-    fn paint(&self, req: &Request, out: &mut [u8], which: fn(&VulcanusPlaced) -> bool) {
-        for e in self.surface.placed.iter().filter(|e| which(e)) {
-            paint_tiles(req, out, e.footprint(), e.map_color());
-        }
+    /// Draw what the view shows, in the order the game's map does.
+    fn paint(&self, req: &Request, out: &mut [u8]) {
+        let shows = |view| req.view == view || req.view == VIEW_ALL;
+        let cliffs = self.surface.cliffs.iter().filter(|_| shows(VIEW_CLIFFS));
+        let placed = self.surface.placed.iter().filter(|e| {
+            (e.is_resource() && shows(VIEW_RESOURCES)) || (e.is_rock() && shows(VIEW_ROCKS))
+        });
+        let marks = cliffs
+            .map(|c| Mark::cliff(c, Ink::Solid(CLIFF_MAP_COLOR)))
+            .chain(placed.map(|e| {
+                Mark::entity((e.x, e.y), e.footprint(), Ink::Solid(e.map_color()))
+                    .ore(e.is_resource() && e.proto != VULCANUS_GEYSER)
+            }));
+        chart::draw(req, out, marks.collect());
     }
 }
 
@@ -1148,8 +1093,7 @@ const KEPT_CHUNKS_MAX: i64 = 324;
 /// corrected terrain with the wells' tile rewrite drawn as its expected
 /// outcome (#586, `placement::aquilo_well_tiles`), then the entities a real
 /// surface places, each over its footprint (`AquiloPlaced::footprint`), in
-/// the paint order that puts the earlier autoplace group on top
-/// (`AquiloPlaced::paint_rank`). The rewrite is drawn in all three views,
+/// the map's own order (`chart`). The rewrite is drawn in all three views,
 /// because a real surface has it wherever it has the wells, whichever
 /// entities a view shows; the `terrain` view runs no entity generator, so it
 /// does not know where the wells are and draws none of it.
@@ -1188,23 +1132,12 @@ fn render_aquilo_entities(
             offset += 4;
         }
     }
-    let mut placed: Vec<&AquiloPlaced> = surface
+    let marks = surface
         .placed
         .iter()
         .filter(|e| view.shows(e.entity))
-        .collect();
-    // Higher ranks first, so the earlier group paints last and stays on top.
-    placed.sort_by_key(|e| core::cmp::Reverse(e.paint_rank()));
-    for e in placed {
-        let (fx0, fx1, fy0, fy1) = e.footprint();
-        let c = e.entity.color();
-        for ty in fy0.max(y0)..=fy1.min(y0 + h - 1) {
-            for tx in fx0.max(x0)..=fx1.min(x0 + w - 1) {
-                let o = (((ty - y0) * w + (tx - x0)) * 4) as usize;
-                out[o..o + 3].copy_from_slice(&c);
-            }
-        }
-    }
+        .map(|e| Mark::entity((e.x, e.y), e.footprint(), Ink::Solid(e.entity.color())));
+    chart::draw(req, out, marks.collect());
 }
 
 /// Build the Gleba graph for one render.
@@ -1367,10 +1300,8 @@ fn render_gleba_towers(req: &Request, p: &GlebaParams, stack: &GlebaStack, out: 
 /// of all of them. Every entity view generates every entity, because a plant
 /// can block a stromatolite or a nest, a nest can block a plant of a later
 /// chunk, stone can remove a plant, and stone and earlier chunks' entities
-/// remove cliffs. Footprints are whole
-/// tiles, so two entities can share one: they paint in a fixed class order
-/// (`GlebaEntity::paint_pass`), the ten trees blended first, so the pixels do
-/// not depend on the order the entities were placed in.
+/// remove cliffs. Footprints are whole tiles, so two entities can share one:
+/// they draw in the map's own order (`chart`).
 fn render_gleba_entities(req: &Request, p: &GlebaParams, stack: &GlebaStack, out: &mut [u8]) {
     let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
     let (w, h) = (i64::from(req.width), i64::from(req.height));
@@ -1440,47 +1371,19 @@ fn render_gleba_entities(req: &Request, p: &GlebaParams, stack: &GlebaStack, out
         VIEW_CLIFFS => false,
         _ => true,
     };
-    let mut placed: Vec<_> = placed
-        .into_iter()
-        .filter(|e| drawn(e.entity.layer()))
-        .collect();
-    placed.sort_by_key(|e| e.entity.paint_pass());
-    let mut paint = |(fx0, fx1, fy0, fy1): (i64, i64, i64, i64), paint: GlebaPaint| {
-        for ty in fy0.max(y0)..=fy1.min(y0 + h - 1) {
-            for tx in fx0.max(x0)..=fx1.min(x0 + w - 1) {
-                let o = (((ty - y0) * w + (tx - x0)) * 4) as usize;
-                paint_gleba_pixel(&mut out[o..o + 3], paint);
-            }
-        }
-    };
-    // The trees blend first, then the cliffs, then the solid entities.
-    let (blended, solid): (Vec<&GlebaPlaced>, Vec<&GlebaPlaced>) =
-        placed.iter().partition(|e| e.entity.paint_pass() == 0);
-    for e in blended {
-        paint(e.footprint(), e.entity.paint());
-    }
-    if matches!(req.view, VIEW_CLIFFS | VIEW_ALL) {
-        for c in &cliffs {
-            paint(c.footprint(), GlebaPaint::Solid(GLEBA_CLIFF_COLOR));
-        }
-    }
-    for e in solid {
-        paint(e.footprint(), e.entity.paint());
-    }
-}
-
-/// Paint one pixel: a solid colour over it, or a blend toward the colour at
-/// `alpha / 256`, rounded as the Nauvis tree overlay rounds its own blend.
-fn paint_gleba_pixel(px: &mut [u8], paint: GlebaPaint) {
-    match paint {
-        GlebaPaint::Solid(c) => px.copy_from_slice(&c),
-        GlebaPaint::Blend(c, alpha) => {
-            let a = i32::from(alpha);
-            for (p, c) in px.iter_mut().zip(c) {
-                *p = (((256 - a) * i32::from(*p) + a * i32::from(c)) >> 8) as u8;
-            }
-        }
-    }
+    let cliffs = cliffs
+        .iter()
+        .filter(|_| matches!(req.view, VIEW_CLIFFS | VIEW_ALL))
+        .map(|c| Mark::cliff(c, Ink::Solid(GLEBA_CLIFF_COLOR)));
+    let placed = placed.iter().filter(|e| drawn(e.entity.layer())).map(|e| {
+        let ink = match e.entity.paint() {
+            GlebaPaint::Solid(c) if e.entity.layer() == GlebaLayer::Enemies => Ink::Enemy(c),
+            GlebaPaint::Solid(c) => Ink::Solid(c),
+            GlebaPaint::Blend(c, alpha) => Ink::Blend(c, alpha),
+        };
+        Mark::entity((e.x, e.y), e.footprint(), ink).ore(e.entity == GlebaEntity::Stone)
+    });
+    chart::draw(req, out, cliffs.chain(placed).collect());
 }
 
 /// [`VIEW_ENTITY_FOOTPRINT`]: white where a well or an iceberg could stand by
@@ -1957,23 +1860,6 @@ impl NauvisRealSurface {
         }
     }
 
-    /// Paint every standing cliff solid in its `map_color` over the tiles of
-    /// its orientation's box AABB, from the fixed table
-    /// (`StandingCliff::footprint`), clipped to the window.
-    fn paint_cliffs(&self, req: &Request, out: &mut [u8]) {
-        let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
-        let (w, h) = (i64::from(req.width), i64::from(req.height));
-        for c in &self.cliffs {
-            let (fx0, fx1, fy0, fy1) = c.footprint();
-            for ty in fy0.max(y0)..=fy1.min(y0 + h - 1) {
-                for tx in fx0.max(x0)..=fx1.min(x0 + w - 1) {
-                    let o = (((ty - y0) * w + (tx - x0)) * 4) as usize;
-                    out[o..o + 3].copy_from_slice(&CLIFF_MAP_COLOR);
-                }
-            }
-        }
-    }
-
     /// The window's own tiles, read out of the corrected area.
     fn window_terrain(&self, req: &Request) -> NauvisTerrainGrid {
         let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
@@ -1991,42 +1877,42 @@ impl NauvisRealSurface {
         }
     }
 
-    /// Paint every placed entity `which` selects over its footprint, clipped
-    /// to the window: a tree blends toward the chart's default tree colour,
-    /// `{0.19, 0.39, 0.19, 0.40}` (trees have no `map_color`), at 102 / 256,
-    /// once per tree, so overlapping trees compound, as Gleba's ten trees do;
-    /// a resource paints its `map_color` solid over its collision box (an
-    /// ore's tile, a crude-oil well's 3 by 3); a rock paints its `map_color`
-    /// (129, 105, 78) solid; a spawner or worm,
-    /// which has no `map_color`, paints the enemy colour the other Nauvis
-    /// enemy overlay uses, [`ENEMY_MAP_COLOR`], solid. (The game's Gleba
-    /// preview draws its nests at (255, 25, 25), the same `{1, 0.1, 0.1}`
-    /// truncated where this one rounds; Nauvis keeps one colour at every zoom.)
-    fn paint(&self, req: &Request, out: &mut [u8], which: fn(&NauvisPlaced) -> bool) {
-        let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
-        let (w, h) = (i64::from(req.width), i64::from(req.height));
-        for e in self.placed.iter().filter(|e| which(e)) {
-            let (fx0, fx1, fy0, fy1) = e.footprint();
-            for ty in fy0.max(y0)..=fy1.min(y0 + h - 1) {
-                for tx in fx0.max(x0)..=fx1.min(x0 + w - 1) {
-                    let o = (((ty - y0) * w + (tx - x0)) * 4) as usize;
-                    let px = &mut out[o..o + 3];
-                    if e.is_tree() {
-                        let a = 102;
-                        for (p, c) in px.iter_mut().zip(TREE_MAP_COLOR) {
-                            *p = (((256 - a) * i32::from(*p) + a * i32::from(c)) >> 8) as u8;
-                        }
-                    } else if e.is_enemy() {
-                        px.copy_from_slice(&ENEMY_MAP_COLOR);
-                    } else if e.is_resource() {
-                        let c = STREAM_TO_CATALOG[e.proto - FIRST_RESOURCE];
-                        px.copy_from_slice(&NAUVIS_RESOURCE_CATALOG[c].map_color);
-                    } else {
-                        px.copy_from_slice(&ROCK_MAP_COLOR);
-                    }
-                }
-            }
-        }
+    /// Draw what the view shows, in the order the game's map does.
+    ///
+    /// A tree blends toward the chart's default tree colour, `{0.19, 0.39,
+    /// 0.19, 0.40}` (trees have no `map_color`), at 102 / 256, once per tree, so
+    /// overlapping trees compound, as Gleba's ten trees do. A cliff paints its
+    /// `map_color` solid over its orientation's box AABB
+    /// (`StandingCliff::footprint`), a resource over its collision box (an ore's
+    /// tile, a crude-oil well's 3 by 3), and a rock its (129, 105, 78). A spawner
+    /// or worm, which has no `map_color`, paints the enemy colour the other
+    /// Nauvis enemy overlay uses, [`ENEMY_MAP_COLOR`]. (The game's Gleba preview
+    /// draws its nests at (255, 25, 25), the same `{1, 0.1, 0.1}` truncated where
+    /// this one rounds; Nauvis keeps one colour at every zoom.)
+    fn paint(&self, req: &Request, out: &mut [u8]) {
+        let shows = |view| req.view == view || req.view == VIEW_ALL;
+        let cliffs = self.cliffs.iter().filter(|_| shows(VIEW_CLIFFS));
+        let placed = self.placed.iter().filter_map(|e| {
+            let (view, ink) = if e.is_tree() {
+                (VIEW_TREES, Ink::Blend(TREE_MAP_COLOR, 102))
+            } else if e.is_enemy() {
+                (VIEW_ENEMIES, Ink::Enemy(ENEMY_MAP_COLOR))
+            } else if e.is_resource() {
+                let c = STREAM_TO_CATALOG[e.proto - FIRST_RESOURCE];
+                let color = NAUVIS_RESOURCE_CATALOG[c].map_color;
+                (VIEW_RESOURCES, Ink::Solid(color))
+            } else if e.is_rock() {
+                (VIEW_ROCKS, Ink::Solid(ROCK_MAP_COLOR))
+            } else {
+                return None; // a fish, which no view draws
+            };
+            let ore = e.is_resource() && e.proto != NAUVIS_CRUDE_OIL;
+            shows(view).then(|| Mark::entity((e.x, e.y), e.footprint(), ink).ore(ore))
+        });
+        let marks = cliffs
+            .map(|c| Mark::cliff(c, Ink::Solid(CLIFF_MAP_COLOR)))
+            .chain(placed);
+        chart::draw(req, out, marks.collect());
     }
 }
 
@@ -2090,65 +1976,39 @@ fn render_nauvis(req: &Request, p: &NauvisParams, out: &mut [u8]) {
         }
     }
 
-    // The overlay passes - and for `all` that ORDER IS THE OUTPUT, not a detail.
+    // A real surface's entities draw as the game's map draws them (`chart`).
+    if let Some(r) = &real {
+        r.paint(req, out);
+        return;
+    }
+
+    // The zoomed-out overlay passes - and for `all` that ORDER IS THE OUTPUT.
     //
     // **Cliffs first, then everything else on top of them**, which is the game's
     // preview order: `computeEntities` draws the cliff list in one loop
     // (0x20ab1c0-0x20ab251) and then every other autoplaced entity over it
-    // (Factorio 2.1.23, `pipeline/REVIEW.md` finding 1). Cliffs used to paint
-    // LAST here - the TypeScript composite's own order, not the game's - so a
-    // cliff covered the ore, rock or spawner mark it should sit under.
+    // (Factorio 2.1.23, `pipeline/REVIEW.md` finding 1).
     //
-    // **Graded by reading the code, not by a pixel count.** No committed preview
-    // PNG shows entities (all four are terrain-only, #400), so nothing in the
-    // gate moves on this change.
-    //
-    // It is a DRAWING order, so it has no real-save counterpart to keep behind
-    // an option: a save has no composite. Inside the entity list the game's
-    // order is queue order, earliest on top; this port keeps its own fixed layer
-    // order for the rest: trees first, under everything (a forest reads as
-    // cleared rather than as an obstacle), then resources, then the two
-    // obstructions, rocks and spawners, over the top.
-    //
-    // **These `if`s were in a different order until the composite landed**
-    // - resources sat after rocks and enemies - and nothing could tell, because
-    // a single-overlay view triggers exactly one of them. `all` is the first
-    // request that runs more than one, so it is the first thing that grades the
-    // order at all. `paints resources under the obstructions` freezes it.
-    //
-    // **On a real surface the cliffs paint after the trees' blend** and
-    // before the solid entities, as Gleba's do: a tree's footprint can share a
-    // tile with a cliff's box AABB, and the cliff covers it.
-    if matches!(req.view, VIEW_CLIFFS | VIEW_ALL) && real.is_none() {
+    // Inside the entity list the game's order is queue order, earliest on top;
+    // these passes keep a fixed layer order for the rest: trees first, under
+    // everything (a forest reads as cleared rather than as an obstacle), then
+    // resources, then the two obstructions, rocks and spawners, over the top.
+    // `paints resources under the obstructions` freezes it.
+    if matches!(req.view, VIEW_CLIFFS | VIEW_ALL) {
         paint_nauvis_cliffs(req, p, &ctx, out);
     }
     if matches!(req.view, VIEW_TREES | VIEW_ALL) {
-        match &real {
-            Some(r) => r.paint(req, out, NauvisPlaced::is_tree),
-            None => paint_nauvis_trees(req, &ctx, out),
-        }
-    }
-    if let (true, Some(r)) = (matches!(req.view, VIEW_CLIFFS | VIEW_ALL), &real) {
-        r.paint_cliffs(req, out);
+        paint_nauvis_trees(req, &ctx, out);
     }
     if matches!(req.view, VIEW_RESOURCES | VIEW_ALL) {
-        match &real {
-            Some(r) => r.paint(req, out, NauvisPlaced::is_resource),
-            None => paint_nauvis_resources(req, p, &ctx, &stack, &catalog, out),
-        }
+        paint_nauvis_resources(req, p, &ctx, &stack, &catalog, out);
     }
     // An empty window has no terrain grid to read, so it paints no rocks.
     if matches!(req.view, VIEW_ROCKS | VIEW_ALL) && req.width > 0 && req.height > 0 {
-        match &real {
-            Some(r) => r.paint(req, out, NauvisPlaced::is_rock),
-            None => paint_nauvis_rocks(req, p, &stack, &catalog, &ctx, &terrain, out),
-        }
+        paint_nauvis_rocks(req, p, &stack, &catalog, &ctx, &terrain, out);
     }
     if matches!(req.view, VIEW_ENEMIES | VIEW_ALL) {
-        match &real {
-            Some(r) => r.paint(req, out, NauvisPlaced::is_enemy),
-            None => paint_nauvis_enemies(req, p, &stack, &catalog, &ctx, out),
-        }
+        paint_nauvis_enemies(req, p, &stack, &catalog, &ctx, out);
     }
 }
 

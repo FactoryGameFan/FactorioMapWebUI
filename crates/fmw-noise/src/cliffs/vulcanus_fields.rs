@@ -26,12 +26,13 @@
 //! the planet definition, not from the user's preset, which describes a Nauvis
 //! surface.
 
+use crate::at::At;
 use crate::cliffs::placement::{CliffFields, TileCollision};
 use crate::eval::math::{f32r, log2, max2, min2};
 use crate::expressions::vulcanus_stack::VulcanusStack;
 use crate::poison;
 use crate::quick_multioctave_noise::{
-    octave_terms, sum_octaves, QuickMultioctaveParams, QuickOctaves,
+    octave_terms, sum_octaves_at, QuickMultioctaveParams, QuickOctaves,
 };
 
 /// `cliff_elevation_0` from `planet_map_gen.vulcanus()`'s `cliff_settings`.
@@ -138,7 +139,13 @@ impl CliffinessBasic {
     /// order-sensitive raw-bits fold can see it.
     #[must_use]
     pub fn eval(&self, x: f64, y: f64) -> f64 {
-        let n = f64::from(sum_octaves(x, y, &self.octaves));
+        self.eval_at(At::point(x, y))
+    }
+
+    /// [`Self::eval`] at an [`At`].
+    #[must_use]
+    pub fn eval_at(&self, at: At) -> f64 {
+        let n = f64::from(sum_octaves_at(at, &self.octaves));
         // One f32 operation per step (#521): the sum, then the clamp (exact),
         // then the `+ 0.5`, which rounds because a value in `[0, 1]` has finer
         // spacing than one in `[1, 1.5]`.
@@ -176,12 +183,12 @@ impl CliffFields for VulcanusCliffFields<'_, '_> {
     /// per-tile consumer walks 1, so `vulcanus_basalt_lakes_multisample`'s 2x2
     /// min-filter spans 4 tiles here and 1 there. Using the per-tile field made
     /// the cliff elevation too rough and was issue #18's root cause (#83).
-    fn cliff_elevation(&self, x: f64, y: f64) -> f64 {
-        self.stack.cliff_elevation(x, y)
+    fn cliff_elevation_at(&self, at: At) -> f64 {
+        self.stack.cliff_elevation_at(at)
     }
 
-    fn cliffiness(&self, x: f64, y: f64) -> f64 {
-        self.cliffiness.eval(x, y)
+    fn cliffiness_at(&self, at: At) -> f64 {
+        self.cliffiness.eval_at(at)
     }
 }
 

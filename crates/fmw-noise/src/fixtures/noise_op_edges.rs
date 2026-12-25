@@ -16,6 +16,8 @@ use crate::enemies::catalog::{
 use crate::enemies::field::{EnemyBaseField, EnemyFieldParams};
 use crate::eval::math::{clamp, f32r, modulo, slider_to_linear};
 use crate::fast_approx::{fast_cbrt, noise_machine_pow};
+use crate::resources::nauvis_catalog::resource_by_name;
+use crate::resources::resource_patches::{ResourcePatches, ResourcePatchesCtx};
 use crate::test_json::Json;
 
 fn load() -> Json {
@@ -326,5 +328,47 @@ fn the_enemy_field_agrees_with_the_game_where_the_density_decides_a_base() {
             })
             .count();
         assert_eq!(exact, 169, "seed {seed}");
+    }
+}
+
+/// Eight ore patches that exist, or do not, by whether the squared candidate
+/// spacing is an f32 (#535). The spacing is `32 * sqrt(2)`, so a candidate can
+/// be exactly that far from another: `d^2` is 2048, and the threshold is just
+/// under it in f32 and just over it in f64. The f64 form had all eight wrong.
+#[test]
+fn the_ore_patches_agree_with_the_game_where_the_spacing_ties() {
+    let fixture = load_captured_at("test/fixtures/oracle-ore-patch-spacing.json", "2.1.28");
+    let cases = fixture.get("cases").as_array();
+    assert_eq!(cases.len(), 8, "case count");
+    for case in cases {
+        let name = case.get("resource").as_str();
+        let seed = case.get("seed").as_f64() as u32;
+        let params = resource_by_name(name).expect("a catalog resource");
+        let mut ctx = ResourcePatchesCtx::defaults(seed);
+        ctx.controls.frequency = case.get("frequency").as_f64();
+        ctx.controls.size = case.get("size").as_f64();
+        ctx.regular_skip_span = 6;
+        ctx.regular_skip_offset = params.patch_set_index;
+        ctx.starting_skip_span = 4;
+        ctx.starting_skip_offset = params.patch_set_index;
+        let patches = ResourcePatches::new(params, &ctx);
+        let (x, y) = (case.get("x").as_f64(), case.get("y").as_f64());
+        let bits = case.get("bits").as_array();
+        assert_eq!(bits.len(), 169, "{name} at seed {seed}");
+        let exact = (0..169)
+            .filter(|&i| {
+                let (tx, ty) = (
+                    x + (i % 13) as f64 * 3.0 - 18.0,
+                    y + (i / 13) as f64 * 3.0 - 18.0,
+                );
+                same(patches.field(tx, ty) as f32, value(&bits[i]))
+            })
+            .count();
+        eprintln!("{name} seed {seed}: {exact}");
+        assert_eq!(exact, 169, "{name} at seed {seed}");
+        // The centre is under a cone only where the f32 threshold keeps the patch.
+        let there = patches.regular().spot_field_at(x, y) > patches.regular().basement();
+        let kept = case.get("kept").as_bool();
+        assert_eq!(there, kept, "{name} at seed {seed}");
     }
 }

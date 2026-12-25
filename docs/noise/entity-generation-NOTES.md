@@ -543,13 +543,12 @@ at the bottom edge.** Our per-colour pixel counts equal the game's (crude oil
 475, lithium brine 451, fluorine vent 157), except 3 more iceberg pixels.
 
 The 3 belong to one huge iceberg at (211.375, 511.6875). Its box reaches tile
-row 512, one row past the capture. The game did not draw it and we do. The
-leading explanation is that the preview has no tiles past its own area, so
-the generator's tile check finds no ground there. That was seen once and not
-read from code. Only 4 of our entities cross the capture edge at all, and the
-other 3 (big icebergs beside it) are fully covered by neighbours, so they
-cannot confirm or refute it. The app renders a continuous map, so the engine
-does not copy an edge that only a fixed-size capture has.
+row 512, one row past the capture, and the game did not draw it. The preview
+generates no chunk past its own image, so the tile check reads the ground there
+as out of map, which blocks an iceberg (0x20abdc7 in 2.1.23). Measured on 2.1.28
+(#535): the middle 1024 pixels of a 1088-pixel capture differ from the 1024-pixel
+one at exactly these 3 pixels, and there the iceberg is drawn. A real surface has
+ground past any window, so the app has nothing to copy here.
 
 ### The tiny vent
 

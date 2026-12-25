@@ -441,20 +441,6 @@ impl AquiloPlaced {
             (bottom - 1).div_euclid(FIXED_ONE),
         )
     }
-
-    /// Where it sits in the paint order: a render paints the HIGHER ranks
-    /// first, so where two footprints share a tile the entity of the earlier
-    /// autoplace group is on top, the preview's own rule (the first queued
-    /// wins, measured on its PNG). Only a well and an iceberg can share a
-    /// tile, because each blocks its own kind; two icebergs that share one
-    /// paint the same colour.
-    #[must_use]
-    pub fn paint_rank(&self) -> usize {
-        AQUILO_ENTITIES
-            .iter()
-            .position(|e| *e == self.entity)
-            .unwrap_or(0)
-    }
 }
 
 /// The surface the apply step tests against: every placed entity, bucketed by

@@ -47,18 +47,15 @@ impl<'a> FulgoraCliffFields<'a> {
 }
 
 impl CliffFields for FulgoraCliffFields<'_> {
-    fn cliff_elevation(&self, x: f64, y: f64) -> f64 {
-        self.stack
-            .borrow_mut()
-            .eval_at(At::point(x, y))
-            .elevation
-            .elevation
+    fn cliff_elevation_at(&self, at: At) -> f64 {
+        self.stack.borrow_mut().eval_at(at).elevation.elevation
     }
 
-    fn cliffiness(&self, x: f64, y: f64) -> f64 {
+    fn cliffiness_at(&self, at: At) -> f64 {
+        let (x, y) = (at.x(), at.y());
         let mut stack = self.stack.borrow_mut();
         let grid = stack.grid();
-        let f = stack.eval_at(At::point(x, y));
+        let f = stack.eval_at(at);
         let near_spawn = x < grid && x > -grid && y < 5.0 && y > -5.0;
         let open = max2(0.0, f32r(1.0 - f32r(10.0 * f.shared.wobble_mask)));
         let relief = f32r(f32r(f.roads.road_pyramids - f32r(0.1)) + open);

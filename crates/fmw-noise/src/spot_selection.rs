@@ -24,7 +24,9 @@
 //!    the target exactly, and its cone shrinks self-similarly - radius and peak
 //!    both scale by `(q'/q)^(1/3)`.
 //!
-//! ## Steps 3 and 4 run in f32
+//! ## Every step runs in f32
+//!
+//! The dart throw's threshold too: see [`select_spots`].
 //!
 //! The 2.1.28 binary's spot-list generator (`0x259fe70` to `0x25a0080`) sums
 //! the density, divides by the count, multiplies by the squared region size,
@@ -46,8 +48,8 @@ use crate::taus88::{seeded_state, taus88_next};
 ///
 /// Measured exactly: `sqrt(15/16)` on distances beat `61/63` and `e^(-1/31)` on
 /// 12 of 12 discriminating seeds. The game works in squared space and knocks
-/// 1/16 off per rejection.
-const SPACING_SQ_DECAY: f64 = 15.0 / 16.0;
+/// 1/16 off per rejection. An f32 holds it exactly.
+const SPACING_SQ_DECAY: f32 = 15.0 / 16.0;
 
 /// Safety valve only. The game showed no cap through ~170 tried candidates, but
 /// a degenerate config - huge spacing, tiny region - must not spin forever.
@@ -110,7 +112,12 @@ pub fn select_spots(key: &SpotRegionKey, p: &SpotSelectParams) -> Vec<SelectedSp
 
     // Phase 1: dart throw with a decaying squared threshold.
     let mut accepted: Vec<SpotPoint> = Vec::new();
-    let mut spacing_sq = p.spacing * p.spacing;
+    // In f32, as the game has it, and it decides spots: the ore patches' spacing
+    // is 32 * sqrt(2), whose square is 2048 exactly. In f32 it comes out just
+    // under and in f64 just over, so only f64 refuses a candidate exactly 2048
+    // off (#535).
+    let spacing = p.spacing as f32;
+    let mut spacing_sq = spacing * spacing;
     let mut tried = 0usize;
     while accepted.len() < needed && tried < MAX_TRIED {
         tried += 1;
@@ -118,10 +125,10 @@ pub fn select_spots(key: &SpotRegionKey, p: &SpotSelectParams) -> Vec<SelectedSp
         let y = key.region_y * rs + (u64::from(taus88_next(&mut st)) % p.region_size) as i64 - half;
         let mut ok = true;
         for a in &accepted {
-            // The distances are integer tile offsets, so this product is exact
-            // in f64 for any region a Factorio map can hold.
-            let dx = (x - a.x) as f64;
-            let dy = (y - a.y) as f64;
+            // Exact in f32 wherever it can matter: the offsets are whole and
+            // the widest spacing's square, 1500^2, is below 2^24.
+            let dx = (x - a.x) as f32;
+            let dy = (y - a.y) as f32;
             if dx * dx + dy * dy < spacing_sq {
                 ok = false;
                 break;

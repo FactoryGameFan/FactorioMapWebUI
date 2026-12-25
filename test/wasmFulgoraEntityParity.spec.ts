@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
+import { type ChartMark, paintInChartOrder } from "./chartOrder";
 import { CLIFF_AABB, CLIFF_COLOR } from "./cliffFootprint";
 import { withDiffArtifacts } from "./diffArtifacts";
 import defaultArm from "./fixtures/oracle-fulgora-real-surface-entities-default.seed123456.json";
@@ -25,9 +26,9 @@ import { compileEngine, instantiateEngine, type EngineExports } from "../src/noi
  * differs is an entity in the wrong place, a missing one or an extra one. The
  * same replay by position is `crates/fmw-noise/src/fixtures/fulgora_entities.rs`.
  *
- * The paint rules come from the game's own preview PNG of this map: each
- * entity's `map_color` is blended by its alpha, cliffs lie under everything,
- * and an earlier autoplace group lies on top.
+ * Each entity's `map_color` is blended by its alpha, as in the game's own
+ * preview PNG of this map. Where footprints overlap, the order is the game
+ * map's (`chartOrder.ts`).
  */
 const wasmPath = join(import.meta.dirname, "..", "src", "noise", "wasm", "engine.wasm");
 
@@ -95,41 +96,30 @@ async function render(
   );
 }
 
-/** `terrain` with the game's entities painted on it: scrap alone, or all. */
+/** `terrain` with the game's entities painted on it, in the map's order: scrap alone, or all. */
 function expectedFrom(f: Capture, terrain: Uint8ClampedArray, view: View) {
   const out = terrain.slice();
-  const paint = (
-    x: number,
-    y: number,
-    [l, t, r, b]: readonly number[],
-    color: readonly number[],
-    alpha: number,
-  ) => {
-    for (let ty = Math.floor((y + t!) / 256); ty <= Math.floor((y + b! - 1) / 256); ty++) {
-      for (let tx = Math.floor((x + l!) / 256); tx <= Math.floor((x + r! - 1) / 256); tx++) {
-        const [px, py] = [tx - f.window.x0, ty - f.window.y0];
-        if (px < 0 || py < 0 || px >= SIDE || py >= SIDE) continue;
-        const o = (py * SIDE + px) * 4;
-        for (let c = 0; c < 3; c++) {
-          out[o + c] = Math.floor((color[c]! * alpha + out[o + c]! * (255 - alpha)) / 255);
-        }
-      }
+  const looks = new Map(
+    f.autoplacers.map((a, rank) => [
+      a.name,
+      { box: a.collisionBox.map((v) => Math.round(v * 256)), color: a.mapColor, rank },
+    ]),
+  );
+  const marks: ChartMark[] = [];
+  for (const [k, x, y, o] of f.entities as [number, number, number, number][]) {
+    const name = f.names[k]!;
+    if (name !== "scrap" && view === "resources") continue;
+    if (name === "cliff-fulgora") {
+      const box = CLIFF_AABB[f.orientations[o]!]!;
+      marks.push({ x, y, box, color: CLIFF_COLOR, rank: -1 });
+      continue;
     }
-  };
-  if (view === "all") {
-    const cliff = f.names.indexOf("cliff-fulgora");
-    for (const [k, x, y, o] of f.entities as [number, number, number, number][]) {
-      if (k === cliff) paint(x, y, CLIFF_AABB[f.orientations[o]!]!, CLIFF_COLOR, 255);
-    }
+    const look = looks.get(name);
+    if (!look) continue;
+    const kind = name === "scrap" ? "ore" : undefined;
+    marks.push({ x, y, ...look, kind, blend: [alphaOf(name), 255] });
   }
-  for (const a of f.autoplacers.toReversed()) {
-    if (view === "resources" && a.name !== "scrap") continue;
-    const proto = f.names.indexOf(a.name);
-    const box = a.collisionBox.map((v) => Math.round(v * 256));
-    for (const [k, x, y] of f.entities as [number, number, number][]) {
-      if (k === proto) paint(x, y, box, a.mapColor, alphaOf(a.name));
-    }
-  }
+  paintInChartOrder(out, { ...f.window, side: SIDE }, marks);
   return out;
 }
 
@@ -144,7 +134,7 @@ function differing(a: ArrayLike<number>, b: ArrayLike<number>): number {
 /** Pixels wrong per view in the 256 window: at High, and at Fast. */
 const FROZEN: Record<keyof typeof ARMS, Record<"resources" | "all", [number, number]>> = {
   default: { resources: [0, 79], all: [0, 109] },
-  moved: { resources: [0, 16], all: [0, 32] },
+  moved: { resources: [0, 16], all: [0, 31] },
 };
 
 describe("Fulgora's entities against a real surface", () => {

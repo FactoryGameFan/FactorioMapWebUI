@@ -26,9 +26,10 @@ is 0 of 1,048,576. Since #492 (2026-10-31) placement is full too:
   game's real-surface land, the same generator places 209 of 209 entities of a
   real surface at the game's positions. See "Wells and icebergs" below, and
   `entity-generation-NOTES.md` for the generator itself.
-- **What is left:** the 3 edge pixels (one huge iceberg whose box reaches past
-  the capture; the explanation is a lead, not read from code), and the gaps
-  listed under "Not ported" below.
+- **What is left:** the gaps listed under "Not ported" below. The 3 edge pixels
+  are the preview's own edge and not a gap: it generates no chunk past its
+  image, so the ground there reads as out of map. A 1088-pixel capture draws
+  exactly those 3 (#535, 2.1.28).
 
 **The 14 census icebergs on a different land subtype.** Before #492, 14 of the
 180 census icebergs stood on a different land subtype than our resolver gives
@@ -257,11 +258,10 @@ pixels inside a 4-pixel border and 3 at the edge**, out of 1,048,576:
 | iceberg | 4,609 | 4,612 |
 
 The 3 extra iceberg pixels are one huge iceberg at (211.375, 511.6875), whose
-box reaches tile row 512, one past the capture. The game did not draw it. The
-leading explanation is that the preview has no tiles past its own area, so the
-generator's tile check finds no ground there. That was seen once and not read
-from code. The other 3 of our entities that cross the capture edge are hidden
-under neighbours, so they cannot test it.
+box reaches tile row 512, one past the capture. The game did not draw it.
+`computeEntities` checks an entity against its chunk and the 8 around it, and
+fills a chunk the preview never generated with the out-of-map tile (0x20abdc7 in
+2.1.23), which blocks an iceberg. A 1088-pixel capture draws all 3 (#535).
 
 Because each entity is drawn only inside its own chunk, a pixel depends on one
 chunk's queue. So a tiled render needs no halo, and the ABI's Aquilo

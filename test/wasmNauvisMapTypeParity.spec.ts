@@ -84,28 +84,34 @@ const LAYERS = {
  * the game. The tiles are exact on every arm, and so are the cliffs, the
  * resources and the rocks. What is left is the ores' tree-removal roll, which
  * no preview can reproduce (`docs/rust-wasm-port.md`): on the two Island arms
- * one tree the game kept also moves a spawner and its worms.
+ * one tree the game kept also moves a spawner and its worms. Every pixel an
+ * `all` view gets wrong is wrong in its `trees` or `enemies` view too.
  *
  * Every arm draws the composite, which reads every override. The single views
  * go through the same wiring, so two arms draw them, one dropdown arm and one
  * preset arm.
  */
 const ARMS = [
-  { label: "lakes", arm: lakesArm, preset: dropdown("lakes"), px: { all: 3 } },
+  { label: "lakes", arm: lakesArm, preset: dropdown("lakes"), px: { all: 6 } },
   {
     label: "island",
     arm: islandArm,
     preset: dropdown("island"),
-    px: { cliffs: 0, resources: 0, rocks: 0, trees: 16, enemies: 48, all: 51 },
+    px: { cliffs: 0, resources: 0, rocks: 0, trees: 16, enemies: 48, all: 60 },
   },
-  { label: "lakes-preset", arm: lakesPresetArm, preset: getBuiltinPreset("Lakes"), px: { all: 5 } },
+  {
+    label: "lakes-preset",
+    arm: lakesPresetArm,
+    preset: getBuiltinPreset("Lakes"),
+    px: { all: 11 },
+  },
   {
     label: "island-preset",
     arm: islandPresetArm,
     preset: getBuiltinPreset("Island"),
-    px: { cliffs: 0, resources: 0, rocks: 0, trees: 32, enemies: 56, all: 65 },
+    px: { cliffs: 0, resources: 0, rocks: 0, trees: 32, enemies: 56, all: 83 },
   },
-  { label: "ribbon", arm: ribbonArm, preset: ribbon(), px: { all: 0 } },
+  { label: "ribbon", arm: ribbonArm, preset: ribbon(), px: { all: 1 } },
 ] satisfies {
   label: string;
   arm: unknown;

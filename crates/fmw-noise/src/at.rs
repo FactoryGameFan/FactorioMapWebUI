@@ -62,10 +62,10 @@ impl At {
         match self {
             Self::Point { x, y } => Self::point(x + f64::from(di), y + f64::from(dj)),
             Self::Grid { cx, cy, i, r } => {
-                // The game's multisample program is 33 wide, so a shift may
-                // reach column 32 and no further. Nothing builds a wider one:
-                // the cliff generator's 4-tile multisample stays a point.
-                debug_assert!(i + di <= 32 && r + dj <= 32, "a shift past the 33x33 grid");
+                // The game's multisample program is one step wider than the
+                // grid it serves: column 32 for tiles, and column 36 for the
+                // cliff generator, whose last corner is 32 and whose step is 4.
+                debug_assert!(i + di <= 36 && r + dj <= 36, "a shift past the game's grid");
                 Self::Grid {
                     cx,
                     cy,

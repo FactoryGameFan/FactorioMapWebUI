@@ -221,7 +221,9 @@ export function elevationCtxFromPreset(preset: Preset): ElevationPreviewCtx {
       ? { frequency: vv.frequency, size: vv.size }
       : { frequency: 1, size: 1 },
     ctx: {
-      waterLevel: 10 * Math.log2(size),
+      // Each step an f32, as the game does it: one rounding at the end is a bit
+      // off at 75%, 150% and 600% (#535).
+      waterLevel: Math.fround(10 * Math.fround(Math.log2(Math.fround(size)))),
       segmentationMultiplier: water?.frequency ?? 1,
       startingPositions,
       moistureFrequency: climate.moisture.frequency,
