@@ -1338,11 +1338,11 @@ On this surface the plants differ from the default map's by 1 water-cane and
   cliffs of the entity's own chunk and earlier ones in columns order (#589); all
   cliffs, or touching boxes too, scored the same, so this capture does not
   tell those apart.
-- **Paint.** Solid `map_color` {144, 119, 87} over the tiles of its orientation's box AABB, from one
-  fixed table (`CLIFF_FOOTPRINT_AABB`). The rotated box's AABB is rounded at
-  the cliff's absolute position and moves by a 1/256 tile from cell to cell,
-  which first put 1,066 tiles of disagreement between the module and the
-  spec's picture of the same cliffs; a drawing rule should not do that.
+- **Paint.** Solid `map_color` {144, 119, 87} over the tiles of its box's AABB where it
+  stands (`StandingCliff::footprint`). Until #84's fix of 2026-12-25 it came
+  from one fixed table, because the AABB moves with the cliff's position and
+  that disagreed with the spec's picture of the same cliffs at 1,066 tiles.
+  The spec's picture was the wrong one: see "The tiles a cliff covers".
 - **The render's rings.** Entities and cliffs are placed over the window's
   chunks plus one ring, on the same corrected tiles: no extra ring of tiles
   or cells. A chunk past the ring counts as not generated, so a cliff on the
@@ -2609,10 +2609,9 @@ Gleba's boxes (`create_cliff_data_specification`).
   A cascade reaches only cliffs that exist, so it never trims a later
   chunk's cliff (until #606 the port did). `docs/noise/entity-generation-NOTES.md` has each
   rule with its evidence.
-- **Paint.** Solid `map_color` {144, 119, 87}, as Gleba's, from the fixed
-  footprint table
-  that moved to `cliffs::standing` (`CLIFF_FOOTPRINT_AABB`, shared with
-  Gleba; `test/cliffFootprint.ts` holds the specs' copy).
+- **Paint.** Solid `map_color` {144, 119, 87}, as Gleba's, over
+  `StandingCliff::footprint` in `cliffs::standing`, shared with Gleba
+  (`test/cliffFootprint.ts` holds the specs' copy).
 - **The rings.** Entities and cliffs over the window's chunks plus one ring,
   and no extra ring of tiles or cells: a chunk past the ring counts as not
   generated, 32 tiles from the window. Measured: the whole-window replays are the
@@ -2629,7 +2628,7 @@ Gleba's boxes (`create_cliff_data_specification`).
 | `nauvis_cliffs_replay_the_real_surface` | four 128 windows: cliffs exact, then entities | (66, 1,075), (12, 1,597 of 1,608, 3 extra: the roll), (21, 374), (27, 1,990) |
 | `nauvis_cliff_replay_controls` | no blocking; no removal; no self-destroy; the fold; no entity half (twice) | see the test |
 | `nauvis_cliffs_whole_window` (ignored, about 5 s release) | a whole window | the table below |
-| `test/wasmNauvisEntityParity.spec.ts` | `cliffs` against the cliffs, far and default arms | 0 px each (12,581, 8,575 and 12,475 cliff pixels) |
+| `test/wasmNauvisEntityParity.spec.ts` | `cliffs` against the cliffs, far and default arms | 0 px each (12,477, 8,318 and 12,365 cliff pixels; 12,581, 8,575 and 12,475 before the fix in "The tiles a cliff covers") |
 | same | `all` against the same | 0, 0 and 75 px (the roll) |
 | same | `trees` against the cliffs arm | 0 px |
 | same | cliff control at size 0 | the terrain |
@@ -2668,7 +2667,7 @@ replay as in the table above):
 | the resource's search box not widened to whole tiles | **nothing** |
 | poison | the fields (474 and 0 of 1,536) and the replay |
 | the cliffs painted before the trees' blend, in the module | `all` on the cliffs, far and default arms (492, 405 and 552 px); Fast `all` |
-| a cliff's footprint from its own rounded AABB, not the fixed table, in the module | `cliffs` on all three arms (374, 541 and 368 px), `all`, the Fast seams (249) |
+| a cliff's footprint from its own rounded AABB, not the fixed table, in the module | `cliffs` on all three arms (374, 541 and 368 px), `all`, the Fast seams (249). This was the right rule and the spec's picture the wrong one: see "The tiles a cliff covers" |
 | the cliffs blocking nothing, in the module | `cliffs`, `all` and `trees` on every arm (the cliffs arm's `trees` 2,077 px) |
 | no entity half, in the module | the far arm's `cliffs` (63 px) and `all` (60 px), Fast far `all` |
 
@@ -4082,8 +4081,8 @@ has the rule, and every planet's real-surface render goes through it. In short:
 Until 2026-12-25 each planet painted in a fixed order of kinds. Against charts of
 the four cliff planets (512 by 512 tiles round spawn, seed 123456), the change
 brought 611 pixels to the game's colour and took 7 away from it. In those 7 the
-app shows a cliff and the map a rock. The likely cause is the cliff's footprint:
-on Gleba there are tiles where the app draws a cliff and the map plainly has none.
+app showed a cliff and the map a rock, because the cliff's own tiles were wrong;
+the next section has that rule.
 On Aquilo (1024 by 1024), 21 of 21 pixels that changed now match.
 
 **The `all` counts against captured entities went up, and nothing moved.** The
@@ -4102,6 +4101,54 @@ compare a render with a captured entity list paint the list through
 
 Zoomed out, nothing changed: those passes draw marks, not a surface, and keep the
 preview's order (cliffs first).
+
+### The tiles a cliff covers (#84)
+
+The map paints a cliff over the bounds of its turned box: `floor` of the low edge
+to `ceil(high) - 1` (`ChartingInterface::drawRectangle`, 2.1.28, 0x211ecf0). The
+bounds come from `BoundingBox::getAABB` on the box where the cliff stands
+(`Chart::chartChunkInternal`, 0x23932d9), the same call the collision test makes.
+It truncates the box's centre **toward zero**. So for the 16 corner orientations
+the bounds sit up to 2/256 of a tile apart on the two sides of the origin, and
+many of them lie within 1/256 of a tile line. Seven orientations cover different tiles
+for it. Where x is negative, `east-to-south`, `south-to-east`, `none-to-east` and
+`east-to-none` cover one column less on the left. Where y is negative,
+`east-to-north` and `north-to-none` cover one row more at the bottom. Where x is
+negative and y positive, `none-to-west` covers one row more at the top.
+
+Until 2026-12-25 the app used one table for every position, printed at the cell
+(2, 2.5), so all of it was right only where x and y are both positive. The specs painted
+the game's cliffs from a copy of the same table, so they agreed with it. Only the
+game's own map could show the error. Tiles in a cliff's colour, over whole
+windows and away from other entities (`cliff-tiles.ts` in
+`scripts/probes/chart-draw-order/`):
+
+| planet   | map seed | window | cliffs | now: right | only ours | only the map's | one table: right | only ours | only the map's |
+| -------- | -------- | ------ | -----: | ---------: | --------: | -------------: | ---------------: | --------: | -------------: |
+| Nauvis   | 123456   | 512    |     23 |         57 |         0 |              0 |               57 |         0 |              0 |
+| Nauvis   | 777001   | 1024   |    822 |      7,327 |         0 |              0 |            7,309 |       112 |             18 |
+| Vulcanus | 123456   | 512    |  1,689 |     14,247 |         0 |              0 |           14,069 |        86 |            178 |
+| Vulcanus | 777001   | 1024   | 10,091 |     79,971 |         0 |              0 |           79,077 |     2,223 |            894 |
+| Fulgora  | 123456   | 512    |    915 |      7,808 |         0 |              0 |            7,733 |       264 |             75 |
+| Fulgora  | 777001   | 1024   |  3,021 |     27,157 |         0 |              0 |           26,866 |       601 |            291 |
+| Gleba    | 123456   | 512    |    536 |      5,407 |         0 |              0 |            5,340 |       121 |             67 |
+| Gleba    | 777001   | 1024   |  2,644 |     26,419 |         0 |              0 |           26,000 |       410 |            419 |
+
+The rule was read from the binary and fitted to neither window. The collision and
+removal tests always used the real position, so no cliff moved: only the drawing
+changed.
+
+**Frozen counts that moved with it.** No High count did. The Fast counts moved by
+one or two, up or down, because Fast gets the same cliffs wrong as before and they
+now cover the map's tiles: Nauvis `cliffs` 128 -> 126, `all` 449 -> 447, far
+1,119 -> 1,121, default `cliffs` 128 -> 126 and `all` 567 -> 565; Gleba 1,719 ->
+1,721; Vulcanus `cliffs` 440 -> 438 and `all` 488 -> 486, moved 748 -> 750 and
+932 -> 930; Fulgora `all` 109 -> 110. The Fast seams went from 227 to 224 on Nauvis
+and from 2,095 to 2,085 on Gleba. Ten tier-3 rows moved, all at one tile per pixel
+in windows that reach a negative x or y: six of Fulgora's `all`, and Vulcanus's
+`cliffs` and `all` at the origin, two rows each. With both engines side by side,
+every pixel that differs is one where a cliff came or went. The Vulcanus origin
+window's cliff pixels went from 419 to 431 and its `all` pixels from 839 to 847.
 
 ### Fast and High (#589)
 
@@ -4138,7 +4185,7 @@ still 10, 3 and 7 pixels:
 
 | planet, view                   | Fast px | High px |
 | ------------------------------ | ------: | ------: |
-| Gleba `all`, map a player gets |   1,719 |       7 |
+| Gleba `all`, map a player gets |   1,721 |       7 |
 | Aquilo `all`                   |   1,437 |   1,427 |
 | Aquilo `resources`             |   1,430 |   1,427 |
 | Aquilo `rocks`                 |   1,500 |   1,493 |
@@ -4146,8 +4193,8 @@ still 10, 3 and 7 pixels:
 | Nauvis `rocks`, trees arm      |      35 |       0 |
 | Nauvis `all`, trees arm        |     329 |       0 |
 | Nauvis `trees`, default map    |     405 |     104 |
-| Nauvis `cliffs`, default map   |     128 |       0 |
-| Nauvis `all`, default map      |     567 |     124 |
+| Nauvis `cliffs`, default map   |     126 |       0 |
+| Nauvis `all`, default map      |     565 |     124 |
 | Nauvis `enemies`, enemies arm  |       8 |       0 |
 | Nauvis `all`, enemies arm      |     329 |       0 |
 | Nauvis `resources`, resources arm |    8 |       0 |
@@ -4161,8 +4208,8 @@ included, so they are in "Vulcanus: the entities a real surface has" and
 
 And the seams: cut into the app's tiles, a Fast render no longer stitches to
 the whole Fast render. Gleba's sixteen 256-pixel tiles differ from it at
-2,095 pixels (0.20%), Aquilo's sixty-four 128-pixel tiles at 528 (0.05%; 520 before #535, 432 before #586),
-and Nauvis's sixteen 256-pixel tiles at 1,278 (`trees`), 155 (`rocks`) and 227 (`cliffs`).
+2,085 pixels (0.20%), Aquilo's sixty-four 128-pixel tiles at 528 (0.05%; 520 before #535, 432 before #586),
+and Nauvis's sixteen 256-pixel tiles at 1,278 (`trees`), 155 (`rocks`) and 224 (`cliffs`).
 #606 lowered every Fast count that draws cliffs: Fast used to place a ring of
 cliff cells with no tiles under them, which trimmed the cliffs at its edge.
 High stitches to 0 on all three. The frozen Fast counts in the table above

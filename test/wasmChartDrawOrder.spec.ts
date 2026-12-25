@@ -9,21 +9,28 @@ import {
 import { compileEngine, instantiateEngine, type EngineExports } from "../src/noise/wasm/engine";
 
 /**
- * The order entities are drawn in where they share a tile, against the game's
- * own map (#535). `crates/fmw-wasm/src/chart.rs` has the rule.
+ * What the app draws at one tile per pixel, against the game's own map: the order
+ * of entities that share a tile (#535, `crates/fmw-wasm/src/chart.rs`), and the
+ * tiles a cliff covers (#84, `StandingCliff::footprint`).
  *
- * The chunks are ones where a fixed layer order gets a pixel wrong. The four
- * planets' whole windows, and what differs there, are in
+ * The chunks are ones where the rule the app had before gets a pixel wrong. The
+ * four planets' whole windows, and what differs there, are in
  * `scripts/probes/chart-draw-order/README.md`.
  */
-const fixture = JSON.parse(
-  readFileSync(resolve(__dirname, "fixtures/oracle-chart-draw-order.json"), "utf8"),
-) as {
+interface Fixture {
   arms: {
     planet: "nauvis" | "vulcanus" | "fulgora" | "gleba";
     surfaceSeed: number;
     chunks: { x: number; y: number; rgb565: string }[];
   }[];
+}
+
+const load = (name: string): Fixture =>
+  JSON.parse(readFileSync(resolve(__dirname, `fixtures/${name}.json`), "utf8")) as Fixture;
+
+const FIXTURES = {
+  "the draw order": load("oracle-chart-draw-order"),
+  "the tiles of a cliff": load("oracle-cliff-chart-tiles"),
 };
 
 /**
@@ -47,7 +54,7 @@ function farPixels(game: Uint8Array, ours: Uint8ClampedArray): string[] {
   return far;
 }
 
-describe("the draw order, against the game's map", () => {
+describe.each(Object.entries(FIXTURES))("%s, against the game's map", (_, fixture) => {
   let engine: EngineExports;
   beforeAll(async () => {
     const bytes = readFileSync(resolve(__dirname, "../src/noise/wasm/engine.wasm"));
@@ -55,7 +62,7 @@ describe("the draw order, against the game's map", () => {
   });
 
   for (const { planet, surfaceSeed, chunks } of fixture.arms) {
-    it(`draws ${planet}'s entities in the map's order`, () => {
+    it(`draws ${planet} as the map does`, () => {
       for (const { x, y, rgb565 } of chunks) {
         const game = new Uint8Array(inflateSync(Buffer.from(rgb565, "base64")));
         expect(game.length).toBe(2 * CHUNK * CHUNK);

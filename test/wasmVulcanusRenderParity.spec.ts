@@ -197,8 +197,10 @@ const ORE_LEVERS_OFF: VulcanusResourceControls = {
  * `square at origin`, the one window at one tile per pixel, went 640 -> 419 on
  * 2026-12-24 (#22): a cliff there is now painted over its own box, not a 4 x 4
  * block. `wasmVulcanusEntityParity.spec.ts` grades that against a real surface.
+ * It went 419 -> 431 on 2026-12-25 (#84): the window reaches negative y, where two
+ * orientations cover one row more (`StandingCliff::footprint`).
  */
-const CLIFF_PIXELS_PER_WINDOW = [419, 572, 1378, 48];
+const CLIFF_PIXELS_PER_WINDOW = [431, 572, 1378, 48];
 
 /**
  * Rock pixels the overlay paints over terrain, per window, in `WINDOWS` order.
@@ -219,9 +221,10 @@ const ROCK_PIXELS_PER_WINDOW = [431, 54, 106, 96];
  * overlay covers another's pixels - which is the point of asserting it
  * separately rather than deriving it.
  *
- * `square at origin` went 1041 -> 839 on 2026-12-24 with the two above (#22).
+ * `square at origin` went 1041 -> 839 on 2026-12-24 with the two above (#22),
+ * and 839 -> 847 on 2026-12-25 with the cliffs (#84).
  */
-const ALL_PIXELS_PER_WINDOW = [839, 620, 1435, 124];
+const ALL_PIXELS_PER_WINDOW = [847, 620, 1435, 124];
 
 let compiled: WebAssembly.Module | undefined;
 async function engine() {

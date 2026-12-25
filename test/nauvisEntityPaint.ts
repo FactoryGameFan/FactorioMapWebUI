@@ -1,5 +1,5 @@
 import { type ChartMark, inStreamOrder, paintInChartOrder } from "./chartOrder";
-import { CLIFF_AABB, CLIFF_COLOR } from "./cliffFootprint";
+import { cliffBounds, CLIFF_COLOR } from "./cliffFootprint";
 import treesArm from "./fixtures/oracle-nauvis-real-surface-trees.seed123456.json";
 
 /**
@@ -81,7 +81,7 @@ export function expectedFrom(
   for (const [k, x, y, o] of f.entities as [number, number, number, number][]) {
     const name = f.names[k] as string;
     if (name === "cliff") {
-      const box = CLIFF_AABB[f.orientations![o]!]!;
+      const box = cliffBounds(f.orientations![o]!, x, y);
       if (cliffs) marks.push({ x, y, box, color: CLIFF_COLOR, rank: -1 });
       continue;
     }
