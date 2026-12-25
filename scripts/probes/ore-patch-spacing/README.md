@@ -1,9 +1,10 @@
 # Ore patches whose spacing ties (#535)
 
 `spot_noise` accepts a candidate when it is at least a set distance from every
-accepted one. For ores that distance starts at `32 * sqrt(2)`. Its square is 2048
-in f32 and 2048.0000000000005 in f64, and two candidates can be exactly
-`sqrt(2048)` tiles apart. So the number type decides.
+accepted one. For ores that distance starts at `32 * sqrt(2)`. Its square is just
+under 2048 in f32 (2047.9998779296875) and just over in f64 (2048.0000000000005),
+and two candidates can be exactly `sqrt(2048)` tiles apart. So the number type
+decides.
 
 ```bash
 export FACTORIO_PROBE_ROOT=<unpacked factorio folder>

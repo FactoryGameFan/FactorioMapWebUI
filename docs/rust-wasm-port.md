@@ -3101,9 +3101,10 @@ for map seed 123456, and the window is -512 to 511 at one tile per pixel.
   collision, each entity covering `floor(left)` to `ceil(right) - 1`, clipped
   to its own chunk, the first queued winning an overlap. The 3 differing pixels
   belong to one huge iceberg at (211.375, 511.6875) whose box reaches tile row
-  512, past the capture; the game did not draw it. The lead is that the preview
-  has no tiles past its own area. It was seen once and not read from code, so
-  the engine does not copy it. The per-colour counts are asserted beside the
+  512, past the capture; the game did not draw it. The preview
+  reads a chunk past its own image as out of map, which blocks an iceberg
+  (#535). A real surface has ground there, so the engine does not copy it. The
+  per-colour counts are asserted beside the
   total so a failure names the layer that moved.
 - **The same generator reproduces a real surface: 209 of 209 entities** at the
   game's positions, to the 1/16 tile

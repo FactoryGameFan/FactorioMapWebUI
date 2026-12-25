@@ -361,9 +361,10 @@ phase and match `src/noise/spotSelection.ts` instruction-for-instruction:
   the primes `0x1ee3/0x1eef/0x1ef7` (7907/7919/7927) and base `0x3fbe2c`.
   **Every step of that test is f32** (2.1.28, #535): the spacing, its square,
   the decay and the squared distance. It matters only at a tie. The default ore
-  spacing is `32 * sqrt(2)`, whose f64 square is 2048.0000000000005 and whose f32
-  square is 2048, and 2048 is a distance two whole-tile candidates can have. The
-  f64 form refused such a candidate, which could move or drop a patch: 56 of
+  spacing is `32 * sqrt(2)`, whose square is just over 2048 in f64
+  (2048.0000000000005) and just under in f32 (2047.9998779296875), and 2048 is a
+  squared distance two whole-tile candidates can have. The f64 form refused such a
+  candidate, which could move or drop a patch: 56 of
   20,000 regions chose different spots. `scripts/probes/ore-patch-spacing` has
   the captures and the counts.
 - **`generateSpotList`** - the skip set. Copies accepted indices

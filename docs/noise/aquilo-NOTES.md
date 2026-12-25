@@ -258,11 +258,10 @@ pixels inside a 4-pixel border and 3 at the edge**, out of 1,048,576:
 | iceberg | 4,609 | 4,612 |
 
 The 3 extra iceberg pixels are one huge iceberg at (211.375, 511.6875), whose
-box reaches tile row 512, one past the capture. The game did not draw it. The
-leading explanation is that the preview has no tiles past its own area, so the
-generator's tile check finds no ground there. That was seen once and not read
-from code. The other 3 of our entities that cross the capture edge are hidden
-under neighbours, so they cannot test it.
+box reaches tile row 512, one past the capture. The game did not draw it.
+`computeEntities` checks an entity against its chunk and the 8 around it, and
+fills a chunk the preview never generated with the out-of-map tile (0x20abdc7 in
+2.1.23), which blocks an iceberg. A 1088-pixel capture draws all 3 (#535).
 
 Because each entity is drawn only inside its own chunk, a pixel depends on one
 chunk's queue. So a tiled render needs no halo, and the ABI's Aquilo

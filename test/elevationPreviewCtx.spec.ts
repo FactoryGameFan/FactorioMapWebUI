@@ -132,8 +132,8 @@ describe("elevationCtxFromPreset", () => {
       return elevationCtxFromPreset(p).ctx.waterLevel;
     });
     expect(ours).toEqual(waterLevel);
-    // The form before #535, one rounding at the end, misses 17 of them, the
-    // 75%, 150% and 600% notches included.
+    // Before #535 this was f64 and the engine rounded it once on arrival. That
+    // misses 17 of them, the 75%, 150% and 600% notches included.
     const once = size.filter((s, i) => Math.fround(10 * Math.log2(s)) !== waterLevel[i]);
     expect(once).toHaveLength(17);
     expect(once.slice(0, 3)).toEqual([0.75, 1.5, 6]);
