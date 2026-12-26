@@ -402,7 +402,7 @@ watch(
 // screen it would mislead (the map seed itself is the same on every planet and
 // is shown again by the next Generate).
 //
-// A render starts by itself only when a picture was already on screen, and
+// A render starts by itself only when a picture was on screen or on its way, and
 // either the center moved on the same planet, or the planet changed AND a center
 // came with it (a jump). A plain planet switch has no center, so it still
 // renders nothing until the user asks, and a jump before the first Generate
@@ -412,7 +412,7 @@ watch(
   ([nextPlanet, x, y], [prevPlanet, prevX, prevY]) => {
     const planetChanged = nextPlanet !== prevPlanet;
     const centerChanged = x !== prevX || y !== prevY;
-    const hadPicture = hasRendered.value;
+    const hadPicture = hasRendered.value || loading.value;
     if (planetChanged) {
       cancelRender();
       hasRendered.value = false;
@@ -423,7 +423,11 @@ watch(
       seed.value = null;
     }
     const jumped = planetChanged ? x !== undefined && y !== undefined : centerChanged;
-    if (hadPicture && jumped) void generate();
+    if (!hadPicture || !jumped) return;
+    // A first pass still running is for the old center, and generate() would
+    // wait for it and drop the jump.
+    cancelRender();
+    void generate();
   },
 );
 

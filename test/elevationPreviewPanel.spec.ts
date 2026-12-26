@@ -1519,6 +1519,29 @@ describe("ElevationPreviewPanel", () => {
       expect(putImageData).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ["before the first tile", 0],
+      ["after a tile", 1],
+    ])("a jump during the Fast pass, %s, replaces it", async (_name, tiles) => {
+      const putImageData = stubCanvas();
+      const { renderer, passes, cancel } = manualRenderer();
+      const w = setup("nauvis", renderer, { accuracy: "unset" });
+      await w.find('[data-test="generate"]').trigger("click");
+      if (tiles) passes[0].tile(0);
+      cancel.mockClear();
+      putImageData.mockClear();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (w as any).setProps({ centerX: 100, centerY: 200 });
+      expect(cancel).toHaveBeenCalled();
+      await deliverLate(passes[0]);
+      expect(putImageData).not.toHaveBeenCalled();
+      await passes[1].finish();
+      expect(passes.slice(1).map((p) => [p.req.originX, p.req.accuracy])).toEqual([
+        [100 - 512, "fast"],
+        [100 - 512, "high"],
+      ]);
+    });
+
     it("a jump to another planet replaces the High pass, and gets its own", async () => {
       const { w, passes } = await improvingPanel();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

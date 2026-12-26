@@ -229,7 +229,13 @@ export function createWorkerHost(
     execute: (req, slot) =>
       new Promise<ElevationRenderResult>((resolve, reject) => {
         pending.set(req.id, { slot, resolve, reject });
-        ensureWorker(slot).postMessage(req);
+        try {
+          ensureWorker(slot).postMessage(req);
+        } catch (e) {
+          // Nothing will answer it, and a leftover entry reads as a busy worker.
+          pending.delete(req.id);
+          throw e;
+        }
       }),
     cancelBusy() {
       for (const slot of new Set(Array.from(pending.values(), (entry) => entry.slot))) {

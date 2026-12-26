@@ -39,6 +39,21 @@ describe("createWorkerHost", () => {
     host.dispose();
   });
 
+  it("does not count a request it could not send as a busy worker", async () => {
+    const w = fakeWorker();
+    const host = createWorkerHost(() => w, 1);
+    await host.execute(req(1), 0);
+    const send = w.postMessage;
+    w.postMessage = () => {
+      throw new Error("could not be cloned");
+    };
+    await expect(host.execute(req(2), 0)).rejects.toThrow("could not be cloned");
+    w.postMessage = send;
+    host.cancelBusy();
+    expect(w.terminate).not.toHaveBeenCalled();
+    host.dispose();
+  });
+
   it("reuses one worker per slot rather than creating one per request", async () => {
     const made: WorkerLike[] = [];
     const host = createWorkerHost(() => {
