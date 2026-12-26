@@ -1,22 +1,40 @@
 import type { Accuracy } from "../noise/wasm/request";
 
 /**
- * The preview's Fast / High accuracy setting. UI chrome rather than map data,
- * so it persists immediately under its own key, as `fmw.devMode` does.
+ * What the visitor picks. The engine only knows `fast` and `high`;
+ * `fast-then-high` is the panel drawing the same map twice, Fast first so
+ * there is something to look at soon, then High over it.
+ */
+export type AccuracySetting = "fast-then-high" | Accuracy;
+
+/**
+ * The preview's accuracy setting. UI chrome rather than map data, so it
+ * persists immediately under its own key, as `fmw.devMode` does.
  */
 export const ACCURACY_STORAGE_KEY = "fmw.accuracy";
 
 /**
- * Fast unless High was stored. Fast is the default: it draws the same map at
- * about half the time, and High is there for anyone who wants the graded,
- * seam-free render.
+ * A stored `fast` or `high` is kept: only the dropdown writes this key, so
+ * either one was picked by hand. Anything else, an empty store included, is the
+ * default, which ends on the accurate map.
  */
-export function resolveAccuracy(stored: string | null): Accuracy {
-  return stored === "high" ? "high" : "fast";
+export function resolveAccuracy(stored: string | null): AccuracySetting {
+  return stored === "fast" || stored === "high" ? stored : "fast-then-high";
 }
 
-/** The two settings, in the order the panel offers them. */
-export const ACCURACY_OPTIONS: readonly { value: Accuracy; label: string }[] = [
-  { value: "fast", label: "Fast" },
-  { value: "high", label: "High" },
+/** The accuracy of the first (or only) picture a setting draws. */
+export function firstPassAccuracy(setting: AccuracySetting): Accuracy {
+  return setting === "high" ? "high" : "fast";
+}
+
+/** The accuracy of the picture a setting ends on. */
+export function finalAccuracy(setting: AccuracySetting): Accuracy {
+  return setting === "fast" ? "fast" : "high";
+}
+
+/** The settings, in the order the panel offers them. */
+export const ACCURACY_OPTIONS: readonly { value: AccuracySetting; label: string }[] = [
+  { value: "fast-then-high", label: "Fast, then High" },
+  { value: "fast", label: "Fast only" },
+  { value: "high", label: "High only" },
 ];

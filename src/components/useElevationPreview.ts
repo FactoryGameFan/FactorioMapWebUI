@@ -5,7 +5,12 @@ import type {
 } from "../noise/preview/elevationRenderRequest";
 import { planForPool, type ImageBox, type TileBox } from "../noise/preview/tiling";
 import { loadEngineModule } from "../noise/wasm/load";
-import { createRenderPool, type RenderPool, type TilePaint } from "./renderPool";
+import {
+  createRenderPool,
+  RenderCancelledError,
+  type RenderPool,
+  type TilePaint,
+} from "./renderPool";
 
 /** The minimal Worker surface the renderer uses, so tests can inject a fake. */
 export interface WorkerLike {
@@ -22,6 +27,12 @@ export interface ElevationRenderer {
    * when a newer render superseded this one.
    */
   render(req: Omit<ElevationRenderRequest, "id">, onTile: (t: TilePaint) => void): Promise<boolean>;
+  /**
+   * Give up the render in flight, if any: its promise resolves false, none of
+   * its later tiles are painted, and its busy workers are replaced so the next
+   * render does not wait for them.
+   */
+  cancel(): void;
   dispose(): void;
 }
 
@@ -109,6 +120,14 @@ function createRenderWorker(): WorkerLike {
 export interface WorkerHost {
   execute(req: ElevationRenderRequest, slot: number): Promise<ElevationRenderResult>;
   readonly size: number;
+  /**
+   * Terminate every worker that is still computing, and reject what it held
+   * with `RenderCancelledError`. A worker cannot be interrupted, and with one
+   * tile per worker a High tile runs for about as long as the whole High
+   * render. The next `execute` for the slot makes a new worker. Idle workers
+   * are kept.
+   */
+  cancelBusy(): void;
   dispose(): void;
 }
 
@@ -138,14 +157,14 @@ export function createWorkerHost(
 
   // Collect first, then settle: rejecting inside the loop would mutate `pending`
   // while iterating it.
-  function rejectSlot(slot: number, message: string) {
+  function rejectSlot(slot: number, reason: Error) {
     const doomed: { id: number; reject: (e: unknown) => void }[] = [];
     for (const [id, entry] of pending) {
       if (entry.slot === slot) doomed.push({ id, reject: entry.reject });
     }
     for (const { id, reject } of doomed) {
       pending.delete(id);
-      reject(new Error(message));
+      reject(reason);
     }
   }
 
@@ -199,7 +218,7 @@ export function createWorkerHost(
     // Every tile this slot holds fails, not just the newest.
     w.onerror = (e: unknown) => {
       dropWorker(slot);
-      rejectSlot(slot, workerErrorMessage(e));
+      rejectSlot(slot, new Error(workerErrorMessage(e)));
     };
     workers[slot] = w;
     return w;
@@ -210,12 +229,24 @@ export function createWorkerHost(
     execute: (req, slot) =>
       new Promise<ElevationRenderResult>((resolve, reject) => {
         pending.set(req.id, { slot, resolve, reject });
-        ensureWorker(slot).postMessage(req);
+        try {
+          ensureWorker(slot).postMessage(req);
+        } catch (e) {
+          // Nothing will answer it, and a leftover entry reads as a busy worker.
+          pending.delete(req.id);
+          throw e;
+        }
       }),
+    cancelBusy() {
+      for (const slot of new Set(Array.from(pending.values(), (entry) => entry.slot))) {
+        dropWorker(slot);
+        rejectSlot(slot, new RenderCancelledError());
+      }
+    },
     dispose() {
       for (let slot = 0; slot < size; slot++) {
         dropWorker(slot);
-        rejectSlot(slot, "Elevation renderer disposed");
+        rejectSlot(slot, new Error("Elevation renderer disposed"));
       }
     },
   };
@@ -242,6 +273,10 @@ export function createElevationRenderer(
 
   return {
     render: (req, onTile) => pool.render(req, onTile),
+    cancel() {
+      pool.cancel();
+      host.cancelBusy();
+    },
     dispose() {
       pool.dispose();
       host.dispose();

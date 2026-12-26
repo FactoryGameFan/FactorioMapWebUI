@@ -4161,10 +4161,12 @@ window's cliff pixels went from 419 to 431 and its `all` pixels from 839 to 847.
 
 ### Fast and High (#589)
 
-The app's preview has one global setting beside it, **Accuracy: Fast / High**,
-Fast by default, kept in `src/store/ui.ts` under `fmw.accuracy` and saved at
-once like the Debug flag. It crosses the boundary as the prefix's `accuracy`
-word, so every request carries it. The panel shows the dropdown, and
+The app's preview has one global setting beside it, **Accuracy**, kept in
+`src/store/ui.ts` under `fmw.accuracy` and saved at once like the Debug flag.
+It has three choices: **Fast, then High** (the default since 2026-12-26), **Fast
+only** and **High only**. The first is the panel's own doing (see "Fast, then
+High" below). The engine knows two accuracies, `fast` and `high`, and every
+request carries one of them in the prefix's `accuracy` word. The panel shows the dropdown, and
 re-renders when it changes, only for the planet and view pairs that read it
 (`ACCURACY_VIEWS` in `src/model/planetCapabilities.ts`, the one list the
 dropdown, the note and the watcher share). The stored preference is kept when
@@ -4236,6 +4238,60 @@ The note under the preview says why a real map can still differ: entities
 match the map as the game first generates it, and exploring in a different
 order can change some of them (#589's measurements). It shows on the same
 pairs as the dropdown, not on terrain or elevation.
+
+#### Fast, then High (2026-12-26)
+
+The default setting draws the same request twice: Fast, then High. The panel
+(`generate` in `src/components/ElevationPreviewPanel.vue`) builds the request
+once and changes only `accuracy` for the second pass. A view that does not read
+the setting is drawn once.
+
+- **The Fast picture stays whole until High is complete**, then every High tile
+  is painted in one go. There is one tile per worker on most machines, so the
+  tiles finish together anyway, and a pass that is cancelled or fails leaves a
+  picture of one accuracy.
+- **Anything that changes the map or the view cancels the High pass**
+  (`requestKey`). Generate, Re-roll and a jump start a new Fast picture. A
+  slider, view, seed or preset change starts nothing, so the Fast picture stays
+  until the next Generate. The key holds every planet's controls, so another
+  planet's slider cancels it too.
+- **A cancel replaces the busy workers** (`cancelBusy` in
+  `useElevationPreview.ts`), because a worker cannot be interrupted. It helps
+  less than it could: with the module mid-tile, the next Fast picture still
+  shares the CPU with the old tiles for a while. The likely cause is Chrome
+  letting a terminated worker run for up to two seconds before it kills it.
+
+Vulcanus `all`, headless Chrome with no DevTools attached, hammond. A click on
+Generate 0.3 s into the High pass, and how long until the new Fast picture is
+done. Medians of 5 interleaved runs on 15 workers and 3 runs on 3 workers (4
+cores). A Fast picture normally takes 1.01 s and 4.03 s.
+
+| workers | High tiles | finished picture | click, workers kept | click, workers replaced |
+| ---: | ---: | ---: | ---: | ---: |
+| 15 | 15 (shipped) | 3.17 s | 2.89 s | 2.13 s |
+| 15 | 30 | 3.69 s | 2.05 s | 1.91 s |
+| 15 | 45 | 4.29 s | 1.81 s | 1.76 s |
+| 15 | 60 | 4.64 s | 1.62 s | 1.61 s |
+| 3 | 3 | 13.88 s | 13.13 s | 4.77 s |
+| 3 | 6 (shipped) | 10.93 s | 6.97 s | 4.96 s |
+
+Smaller High tiles shorten the wait too, but they make every finished picture
+later (0.5 s for twice as many), so the shipped plan is unchanged.
+
+Time to each picture on 15 workers, same method, medians of 3. The finished
+picture equals "High only" at all 1,048,576 pixels on every planet:
+
+| planet | Fast | finished | High only |
+| --- | ---: | ---: | ---: |
+| Nauvis | 0.52 s | 1.47 s | 0.94 s |
+| Vulcanus | 1.03 s | 3.21 s | 2.17 s |
+| Gleba | 0.51 s | 1.49 s | 0.99 s |
+| Fulgora | 0.43 s | 1.28 s | 0.84 s |
+| Aquilo | 0.18 s | 0.51 s | 0.34 s |
+
+The Map Tools finders have their own workers, so the High pass cannot break
+them, but the two share the CPU. A tower search started the moment a Gleba High
+pass began took 1.9 s against 1.3 s alone.
 
 ### The cutover, and why an early render is not a bug
 

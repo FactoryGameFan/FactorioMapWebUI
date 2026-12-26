@@ -1,7 +1,6 @@
 import { defineStore } from "pinia";
-import { ACCURACY_STORAGE_KEY, resolveAccuracy } from "../model/accuracy";
+import { ACCURACY_STORAGE_KEY, resolveAccuracy, type AccuracySetting } from "../model/accuracy";
 import { DEV_MODE_STORAGE_KEY, resolveDevMode } from "../model/devMode";
-import type { Accuracy } from "../noise/wasm/request";
 
 function readStored(key: string): string | null {
   try {
@@ -31,7 +30,7 @@ function writeStored(key: string, value: string): void {
 export const useUiStore = defineStore("ui", {
   state: () => ({
     devMode: resolveDevMode(window.location.search, readStored(DEV_MODE_STORAGE_KEY)),
-    /** The preview's Fast / High setting, for every planet and view. */
+    /** The preview's accuracy setting, for every planet and view. */
     accuracy: resolveAccuracy(readStored(ACCURACY_STORAGE_KEY)),
   }),
   actions: {
@@ -39,7 +38,7 @@ export const useUiStore = defineStore("ui", {
       this.devMode = value;
       writeStored(DEV_MODE_STORAGE_KEY, value ? "1" : "0");
     },
-    setAccuracy(value: Accuracy) {
+    setAccuracy(value: AccuracySetting) {
       this.accuracy = value;
       writeStored(ACCURACY_STORAGE_KEY, value);
     },

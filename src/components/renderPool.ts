@@ -22,6 +22,17 @@ export interface TilePaint {
   readonly buffer: ArrayBuffer;
 }
 
+/**
+ * What `execute` rejects with when its tile was given up on purpose. The pool
+ * reads it as "superseded", not as a failed render.
+ */
+export class RenderCancelledError extends Error {
+  constructor() {
+    super("Elevation render cancelled");
+    this.name = "RenderCancelledError";
+  }
+}
+
 export interface RenderPoolOptions {
   /** Maximum tiles in flight at once. */
   readonly size: number;
@@ -41,6 +52,8 @@ export interface RenderPool {
    * superseded this one. Rejects if any tile fails.
    */
   render(req: Omit<ElevationRenderRequest, "id">, onTile: (t: TilePaint) => void): Promise<boolean>;
+  /** Supersede the render in flight without starting another. */
+  cancel(): void;
   dispose(): void;
 }
 
@@ -111,12 +124,18 @@ export function createRenderPool(opts: RenderPoolOptions): RenderPool {
       await Promise.all(
         Array.from({ length: Math.min(opts.size, queue.length) }, (_, i) =>
           runSlot(i).catch((e: unknown) => {
+            // The tile was never painted, so the count below settles it as false.
+            if (e instanceof RenderCancelledError) return;
             aborted = true;
             throw e;
           }),
         ),
       );
       return painted === queue.length;
+    },
+
+    cancel() {
+      generation++;
     },
 
     dispose() {

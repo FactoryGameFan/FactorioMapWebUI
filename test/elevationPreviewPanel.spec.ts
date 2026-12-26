@@ -6,6 +6,7 @@ import { usePresetsStore } from "../src/store/presets";
 import { useUiStore } from "../src/store/ui";
 import { writeMapType } from "../src/model/mapType";
 import type { ElevationRenderer } from "../src/components/useElevationPreview";
+import type { AccuracySetting } from "../src/model/accuracy";
 import type { Planet } from "../src/model/planets";
 import { surfaceSeedForPlanet } from "../src/model/planetSurfaceSeed";
 import { elevationCtxFromPreset } from "../src/model/elevationPreviewCtx";
@@ -25,7 +26,7 @@ function stubCanvas() {
 function setup(
   mapTypeId: string,
   renderer: ElevationRenderer,
-  opts: { dev?: boolean; planet?: Planet } = {},
+  opts: { dev?: boolean; planet?: Planet; accuracy?: AccuracySetting | "unset" } = {},
 ) {
   localStorage.clear();
   history.replaceState(null, "", "/");
@@ -33,6 +34,9 @@ function setup(
   // Dev mode is set explicitly (not left to whatever persisted) so tests cannot
   // leak the flag into each other through localStorage.
   useUiStore().setDevMode(opts.dev ?? true);
+  // One pass unless a test asks for two: most of this file is about one render's
+  // request. "unset" stores nothing, which is what a new visitor has.
+  if (opts.accuracy !== "unset") useUiStore().setAccuracy(opts.accuracy ?? "fast");
   const store = usePresetsStore();
   store.createFromBuiltin("Default", "t");
   store.activePreset!.seed = 123456;
@@ -49,6 +53,7 @@ function okRenderer(tileOrder: number[][] = TILES): ElevationRenderer {
       }
       return true;
     }),
+    cancel: vi.fn(),
     dispose: vi.fn(),
   };
 }
@@ -129,6 +134,7 @@ describe("ElevationPreviewPanel", () => {
     stubCanvas();
     const renderer: ElevationRenderer = {
       render: vi.fn(async () => false),
+      cancel: vi.fn(),
       dispose: vi.fn(),
     };
     const w = setup("nauvis", renderer);
@@ -397,6 +403,7 @@ describe("ElevationPreviewPanel", () => {
       render: vi.fn(async () => {
         throw new Error("engine.wasm speaks ABI v3, this bundle writes v4");
       }),
+      cancel: vi.fn(),
       dispose: vi.fn(),
     };
     const w = setup("lakes", renderer);
@@ -416,6 +423,7 @@ describe("ElevationPreviewPanel", () => {
       render: vi.fn(async () => {
         throw "not an Error";
       }),
+      cancel: vi.fn(),
       dispose: vi.fn(),
     };
     const w = setup("lakes", renderer);
@@ -510,6 +518,7 @@ describe("ElevationPreviewPanel", () => {
       render: vi.fn(async () => {
         throw new Error("boom");
       }),
+      cancel: vi.fn(),
       dispose: vi.fn(),
     };
     const w = setup("nauvis", renderer);
@@ -1056,6 +1065,7 @@ describe("ElevationPreviewPanel", () => {
           onTile({ dx: 0, dy: 0, width: 512, height: 512, buffer: new ArrayBuffer(512 * 512 * 4) });
           return true;
         }),
+        cancel: vi.fn(),
         dispose: vi.fn(),
       };
       const w = setup("nauvis", renderer);
@@ -1137,23 +1147,26 @@ describe("ElevationPreviewPanel", () => {
     });
   });
 
-  describe("the Fast / High accuracy setting", () => {
+  describe("the accuracy setting", () => {
     const NOTE =
       "Entities match this map as the game first generates it. " +
       "Exploring in a different order can change some of them.";
     const calls = (r: ElevationRenderer) => (r.render as ReturnType<typeof vi.fn>).mock.calls;
 
-    it("offers Fast and High beside the preview, Fast by default, with dev mode off", () => {
-      const w = setup("nauvis", okRenderer(), { dev: false });
+    it("offers three settings beside the preview, Fast then High by default, with dev mode off", () => {
+      const w = setup("nauvis", okRenderer(), { dev: false, accuracy: "unset" });
       const select = w.find('[data-test="accuracy-select"]');
       expect(select.exists()).toBe(true);
       expect(
         select.findAll("option").map((o) => [(o.element as HTMLOptionElement).value, o.text()]),
       ).toEqual([
-        ["fast", "Fast"],
-        ["high", "High"],
+        ["fast-then-high", "Fast, then High"],
+        ["fast", "Fast only"],
+        ["high", "High only"],
       ]);
-      expect((select.element as HTMLSelectElement).value).toBe("fast");
+      expect((select.element as HTMLSelectElement).value).toBe("fast-then-high");
+      // Showing the default must not store it as if it had been picked.
+      expect(localStorage.getItem("fmw.accuracy")).toBeNull();
       expect(w.find(".accuracy").text()).toContain("Accuracy");
     });
 
@@ -1283,6 +1296,7 @@ describe("ElevationPreviewPanel", () => {
             return new Promise<boolean>((r) => (release = r));
           })
           .mockImplementation(okRenderer().render),
+        cancel: vi.fn(),
         dispose: vi.fn(),
       };
       const w = setup("nauvis", renderer, { planet: "aquilo" });
@@ -1308,6 +1322,7 @@ describe("ElevationPreviewPanel", () => {
           // The first render emits no tile and waits: there is no picture yet.
           .mockImplementationOnce(() => new Promise<boolean>((r) => (release = r)))
           .mockImplementation(okRenderer().render),
+        cancel: vi.fn(),
         dispose: vi.fn(),
       };
       const w = setup("nauvis", renderer, { planet: "gleba" });
@@ -1353,6 +1368,308 @@ describe("ElevationPreviewPanel", () => {
       await w.find('[data-test="generate"]').trigger("click");
       await flushPromises();
       expect(w.find('[data-test="entity-note"]').exists()).toBe(false);
+    });
+  });
+
+  describe("Fast, then High", () => {
+    type Tile = Parameters<Parameters<ElevationRenderer["render"]>[1]>[0];
+    interface Pass {
+      req: Parameters<ElevationRenderer["render"]>[0];
+      /** Deliver one 512-pixel tile. */
+      tile(i: number): void;
+      finish(completed?: boolean): Promise<void>;
+      fail(message: string): Promise<void>;
+    }
+
+    /** A renderer whose passes the test drives by hand, one entry per render() call. */
+    function manualRenderer() {
+      const passes: Pass[] = [];
+      const cancel = vi.fn();
+      const renderer: ElevationRenderer = {
+        render: (req, onTile) =>
+          new Promise<boolean>((resolve, reject) => {
+            passes.push({
+              req,
+              tile(i) {
+                const [dx, dy] = TILES[i];
+                const tile: Tile = {
+                  dx,
+                  dy,
+                  width: 512,
+                  height: 512,
+                  buffer: new ArrayBuffer(512 * 512 * 4),
+                };
+                onTile(tile);
+              },
+              async finish(completed = true) {
+                resolve(completed);
+                await flushPromises();
+              },
+              async fail(message) {
+                reject(new Error(message));
+                await flushPromises();
+              },
+            });
+          }),
+        cancel,
+        dispose: vi.fn(),
+      };
+      return { renderer, passes, cancel };
+    }
+
+    /** Generate, with the Fast pass finished and the High pass running. */
+    async function improvingPanel(opts: { planet?: Planet; seed?: null } = {}) {
+      const putImageData = stubCanvas();
+      const m = manualRenderer();
+      const w = setup("nauvis", m.renderer, {
+        planet: opts.planet ?? "vulcanus",
+        accuracy: "unset",
+      });
+      if (opts.seed === null) usePresetsStore().activePreset!.seed = null;
+      await w.find('[data-test="generate"]').trigger("click");
+      TILES.forEach((_, i) => m.passes[0].tile(i));
+      await m.passes[0].finish();
+      expect(m.passes).toHaveLength(2);
+      m.cancel.mockClear();
+      putImageData.mockClear();
+      return { w, putImageData, ...m };
+    }
+
+    const shown = (w: ReturnType<typeof setup>, t: string) => w.find(`[data-test="${t}"]`).exists();
+    const improveError = (w: ReturnType<typeof setup>) =>
+      w.find('[data-test="improve-error"]').text();
+
+    /** Deliver the whole of an old High pass, as a worker that was too late would. */
+    async function deliverLate(pass: Pass) {
+      TILES.forEach((_, i) => pass.tile(i));
+      await pass.finish();
+    }
+
+    it("draws Fast, then High, from the same request", async () => {
+      const { w, passes, putImageData } = await improvingPanel();
+      expect(passes.map((p) => p.req.accuracy)).toEqual(["fast", "high"]);
+      expect(passes[1].req).toEqual({ ...passes[0].req, accuracy: "high" });
+      expect(shown(w, "preview-improving")).toBe(true);
+      expect(w.find('[data-test="preview-elapsed"]').text()).toMatch(/^Fast \d[\d,]* ms$/);
+
+      await deliverLate(passes[1]);
+      expect(putImageData).toHaveBeenCalledTimes(4);
+      expect(passes).toHaveLength(2);
+      expect(shown(w, "preview-improving")).toBe(false);
+      expect(w.find('[data-test="preview-elapsed"]').text()).toMatch(
+        /^Fast \d[\d,]* ms, High \d[\d,]* ms$/,
+      );
+    });
+
+    it("does not roll a second seed for the High pass of a random-seed preset", async () => {
+      const { passes } = await improvingPanel({ seed: null });
+      expect(passes[1].req.seed0).toBe(passes[0].req.seed0);
+    });
+
+    it("keeps the Fast picture whole until every High tile is in", async () => {
+      const { w, passes, putImageData } = await improvingPanel();
+      const clearRect = vi.mocked(
+        (w.find("canvas").element as HTMLCanvasElement).getContext("2d")!.clearRect,
+      );
+      clearRect.mockClear();
+      [0, 1, 2].forEach((i) => passes[1].tile(i));
+      await flushPromises();
+      expect(putImageData).not.toHaveBeenCalled();
+      expect(canvasHidden(w)).toBe(false);
+      passes[1].tile(3);
+      await passes[1].finish();
+      expect(putImageData).toHaveBeenCalledTimes(4);
+      expect(clearRect).not.toHaveBeenCalled();
+    });
+
+    it("leaves the panel usable during the High pass, but not during the Fast one", async () => {
+      stubCanvas();
+      const { renderer, passes } = manualRenderer();
+      const w = setup("nauvis", renderer, { accuracy: "unset" });
+      const generate = w.find('[data-test="generate"]');
+      await generate.trigger("click");
+      expect(generate.attributes("disabled")).toBeDefined();
+      expect(shown(w, "preview-improving")).toBe(false);
+      await passes[0].finish();
+      expect(generate.attributes("disabled")).toBeUndefined();
+      expect(generate.text()).toBe("Generate");
+    });
+
+    it.each(["generate", "reroll"])("a click on %s replaces the High pass", async (button) => {
+      const { w, passes, cancel, putImageData } = await improvingPanel({ seed: null });
+      await w.find(`[data-test="${button}"]`).trigger("click");
+      expect(cancel).toHaveBeenCalled();
+      expect(passes).toHaveLength(3);
+      expect(passes[2].req.accuracy).toBe("fast");
+      expect(passes[2].req.seed0 === passes[0].req.seed0).toBe(button === "generate");
+      await deliverLate(passes[1]);
+      expect(putImageData).not.toHaveBeenCalled();
+      // The old pass ending does not end the new one.
+      expect(w.find('[data-test="generate"]').text()).toBe("Rendering...");
+    });
+
+    it("a jump on the same planet replaces the High pass", async () => {
+      const { w, passes, cancel, putImageData } = await improvingPanel();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (w as any).setProps({ centerX: 100, centerY: 200 });
+      expect(cancel).toHaveBeenCalled();
+      expect(passes).toHaveLength(3);
+      expect(passes[2].req).toMatchObject({ accuracy: "fast", originX: 100 - 512 });
+      await deliverLate(passes[1]);
+      expect(putImageData).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["before the first tile", 0],
+      ["after a tile", 1],
+    ])("a jump during the Fast pass, %s, replaces it", async (_name, tiles) => {
+      const putImageData = stubCanvas();
+      const { renderer, passes, cancel } = manualRenderer();
+      const w = setup("nauvis", renderer, { accuracy: "unset" });
+      await w.find('[data-test="generate"]').trigger("click");
+      if (tiles) passes[0].tile(0);
+      cancel.mockClear();
+      putImageData.mockClear();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (w as any).setProps({ centerX: 100, centerY: 200 });
+      expect(cancel).toHaveBeenCalled();
+      await deliverLate(passes[0]);
+      expect(putImageData).not.toHaveBeenCalled();
+      await passes[1].finish();
+      expect(passes.slice(1).map((p) => [p.req.originX, p.req.accuracy])).toEqual([
+        [100 - 512, "fast"],
+        [100 - 512, "high"],
+      ]);
+    });
+
+    it("a jump to another planet replaces the High pass, and gets its own", async () => {
+      const { w, passes } = await improvingPanel();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (w as any).setProps({ planet: "fulgora", centerX: 100, centerY: 200 });
+      await passes[2].finish();
+      expect(passes.slice(2).map((p) => [p.req.planet, p.req.accuracy])).toEqual([
+        ["fulgora", "fast"],
+        ["fulgora", "high"],
+      ]);
+    });
+
+    it.each<[string, (w: ReturnType<typeof setup>) => unknown]>([
+      ["planet", (w) => setPlanet(w, "gleba")],
+      ["view", (w) => w.find('[data-test="view-terrain"]').trigger("click")],
+      ["seed", () => (usePresetsStore().activePreset!.seed = 7)],
+      [
+        "slider",
+        () =>
+          (usePresetsStore().activePreset!.autoplaceControls.vulcanus_volcanism = {
+            frequency: 2,
+            size: 3,
+            richness: 1,
+          }),
+      ],
+      ["preset", () => usePresetsStore().createFromBuiltin("Island", "i")],
+    ])("a change of %s cancels the High pass and starts nothing", async (_name, change) => {
+      const { w, passes, cancel, putImageData } = await improvingPanel();
+      await change(w);
+      await flushPromises();
+      expect(cancel).toHaveBeenCalled();
+      expect(shown(w, "preview-improving")).toBe(false);
+      await deliverLate(passes[1]);
+      expect(putImageData).not.toHaveBeenCalled();
+      expect(passes).toHaveLength(2);
+    });
+
+    it("skips the High pass when a slider moved during the Fast one", async () => {
+      stubCanvas();
+      const { renderer, passes } = manualRenderer();
+      const w = setup("nauvis", renderer, { accuracy: "unset" });
+      await w.find('[data-test="generate"]').trigger("click");
+      usePresetsStore().activePreset!.autoplaceControls.trees = {
+        frequency: 2,
+        size: 2,
+        richness: 1,
+      };
+      await passes[0].finish();
+      expect(passes).toHaveLength(1);
+      expect(shown(w, "preview-improving")).toBe(false);
+    });
+
+    it("picking Fast only stops the High pass and keeps the picture", async () => {
+      const { w, passes, cancel, putImageData } = await improvingPanel();
+      await w.find('[data-test="accuracy-select"]').setValue("fast");
+      expect(cancel).toHaveBeenCalled();
+      expect(shown(w, "preview-improving")).toBe(false);
+      await deliverLate(passes[1]);
+      expect(putImageData).not.toHaveBeenCalled();
+      expect(passes).toHaveLength(2);
+      expect(canvasHidden(w)).toBe(false);
+    });
+
+    it("picking High only during the High pass starts a High render", async () => {
+      const { w, passes, putImageData } = await improvingPanel();
+      await w.find('[data-test="accuracy-select"]').setValue("high");
+      expect(passes).toHaveLength(3);
+      expect(passes[2].req.accuracy).toBe("high");
+      await deliverLate(passes[1]);
+      expect(putImageData).not.toHaveBeenCalled();
+      await passes[2].finish();
+      expect(passes).toHaveLength(3);
+    });
+
+    it("keeps the finished High picture when the setting changes to High only", async () => {
+      const { w, passes } = await improvingPanel();
+      await deliverLate(passes[1]);
+      await w.find('[data-test="accuracy-select"]').setValue("high");
+      expect(passes).toHaveLength(2);
+      // Fast only is a different picture, so that one is drawn.
+      await w.find('[data-test="accuracy-select"]').setValue("fast");
+      expect(passes).toHaveLength(3);
+    });
+
+    it("keeps the Fast picture and says so when the High pass fails", async () => {
+      const { w, passes, putImageData } = await improvingPanel();
+      expect(improveError(w)).toBe("");
+      passes[1].tile(0);
+      await passes[1].fail("out of memory");
+      expect(putImageData).not.toHaveBeenCalled();
+      expect(canvasHidden(w)).toBe(false);
+      expect(shown(w, "preview-error")).toBe(false);
+      expect(shown(w, "preview-improving")).toBe(false);
+      expect(improveError(w)).toContain("out of memory");
+      expect(w.find('[data-test="preview-elapsed"]').text()).toMatch(/^Fast/);
+
+      await w.find('[data-test="generate"]').trigger("click");
+      expect(improveError(w)).toBe("");
+    });
+
+    it("does not start the High pass when the Fast one fails", async () => {
+      stubCanvas();
+      const { renderer, passes } = manualRenderer();
+      const w = setup("nauvis", renderer, { accuracy: "unset" });
+      await w.find('[data-test="generate"]').trigger("click");
+      await passes[0].fail("boom");
+      expect(passes).toHaveLength(1);
+      expect(w.find('[data-test="preview-error"]').text()).toBe("boom");
+    });
+
+    it("draws a view that does not read the setting once", async () => {
+      stubCanvas();
+      const { renderer, passes } = manualRenderer();
+      const w = setup("nauvis", renderer, { accuracy: "unset" });
+      await w.find('[data-test="view-terrain"]').trigger("click");
+      await w.find('[data-test="generate"]').trigger("click");
+      await passes[0].finish();
+      expect(passes).toHaveLength(1);
+      expect(passes[0].req).toMatchObject({ view: "terrain", accuracy: "fast" });
+      expect(w.find('[data-test="preview-elapsed"]').text()).toMatch(/^\d[\d,]* ms$/);
+    });
+
+    it.each(["fast", "high"] as const)("draws once when %s is stored", async (accuracy) => {
+      stubCanvas();
+      const { renderer, passes } = manualRenderer();
+      const w = setup("nauvis", renderer, { accuracy });
+      await w.find('[data-test="generate"]').trigger("click");
+      await passes[0].finish();
+      expect(passes.map((p) => p.req.accuracy)).toEqual([accuracy]);
     });
   });
 });
