@@ -120,6 +120,68 @@ describe("createElevationRenderer", () => {
     expect(await second).toBe(true);
   });
 
+  it("cancel settles the render, drops late tiles and replaces only the busy workers", async () => {
+    const { workers, renderer } = setup(2, 2); // 4 tiles on 2 workers
+    const painted: number[] = [];
+    const done = renderer.render(REQ, (t) => painted.push(t.dx));
+    await Promise.resolve();
+    const late = workers[1].posted.splice(0)[0];
+    const lateHandler = workers[1].onmessage!;
+    // Worker 0 takes and finishes every remaining tile, so it is idle.
+    for (let i = 0; i < 3; i++) {
+      drain(workers[0]);
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    expect(painted).toHaveLength(3);
+
+    renderer.cancel();
+    expect(await done).toBe(false);
+    expect(workers[0].terminate).not.toHaveBeenCalled();
+    expect(workers[1].terminate).toHaveBeenCalledOnce();
+    // A reply that was already on its way is ignored.
+    lateHandler({ data: { id: late.id, buffer: new ArrayBuffer(16) } } as MessageEvent);
+    await Promise.resolve();
+    expect(painted).toHaveLength(3);
+
+    const next = renderer.render(REQ, () => {});
+    await Promise.resolve();
+    expect(workers).toHaveLength(3); // the idle one kept, the busy one replaced
+    expect(workers[0].posted).toHaveLength(1);
+    expect(workers[2].posted).toHaveLength(1);
+    expect(workers[1].posted).toHaveLength(0);
+    for (let i = 0; i < 4; i++) {
+      drain(workers[0]);
+      drain(workers[2]);
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    expect(await next).toBe(true);
+  });
+
+  it("cancel stops a slot whose tile has just arrived, before it paints or takes another", async () => {
+    const { workers, renderer } = setup(1, 2); // 4 tiles on 1 worker
+    const painted: number[] = [];
+    const done = renderer.render(REQ, (t) => painted.push(t.dx));
+    await Promise.resolve();
+    drain(workers[0]); // settled, but the pool has not seen it yet
+    renderer.cancel();
+    expect(await done).toBe(false);
+    expect(painted).toHaveLength(0);
+    expect(workers[0].posted).toHaveLength(0);
+  });
+
+  it("cancel does nothing when no render is running", async () => {
+    const { workers, renderer } = setup(1, 4);
+    renderer.cancel();
+    const done = renderer.render(REQ, () => {});
+    await Promise.resolve();
+    drain(workers[0]);
+    expect(await done).toBe(true);
+    renderer.cancel();
+    expect(workers[0].terminate).not.toHaveBeenCalled();
+  });
+
   it("rejects the render when a worker errors", async () => {
     const { workers, renderer } = setup(1, 4);
     const done = renderer.render(REQ, () => {});

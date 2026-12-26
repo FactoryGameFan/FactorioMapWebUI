@@ -1,7 +1,12 @@
 <!-- src/components/ElevationPreviewPanel.vue -->
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { ACCURACY_OPTIONS } from "../model/accuracy";
+import {
+  ACCURACY_OPTIONS,
+  finalAccuracy,
+  firstPassAccuracy,
+  type AccuracySetting,
+} from "../model/accuracy";
 import { elevationCtxFromPreset } from "../model/elevationPreviewCtx";
 import {
   PLANET_CAPABILITIES,
@@ -10,6 +15,7 @@ import {
 } from "../model/planetCapabilities";
 import { PLANET_LABELS, PLANETS, type Planet } from "../model/planets";
 import { previewMapKey, type PreviewOverlay } from "../model/previewOverlay";
+import type { ElevationRenderRequest } from "../noise/preview/elevationRenderRequest";
 import { NAUVIS_MAX_STARTING_POINTS, type Accuracy } from "../noise/wasm/request";
 import { surfaceSeedForPlanet } from "../model/planetSurfaceSeed";
 import { usePresetsStore } from "../store/presets";
@@ -17,6 +23,7 @@ import { useUiStore } from "../store/ui";
 import FButton from "../ui/FButton.vue";
 import FCheckbox from "../ui/FCheckbox.vue";
 import FDropdown from "../ui/FDropdown.vue";
+import type { TilePaint } from "./renderPool";
 import { useElevationPreview, type ElevationRenderer } from "./useElevationPreview";
 
 // Fixed view matched to the server --generate-map-preview: 1024 tiles across at
@@ -65,7 +72,7 @@ const loading = ref(false);
 const error = ref<string | null>(null);
 const seed = ref<number | null>(null);
 const hasRendered = ref(false);
-/** Wall-clock ms of the last completed render, or null before/behind a failure. */
+/** Wall-clock ms of the last completed first pass, or null before/behind a failure. */
 const elapsedMs = ref<number | null>(null);
 /** The top-left world tile of the picture on screen, set when a render starts painting. */
 const drawnOrigin = ref<{ x: number; y: number; planet: Planet; map: string } | null>(null);
@@ -173,17 +180,61 @@ const showEntityNote = computed(
   () => supported.value && hasRendered.value && !error.value && readsAccuracy.value,
 );
 
-// Each generate() takes the next number. Results from an older number (a render
-// that was still in flight when the planet changed) are ignored, so they cannot
-// paint over, or reveal, the new planet's box. The real renderer already
-// supersedes an older render when a newer one starts, but a planet change starts
-// none (renders only happen when asked), so the panel has to drop it itself.
+// Everything that decides which map the picture shows, as one string. The
+// second (High) pass is only worth finishing while this still matches the
+// request it was started for. Over-wide like `previewMapKey`: it holds every
+// planet's controls, so moving another planet's slider cancels it too.
+const requestKey = computed(() =>
+  JSON.stringify([
+    planet.value,
+    effectiveView.value,
+    store.activePreset?.seed ?? store.rolledSeed,
+    props.centerX,
+    props.centerY,
+    preview.value,
+  ]),
+);
+
+/** True while the High pass runs behind a finished Fast picture. */
+const improving = ref(false);
+/** Why the High pass failed. The Fast picture stays, so this is not `error`. */
+const improveError = ref<string | null>(null);
+/** ms from the start of the render to the High picture, when there were two passes. */
+const improvedMs = ref<number | null>(null);
+/** True when the picture on screen was asked for as two passes. */
+const twoPasses = ref(false);
+/** The dev-mode readout: one bare time for a single pass, a named time per pass for two. */
+const elapsedText = computed(() => {
+  const ms = (n: number) => `${n.toLocaleString("en-US")} ms`;
+  if (elapsedMs.value === null) return "";
+  if (!twoPasses.value) return ms(elapsedMs.value);
+  const fast = `Fast ${ms(elapsedMs.value)}`;
+  return improvedMs.value === null ? fast : `${fast}, High ${ms(improvedMs.value)}`;
+});
+/** The finished picture on screen: what it was asked for, and its accuracy. */
+let drawn: { key: string; accuracy: Accuracy } | null = null;
+
+// Each generate() takes the next number, and so does every cancel. Results from
+// an older number are ignored, so they cannot paint over, or reveal, a newer
+// picture or another planet's box.
 let generation = 0;
+
+/** Drop whatever is running, and free its workers. The picture is left alone. */
+function cancelRender() {
+  generation++;
+  renderer.cancel();
+  loading.value = false;
+  improving.value = false;
+  improveError.value = null;
+}
 
 async function generate(reroll = false) {
   const preset = store.activePreset;
   const info = preview.value;
+  // `loading` covers the first pass only. During the High pass the panel is
+  // free, and a new render replaces that pass.
   if (!preset || !info || !supported.value || loading.value) return;
+  cancelRender();
 
   // The preset's seed is the MAP seed; a non-Nauvis planet's surface is
   // generated at `mapSeed + map_seed_offset` (see model/planetSurfaceSeed).
@@ -201,15 +252,66 @@ async function generate(reroll = false) {
     // Only Gleba draws an overlay today, so its controls name the map.
     map: previewMapKey(seed0, info.glebaControls),
   };
+  const key = requestKey.value;
+  const accuracy = firstPassAccuracy(ui.accuracy);
+  const improve = readsAccuracy.value && finalAccuracy(ui.accuracy) !== accuracy;
+
+  // Built once and sent for both passes, so the two always show the same map.
+  // `info` holds plain copies of the preset's values, never the live preset.
+  const request: Omit<ElevationRenderRequest, "id"> = {
+    seed0,
+    planet: planet.value,
+    mapType: info.mapType,
+    nauvisOverrides: info.nauvisOverrides,
+    view: effectiveView.value,
+    width: PREVIEW_PX,
+    height: PREVIEW_PX,
+    // Whole tiles, because the engine takes the game's chunk-grid noise
+    // path only on whole-tile coordinates (`terrain_at` in
+    // crates/fmw-wasm/src/render.rs); a fractional center sends every
+    // pixel down the point path instead.
+    originX: origin.x,
+    originY: origin.y,
+    tilesPerPixel: TILES_PER_PIXEL,
+    accuracy,
+    waterLevel: info.ctx.waterLevel,
+    segmentationMultiplier: info.ctx.segmentationMultiplier,
+    startingPositions: info.ctx.startingPositions,
+    moistureFrequency: info.ctx.moistureFrequency,
+    moistureBias: info.ctx.moistureBias,
+    temperatureFrequency: info.ctx.temperatureFrequency,
+    temperatureBias: info.ctx.temperatureBias,
+    auxFrequency: info.ctx.auxFrequency,
+    auxBias: info.ctx.auxBias,
+    startingAreaMoistureSize: info.ctx.startingAreaMoistureSize,
+    startingAreaMoistureFrequency: info.ctx.startingAreaMoistureFrequency,
+    startingAreaRadius: info.ctx.startingAreaRadius,
+    resourceControls: info.resourceControls,
+    vulcanusResourceControls: info.vulcanusResourceControls,
+    aquiloResourceControls: info.aquiloResourceControls,
+    glebaControls: info.glebaControls,
+    enemyControls: info.enemyControls,
+    cliffControls: info.cliffControls,
+    cliffSettings: info.cliffSettings,
+    treeControls: info.treeControls,
+    rockControls: info.rockControls,
+    fulgoraIslandControls: info.fulgoraIslandControls,
+    fulgoraScrapControls: info.fulgoraScrapControls,
+    fulgoraCliffControls: info.fulgoraCliffControls,
+    vulcanusVolcanismControls: info.vulcanusVolcanismControls,
+  };
 
   loading.value = true;
   error.value = null;
   elapsedMs.value = null;
+  improvedMs.value = null;
+  twoPasses.value = improve;
+  drawn = null;
   const startedAt = performance.now();
   const mine = ++generation;
+  const el = canvas.value;
+  const g = el?.getContext("2d");
   try {
-    const el = canvas.value;
-    const g = el?.getContext("2d");
     if (!el || !g) return;
     // Size and clear up front: tiles arrive one at a time and paint straight
     // into this canvas, so it has to be the right size before the first lands.
@@ -217,67 +319,19 @@ async function generate(reroll = false) {
     el.height = PREVIEW_PX;
     g.clearRect(0, 0, PREVIEW_PX, PREVIEW_PX);
 
-    const completed = await renderer.render(
-      {
-        seed0,
-        planet: planet.value,
-        mapType: info.mapType,
-        nauvisOverrides: info.nauvisOverrides,
-        view: effectiveView.value,
-        width: PREVIEW_PX,
-        height: PREVIEW_PX,
-        // Whole tiles, because the engine takes the game's chunk-grid noise
-        // path only on whole-tile coordinates (`terrain_at` in
-        // crates/fmw-wasm/src/render.rs); a fractional center sends every
-        // pixel down the point path instead.
-        originX: origin.x,
-        originY: origin.y,
-        tilesPerPixel: TILES_PER_PIXEL,
-        accuracy: ui.accuracy,
-        waterLevel: info.ctx.waterLevel,
-        segmentationMultiplier: info.ctx.segmentationMultiplier,
-        startingPositions: info.ctx.startingPositions,
-        moistureFrequency: info.ctx.moistureFrequency,
-        moistureBias: info.ctx.moistureBias,
-        temperatureFrequency: info.ctx.temperatureFrequency,
-        temperatureBias: info.ctx.temperatureBias,
-        auxFrequency: info.ctx.auxFrequency,
-        auxBias: info.ctx.auxBias,
-        startingAreaMoistureSize: info.ctx.startingAreaMoistureSize,
-        startingAreaMoistureFrequency: info.ctx.startingAreaMoistureFrequency,
-        startingAreaRadius: info.ctx.startingAreaRadius,
-        resourceControls: info.resourceControls,
-        vulcanusResourceControls: info.vulcanusResourceControls,
-        aquiloResourceControls: info.aquiloResourceControls,
-        glebaControls: info.glebaControls,
-        enemyControls: info.enemyControls,
-        cliffControls: info.cliffControls,
-        cliffSettings: info.cliffSettings,
-        treeControls: info.treeControls,
-        rockControls: info.rockControls,
-        fulgoraIslandControls: info.fulgoraIslandControls,
-        fulgoraScrapControls: info.fulgoraScrapControls,
-        fulgoraCliffControls: info.fulgoraCliffControls,
-        vulcanusVolcanismControls: info.vulcanusVolcanismControls,
-      },
-      (tile) => {
-        if (mine !== generation) return;
-        g.putImageData(
-          new ImageData(new Uint8ClampedArray(tile.buffer), tile.width, tile.height),
-          tile.dx,
-          tile.dy,
-        );
-        // Reveal the canvas as soon as there is anything on it, so the fill-in
-        // is visible rather than hidden until the last tile.
-        hasRendered.value = true;
-        drawnOrigin.value = origin;
-      },
-    );
-    if (completed && mine === generation) {
-      // Measured across the whole round trip (dispatch, compute, transfer,
-      // blit) - that is the latency a user feels, and what tiling had to move.
-      elapsedMs.value = Math.round(performance.now() - startedAt);
-    }
+    const completed = await renderer.render(request, (tile) => {
+      if (mine !== generation) return;
+      paintTile(g, tile);
+      // Reveal the canvas as soon as there is anything on it, so the fill-in
+      // is visible rather than hidden until the last tile.
+      hasRendered.value = true;
+      drawnOrigin.value = origin;
+    });
+    if (!completed || mine !== generation) return;
+    // Measured across the whole round trip (dispatch, compute, transfer,
+    // blit) - that is the latency a user feels, and what tiling had to move.
+    elapsedMs.value = Math.round(performance.now() - startedAt);
+    drawn = { key, accuracy };
   } catch (e) {
     // The real cause, not a constant. A bare `catch` here discarded every
     // render failure's message - issue #341 - and produced the same
@@ -286,10 +340,53 @@ async function generate(reroll = false) {
     // tell apart.
     // Same idiom as `IslandFinderPanel.vue`.
     if (mine === generation) error.value = e instanceof Error ? e.message : "Preview failed.";
+    return;
   } finally {
     if (mine === generation) loading.value = false;
   }
+
+  // The settings may have moved while the first pass ran. The picture then
+  // shows the old ones until the next Generate, so it is not worth improving.
+  if (!improve || key !== requestKey.value) return;
+  improving.value = true;
+  try {
+    // Held back and painted together, so the picture is never part Fast and
+    // part High, and a pass that is cancelled or fails halfway leaves the Fast
+    // picture whole. Little is lost by waiting: there is one tile per worker,
+    // so they all finish at about the same time.
+    const tiles: TilePaint[] = [];
+    const completed = await renderer.render({ ...request, accuracy: "high" }, (tile) => {
+      tiles.push(tile);
+    });
+    if (!completed || mine !== generation) return;
+    for (const tile of tiles) paintTile(g, tile);
+    improvedMs.value = Math.round(performance.now() - startedAt);
+    drawn = { key, accuracy: "high" };
+  } catch (e) {
+    if (mine === generation) improveError.value = e instanceof Error ? e.message : "unknown error";
+  } finally {
+    if (mine === generation) improving.value = false;
+  }
 }
+
+function paintTile(g: CanvasRenderingContext2D, tile: TilePaint) {
+  g.putImageData(
+    new ImageData(new Uint8ClampedArray(tile.buffer), tile.width, tile.height),
+    tile.dx,
+    tile.dy,
+  );
+}
+
+// Any change to what would be drawn cancels the High pass: a new view, a moved
+// slider, another preset. The Fast picture stays until the next Generate, as a
+// finished picture always has. The getter reads the key only during that pass,
+// so a slider drag costs nothing extra the rest of the time.
+watch(
+  () => (improving.value ? requestKey.value : null),
+  (now, before) => {
+    if (now !== null && before !== null) cancelRender();
+  },
+);
 
 // ONE watcher for the planet and the render center, because they change
 // together on a jump to another planet (the island finder moves the preview to
@@ -317,11 +414,12 @@ watch(
     const centerChanged = x !== prevX || y !== prevY;
     const hadPicture = hasRendered.value;
     if (planetChanged) {
-      generation++;
-      loading.value = false;
+      cancelRender();
       hasRendered.value = false;
       error.value = null;
       elapsedMs.value = null;
+      improvedMs.value = null;
+      drawn = null;
       seed.value = null;
     }
     const jumped = planetChanged ? x !== undefined && y !== undefined : centerChanged;
@@ -331,24 +429,24 @@ watch(
 
 // A change of accuracy redraws the picture on screen, if there is one, at the
 // same seed. A render still in flight was asked for at the old setting, so it
-// is superseded rather than waited for: its tiles are dropped (`generation`),
-// and the real renderer stops dispatching it when the new one starts. That holds
-// before the first tile lands too, when there is no picture yet but a render is
-// running. Where the view does not read the setting nothing changes, so nothing
-// re-renders.
+// is cancelled rather than waited for. That holds before the first tile lands
+// too, when there is no picture yet but a render is running. Where the view
+// does not read the setting nothing changes, so nothing re-renders. Nor does it
+// when the finished picture is already what the new setting ends on: picking
+// "Fast only" during the High pass just stops that pass.
 watch(
   () => ui.accuracy,
-  () => {
+  (setting) => {
     if (!readsAccuracy.value) return;
     if (!hasRendered.value && !loading.value) return;
-    generation++;
-    loading.value = false;
+    cancelRender();
+    if (drawn?.key === requestKey.value && drawn.accuracy === finalAccuracy(setting)) return;
     void generate();
   },
 );
 
 function setAccuracy(value: string) {
-  ui.setAccuracy(value as Accuracy);
+  ui.setAccuracy(value as AccuracySetting);
 }
 </script>
 
@@ -367,8 +465,8 @@ function setAccuracy(value: string) {
         v-if="ui.devMode && elapsedMs !== null"
         class="seed"
         data-test="preview-elapsed"
-        title="Wall-clock time from render request to canvas blit"
-        >{{ elapsedMs.toLocaleString("en-US") }} ms</span
+        title="Time from the start of the render to each picture on screen"
+        >{{ elapsedText }}</span
       >
       <div
         v-if="ui.devMode && supported"
@@ -455,7 +553,7 @@ function setAccuracy(value: string) {
         <FDropdown
           data-test="accuracy-select"
           aria-label="Preview accuracy"
-          title="Applies to the entity views on every planet. Fast draws them in about half the time. High matches the game more closely where the preview is drawn in pieces."
+          title="Applies to the entity views on every planet. Fast draws them in about half the time. High matches the game more closely. The first choice shows the Fast map right away and replaces it with the High one when that is ready."
           :model-value="ui.accuracy"
           :options="[...ACCURACY_OPTIONS]"
           @update:model-value="setAccuracy"
@@ -512,6 +610,10 @@ function setAccuracy(value: string) {
             :height="r.h"
           />
         </svg>
+        <!-- Plain text, not a live region: nothing here needs announcing. -->
+        <span v-if="improving" class="improving" data-test="preview-improving">
+          Improving accuracy...
+        </span>
       </div>
       <p v-if="!supported" class="dim" data-test="unsupported">
         {{ unsupportedMessage }}
@@ -520,6 +622,14 @@ function setAccuracy(value: string) {
       <p v-else-if="error" class="error" role="alert" data-test="preview-error">{{ error }}</p>
       <p v-else-if="!hasRendered" class="dim">Click "Generate" to render the map.</p>
     </div>
+    <!-- Always in the page, so a screen reader announces the text when it appears. -->
+    <p v-show="supported && improveError" class="dim note" role="status" data-test="improve-error">
+      <template v-if="improveError"
+        >The High version could not be drawn, so this is the Fast one ({{
+          improveError
+        }}).</template
+      >
+    </p>
     <p v-if="showEntityNote" class="dim note" data-test="entity-note">
       Entities match this map as the game first generates it.<br />
       Exploring in a different order can change some of them.
@@ -587,6 +697,24 @@ function setAccuracy(value: string) {
   width: 100%;
   height: 100%;
   image-rendering: pixelated;
+}
+/* Over the picture's corner, so its coming and going moves nothing. The delay
+   keeps it from flashing up on a planet whose High pass is short. */
+.improving {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 2px 6px;
+  font-size: 12px;
+  color: var(--f-text);
+  background: rgb(0 0 0 / 70%);
+  pointer-events: none;
+  animation: improving-in 0.2s 0.4s both;
+}
+@keyframes improving-in {
+  from {
+    opacity: 0;
+  }
 }
 .preview-overlay {
   position: absolute;

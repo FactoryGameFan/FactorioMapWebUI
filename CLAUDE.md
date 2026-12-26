@@ -1407,10 +1407,15 @@ and `accuracy` - and persists each immediately (`fmw.devMode`, `fmw.accuracy`),
 unlike the preset store's Save-gated persistence. Dev mode reveals the preview
 panel's view toggles and the elapsed-ms render readout; it is toggled by the
 toolbar "Debug" checkbox and can be seeded from the URL with `?dev=1` (or
-forced off with `?dev=0`). Accuracy is the toolbar's "Accuracy: Fast / High"
-dropdown, Fast by default. It shows only for the planet and view pairs that
-read it (`ACCURACY_VIEWS` in `src/model/planetCapabilities.ts`, #596). It goes to the engine in
-the request prefix (ABI v3, `accuracy` at offset 56) and only the
+forced off with `?dev=0`). Accuracy is the toolbar's "Accuracy"
+dropdown: "Fast, then High" (the default), "Fast only" or "High only". The
+default draws the map twice from one request: Fast, then High in the
+background, swapped in all at once. Any change to what would be drawn cancels
+the High pass (`cancelRender` in `ElevationPreviewPanel.vue`), and `loading`
+covers the first pass only. The dropdown shows only for the planet and view
+pairs that read it (`ACCURACY_VIEWS` in `src/model/planetCapabilities.ts`,
+#596); other views render once. The engine still knows only `fast` and `high`,
+in the request prefix (ABI v3, `accuracy` at offset 56), and only the
 real-surface entity views read it; `docs/rust-wasm-port.md`, "Fast and High",
 has what Fast gives up.
 

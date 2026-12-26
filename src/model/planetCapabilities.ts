@@ -72,8 +72,8 @@ export const PLANET_CAPABILITIES: Readonly<Record<Planet, PlanetCapability>> = {
  * elevation never read it. On Nauvis every entity view reads it, `cliffs` included since
  * #16's slice 4, on every map type (#486).
  *
- * This is the ONE definition: the panel's dropdown, its note and its
- * re-render watcher all read it through `viewReadsAccuracy`, so they cannot
+ * This is the ONE definition: the panel's dropdown, its note, its
+ * second (High) pass and its re-render watcher all read it through `viewReadsAccuracy`, so they cannot
  * drift apart. Change it only alongside the engine.
  */
 export const ACCURACY_VIEWS: Readonly<Record<Planet, readonly PreviewView[]>> = {

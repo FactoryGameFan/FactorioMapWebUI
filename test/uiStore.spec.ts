@@ -47,14 +47,17 @@ describe("useUiStore devMode", () => {
 });
 
 describe("useUiStore accuracy", () => {
-  it("defaults to Fast with clean storage", () => {
-    expect(useUiStore().accuracy).toBe("fast");
+  it("defaults to Fast, then High with clean storage, and stores nothing by itself", () => {
+    const ui = useUiStore();
+    expect(ui.accuracy).toBe("fast-then-high");
+    ui.setDevMode(true);
+    expect(localStorage.getItem(ACCURACY_STORAGE_KEY)).toBeNull();
   });
 
-  it("starts at High when storage says so", () => {
-    localStorage.setItem(ACCURACY_STORAGE_KEY, "high");
+  it.each(["fast", "high", "fast-then-high"])("starts at a stored %s", (stored) => {
+    localStorage.setItem(ACCURACY_STORAGE_KEY, stored);
     setActivePinia(createPinia());
-    expect(useUiStore().accuracy).toBe("high");
+    expect(useUiStore().accuracy).toBe(stored);
   });
 
   it("persists both directions through setAccuracy, under fmw.accuracy", () => {
@@ -75,18 +78,18 @@ describe("useUiStore accuracy", () => {
     expect(useUiStore().accuracy).toBe("high");
   });
 
-  it("reads anything but a stored high as Fast", () => {
-    expect(resolveAccuracy(null)).toBe("fast");
+  it("keeps a stored fast or high, and reads anything else as the default", () => {
     expect(resolveAccuracy("fast")).toBe("fast");
-    expect(resolveAccuracy("High")).toBe("fast");
-    expect(resolveAccuracy("1")).toBe("fast");
     expect(resolveAccuracy("high")).toBe("high");
+    for (const other of [null, "", "High", "1"]) {
+      expect(resolveAccuracy(other)).toBe("fast-then-high");
+    }
   });
 
   it("is independent of the dev-mode flag", () => {
     const ui = useUiStore();
     ui.setDevMode(true);
-    expect(ui.accuracy).toBe("fast");
+    expect(ui.accuracy).toBe("fast-then-high");
     ui.setAccuracy("high");
     expect(ui.devMode).toBe(true);
     expect(localStorage.getItem(DEV_MODE_STORAGE_KEY)).toBe("1");
