@@ -53,6 +53,8 @@
 //! `cliff_elevation_nauvis` depends on it, so it is not a debugging switch, and
 //! it is graded against its own two-seed fixture.
 
+use std::rc::Rc;
+
 use crate::at::At;
 use crate::basis_noise::{tables_from_seed, BasisNoiseTables};
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
@@ -119,7 +121,7 @@ pub struct ElevationNauvis {
     with_cliff_elevation: bool,
     starting_positions: Vec<Point>,
     starting_lake_positions: Vec<Point>,
-    shared: NauvisShared,
+    shared: Rc<NauvisShared>,
     detail: VariablePersistenceTerms,
     detail_tables: BasisNoiseTables,
     persistance: AmplitudeCorrectedGame,
@@ -134,12 +136,19 @@ pub struct ElevationNauvis {
 impl ElevationNauvis {
     #[must_use]
     pub fn new(params: &ElevationNauvisParams) -> Self {
+        let shared = NauvisShared::new(&NauvisSharedParams {
+            seed0: params.seed0,
+            segmentation_multiplier: params.segmentation_multiplier,
+        });
+        Self::sharing(params, Rc::new(shared))
+    }
+
+    /// [`Self::new`], reading the shared layer out of `shared` rather than
+    /// building its own. It must be for the same seed and segmentation.
+    #[must_use]
+    pub fn sharing(params: &ElevationNauvisParams, shared: Rc<NauvisShared>) -> Self {
         let seed0 = params.seed0;
         let seg = params.segmentation_multiplier;
-        let shared = NauvisShared::new(&NauvisSharedParams {
-            seed0,
-            segmentation_multiplier: seg,
-        });
         let nauvis_seg = shared.nauvis_seg;
         // Rounded to f32 here, before any coordinate is added to it. See the
         // module note.

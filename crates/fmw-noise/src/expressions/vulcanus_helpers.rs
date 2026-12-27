@@ -24,18 +24,17 @@
 //! a slightly wrong one, so no residual-size check would flag it. They are
 //! written down here and pinned by their own tests rather than trusted.
 //!
-//! ## No memo, for the reason the Fulgora layer records
+//! ## The six wobbles are kept per tile
 //!
-//! The TypeScript wraps each wobble in `memoXY` because both the biome offsets
-//! and the spawn distortion sums read them, and it builds a DAG of lazy
-//! closures. This port hands out a [`Prepared`] per wobble and lets the caller
-//! evaluate it once per point into a local, which is what the memo achieves,
-//! bit-identically and with no cache. Every read is at the SAME `(x, y)`.
+//! The biomes read each wobble three times a tile, and the spawn and the
+//! resources read them again, so each keeps its value ([`GridMemo`]). The other
+//! helpers have one reader each and keep nothing.
 
 use crate::at::At;
 use crate::basis_noise::{tables_from_seed, BasisNoiseTables};
 use crate::eval::ctx::EvalCtx;
 use crate::eval::math::{clamp, f32r, slider_rescale};
+use crate::eval::memo_grid::GridMemo;
 use crate::eval::primitives::{basis_noise_expr_at, BasisExprParams};
 use crate::multioctave_noise::{MultioctaveParams, Prepared};
 use crate::poison;
@@ -105,6 +104,19 @@ impl Plasma {
     }
 }
 
+/// One wobble field, kept per tile: the biomes, the spawn and the resources
+/// each read it.
+struct Wobble {
+    noise: Prepared,
+    memo: GridMemo<f32>,
+}
+
+impl Wobble {
+    fn eval_at(&self, at: At) -> f64 {
+        f64::from(self.memo.get(at, || self.noise.eval_at(at)))
+    }
+}
+
 /// Vulcanus's shared helper layer, with every per-render table already derived.
 pub struct VulcanusHelpers {
     seed0: u32,
@@ -117,12 +129,12 @@ pub struct VulcanusHelpers {
     /// The neutral slider is `1`, giving exactly `1` here - confirmed against
     /// the oracle at the game's default preset, and NOT `0`.
     pub scale_multiplier: f64,
-    wobble_x: Prepared,
-    wobble_y: Prepared,
-    wobble_large_x: Prepared,
-    wobble_large_y: Prepared,
-    wobble_huge_x: Prepared,
-    wobble_huge_y: Prepared,
+    wobble_x: Wobble,
+    wobble_y: Wobble,
+    wobble_large_x: Wobble,
+    wobble_large_y: Wobble,
+    wobble_huge_x: Wobble,
+    wobble_huge_y: Wobble,
 }
 
 /// `1 / 50 / scale`, as the NOISE PROGRAM computes it (#293).
@@ -146,10 +158,11 @@ impl VulcanusHelpers {
     pub fn new(ctx: &EvalCtx) -> Self {
         let seed0 = ctx.seed0;
         let scale_multiplier = f64::from(slider_rescale(ctx.vulcanus_volcanism_frequency, 3.0));
-        let detail = |seed1: u32, scale: f64, octaves: f64, magnitude: f64| {
-            Prepared::new(&detail_noise_params(
+        let wobble = |seed1: u32, scale: f64, octaves: f64, magnitude: f64| Wobble {
+            noise: Prepared::new(&detail_noise_params(
                 seed0, seed1, scale, octaves, magnitude,
-            ))
+            )),
+            memo: GridMemo::new(),
         };
         Self {
             seed0,
@@ -157,12 +170,12 @@ impl VulcanusHelpers {
             // The six wobbles, verbatim from the Lua. Each pair differs ONLY in
             // its seed1 (`n` against `1000 + n`), so x and y are independent
             // noise at identical parameters.
-            wobble_x: detail(10, 1.0 / 8.0, 2.0, 4.0),
-            wobble_y: detail(1010, 1.0 / 8.0, 2.0, 4.0),
-            wobble_large_x: detail(20, 1.0 / 2.0, 2.0, 50.0),
-            wobble_large_y: detail(1020, 1.0 / 2.0, 2.0, 50.0),
-            wobble_huge_x: detail(30, 2.0, 2.0, 800.0),
-            wobble_huge_y: detail(1030, 2.0, 2.0, 800.0),
+            wobble_x: wobble(10, 1.0 / 8.0, 2.0, 4.0),
+            wobble_y: wobble(1010, 1.0 / 8.0, 2.0, 4.0),
+            wobble_large_x: wobble(20, 1.0 / 2.0, 2.0, 50.0),
+            wobble_large_y: wobble(1020, 1.0 / 2.0, 2.0, 50.0),
+            wobble_huge_x: wobble(30, 2.0, 2.0, 800.0),
+            wobble_huge_y: wobble(1030, 2.0, 2.0, 800.0),
         }
     }
 
@@ -230,7 +243,7 @@ impl VulcanusHelpers {
     /// [`Self::wobble_x`] at an [`At`] (#451).
     #[must_use]
     pub fn wobble_x_at(&self, at: At) -> f64 {
-        f64::from(self.wobble_x.eval_at(at))
+        self.wobble_x.eval_at(at)
     }
     /// `vulcanus_wobble_y`.
     #[must_use]
@@ -241,7 +254,7 @@ impl VulcanusHelpers {
     /// [`Self::wobble_y`] at an [`At`] (#451).
     #[must_use]
     pub fn wobble_y_at(&self, at: At) -> f64 {
-        f64::from(self.wobble_y.eval_at(at))
+        self.wobble_y.eval_at(at)
     }
     /// `vulcanus_wobble_large_x`.
     #[must_use]
@@ -252,7 +265,7 @@ impl VulcanusHelpers {
     /// [`Self::wobble_large_x`] at an [`At`] (#451).
     #[must_use]
     pub fn wobble_large_x_at(&self, at: At) -> f64 {
-        f64::from(self.wobble_large_x.eval_at(at))
+        self.wobble_large_x.eval_at(at)
     }
     /// `vulcanus_wobble_large_y`.
     #[must_use]
@@ -263,7 +276,7 @@ impl VulcanusHelpers {
     /// [`Self::wobble_large_y`] at an [`At`] (#451).
     #[must_use]
     pub fn wobble_large_y_at(&self, at: At) -> f64 {
-        f64::from(self.wobble_large_y.eval_at(at))
+        self.wobble_large_y.eval_at(at)
     }
     /// `vulcanus_wobble_huge_x`.
     #[must_use]
@@ -274,7 +287,7 @@ impl VulcanusHelpers {
     /// [`Self::wobble_huge_x`] at an [`At`] (#451).
     #[must_use]
     pub fn wobble_huge_x_at(&self, at: At) -> f64 {
-        f64::from(self.wobble_huge_x.eval_at(at))
+        self.wobble_huge_x.eval_at(at)
     }
     /// `vulcanus_wobble_huge_y`.
     #[must_use]
@@ -285,7 +298,7 @@ impl VulcanusHelpers {
     /// [`Self::wobble_huge_y`] at an [`At`] (#451).
     #[must_use]
     pub fn wobble_huge_y_at(&self, at: At) -> f64 {
-        f64::from(self.wobble_huge_y.eval_at(at))
+        self.wobble_huge_y.eval_at(at)
     }
 }
 

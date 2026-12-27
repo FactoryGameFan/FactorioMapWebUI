@@ -15,10 +15,11 @@
 
 use crate::at::At;
 use crate::basis_noise::{
-    basis_noise, basis_noise_grid, basis_noise_grid_chunk, grid_coordinate, tables_from_seed,
-    BasisNoiseTables,
+    basis_noise, basis_noise_grid_chunk, basis_noise_grid_in, grid_coordinate, tables_from_seed,
+    BasisNoiseTables, GridCell, BASIS_NOISE_BOUND,
 };
 use crate::fast_approx::{fast_log2, fast_pow2};
+use core::cell::RefCell;
 
 /// Each octave halves the input scale (doubles the wavelength).
 const LACUNARITY: f32 = 0.5;
@@ -204,16 +205,27 @@ pub struct Prepared {
     terms: OctaveTerms,
     grid: GridOctaveTerms,
     tables: BasisNoiseTables,
+    bound: f32,
 }
 
 impl Prepared {
     #[must_use]
     pub fn new(params: &MultioctaveParams) -> Self {
+        let terms = octave_terms(params);
+        // A thousandth over, for the rounding of the f32 sums.
+        let bound = terms.amps.iter().map(|a| a.abs()).sum::<f32>() * BASIS_NOISE_BOUND * 1.001;
         Self {
-            terms: octave_terms(params),
+            terms,
             grid: grid_octave_terms(params),
             tables: tables_from_seed(params.seed0, params.seed1),
+            bound,
         }
+    }
+
+    /// No value of this expression is further from zero than this.
+    #[must_use]
+    pub fn bound(&self) -> f32 {
+        self.bound
     }
 
     #[must_use]
@@ -253,6 +265,10 @@ pub struct GridOctaveTerms {
     input_scale: f32,
     steps: Vec<f32>,
     amps: Vec<f32>,
+    /// `k * 17.17 / input_scale`, octave `k`'s x shift in world units.
+    shifts: Vec<f64>,
+    /// Each octave's last [`GridCell`]. One set of terms, one set of tables.
+    cells: RefCell<Vec<GridCell>>,
 }
 
 /// Derive the grid path's per-octave steps and amplitudes.
@@ -272,10 +288,17 @@ pub fn grid_octave_terms(params: &MultioctaveParams) -> GridOctaveTerms {
             s
         })
         .collect();
+    let input_scale = params.input_scale as f32;
+    let shifts = (0..amps.len())
+        .map(|k| (k as f64) * OCTAVE_OFFSET_X / f64::from(input_scale))
+        .collect();
+    let cells = RefCell::new(vec![GridCell::empty(); amps.len()]);
     GridOctaveTerms {
-        input_scale: params.input_scale as f32,
+        input_scale,
         steps,
         amps,
+        shifts,
+        cells,
     }
 }
 
@@ -286,8 +309,8 @@ pub fn grid_octave_terms(params: &MultioctaveParams) -> GridOctaveTerms {
 /// The 17.17 shift is in NOISE units, so the grid path divides it by the input
 /// scale to move it into the origin's world units - in f64, like the
 /// scattered path's addition, and narrowed once. `y` carries no shift.
-fn octave_origin(origin: (f32, f32), k: usize, step: f32, input_scale: f32) -> (f32, f32) {
-    let shift = (k as f64) * OCTAVE_OFFSET_X / f64::from(input_scale);
+/// The shift does not depend on the chunk, so the terms carry it.
+fn octave_origin(origin: (f32, f32), shift: f64, step: f32) -> (f32, f32) {
     ((shift + f64::from(origin.0 * step)) as f32, origin.1 * step)
 }
 
@@ -341,9 +364,9 @@ pub(crate) fn grid_kernel_calls(
         .steps
         .iter()
         .zip(terms.amps.iter())
-        .enumerate()
-        .map(|(k, (&step, &amp))| GridKernelCall {
-            origin: octave_origin(origin, k, step, terms.input_scale),
+        .zip(terms.shifts.iter())
+        .map(|((&step, &amp), &shift)| GridKernelCall {
+            origin: octave_origin(origin, shift, step),
             step,
             amp,
         })
@@ -368,11 +391,18 @@ pub fn sum_octaves_grid(
     let ((cx, cy), (i, r)) = (chunk, index);
     let origin = (cx as f32 + offset.0, cy as f32 + offset.1);
     let mut out = 0.0f32;
-    for (k, (&step, &amp)) in terms.steps.iter().zip(terms.amps.iter()).enumerate() {
-        let (x0, y0) = octave_origin(origin, k, step, terms.input_scale);
+    let mut cells = terms.cells.borrow_mut();
+    for (((&step, &amp), &shift), cell) in terms
+        .steps
+        .iter()
+        .zip(terms.amps.iter())
+        .zip(terms.shifts.iter())
+        .zip(cells.iter_mut())
+    {
+        let (x0, y0) = octave_origin(origin, shift, step);
         let nx = grid_coordinate(i, step, x0, terms.input_scale);
         let ny = grid_coordinate(r, step, y0, terms.input_scale);
-        out += basis_noise_grid(nx, ny, tables) * amp;
+        out += basis_noise_grid_in(nx, ny, tables, cell) * amp;
     }
     out
 }

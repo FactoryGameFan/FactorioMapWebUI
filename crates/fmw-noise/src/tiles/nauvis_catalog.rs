@@ -211,33 +211,30 @@ impl NauvisTileFields {
     }
 }
 
-/// The nineteen `noise_layer_noise` generators the land tiles read, built once
-/// per seed.
+/// The `noise_layer_noise` seed of each land tile, in [`TILE_ORDER`] from
+/// `grass-1` on.
 ///
 /// The seeds are 6-13, 19-22, 30-33 and 36-38 - not a contiguous range, because
 /// they are the game's own global noise-layer ids and other prototypes hold the
 /// gaps. Getting one wrong yields a plausible but wrong jitter, which is why
-/// they are named individually rather than generated from a range.
+/// they are written out rather than generated from a range.
+const LAND_LAYERS: [u32; LAND_COUNT] = [
+    19, 20, 21, 22, // grass-1 to grass-4
+    13, // dry-dirt
+    6, 7, 8, 9, 10, 11, 12, // dirt-1 to dirt-7
+    36, 37, 38, // sand-1 to sand-3
+    30, 31, 32, 33, // red-desert-0 to red-desert-3
+];
+
+/// The two water tiles, which come first in [`TILE_ORDER`] and have no noise.
+const WATER_COUNT: usize = 2;
+const LAND_COUNT: usize = TILE_ORDER.len() - WATER_COUNT;
+
+/// The nineteen `noise_layer_noise` generators the land tiles read, built once
+/// per seed.
 pub struct NauvisTileCatalog {
-    layer6: Prepared,
-    layer7: Prepared,
-    layer8: Prepared,
-    layer9: Prepared,
-    layer10: Prepared,
-    layer11: Prepared,
-    layer12: Prepared,
-    layer13: Prepared,
-    layer19: Prepared,
-    layer20: Prepared,
-    layer21: Prepared,
-    layer22: Prepared,
-    layer30: Prepared,
-    layer31: Prepared,
-    layer32: Prepared,
-    layer33: Prepared,
-    layer36: Prepared,
-    layer37: Prepared,
-    layer38: Prepared,
+    /// In the order of [`LAND_LAYERS`].
+    layers: [Prepared; LAND_COUNT],
 }
 
 impl NauvisTileCatalog {
@@ -245,26 +242,14 @@ impl NauvisTileCatalog {
     #[must_use]
     pub fn new(seed0: u32) -> Self {
         Self {
-            layer6: noise_layer_noise(seed0, 6),
-            layer7: noise_layer_noise(seed0, 7),
-            layer8: noise_layer_noise(seed0, 8),
-            layer9: noise_layer_noise(seed0, 9),
-            layer10: noise_layer_noise(seed0, 10),
-            layer11: noise_layer_noise(seed0, 11),
-            layer12: noise_layer_noise(seed0, 12),
-            layer13: noise_layer_noise(seed0, 13),
-            layer19: noise_layer_noise(seed0, 19),
-            layer20: noise_layer_noise(seed0, 20),
-            layer21: noise_layer_noise(seed0, 21),
-            layer22: noise_layer_noise(seed0, 22),
-            layer30: noise_layer_noise(seed0, 30),
-            layer31: noise_layer_noise(seed0, 31),
-            layer32: noise_layer_noise(seed0, 32),
-            layer33: noise_layer_noise(seed0, 33),
-            layer36: noise_layer_noise(seed0, 36),
-            layer37: noise_layer_noise(seed0, 37),
-            layer38: noise_layer_noise(seed0, 38),
+            layers: LAND_LAYERS.map(|layer| noise_layer_noise(seed0, layer)),
         }
+    }
+
+    /// One land tile's score: its climate box plus its noise layer, one f32 add
+    /// in the game (#521).
+    fn land_score(&self, land: usize, climate: f64, at: At) -> f64 {
+        f32r(climate + f64::from(self.layers[land].eval_at(at)))
     }
 
     /// All 21 probabilities at one position, in [`TILE_ORDER`].
@@ -273,136 +258,14 @@ impl NauvisTileCatalog {
     /// can be caught by the field it belongs to rather than only when it
     /// happens to change an argmax.
     #[must_use]
-    #[allow(clippy::too_many_lines)]
     pub fn probabilities(&self, f: &NauvisTileFields) -> [f64; 21] {
         let at = f.at();
-        let (a, m) = (f.aux, f.moisture);
-
-        // water_base(-2, 200)
-        let deepwater = water_base(f.elevation, -2.0, 200.0);
-        // water_base(0, 100)
-        let water = water_base(f.elevation, 0.0, 100.0);
-
-        // expression_in_range_base(-10,0.7,11,11) + noise_layer_noise(19)
-        let grass_1 = expression_in_range_base(a, m, -10.0, 0.7, 11.0, 11.0)
-            + f64::from(self.layer19.eval_at(at));
-        // expression_in_range_base(0.45,0.45,11,0.8) + noise_layer_noise(20)
-        let grass_2 = expression_in_range_base(a, m, 0.45, 0.45, 11.0, 0.8)
-            + f64::from(self.layer20.eval_at(at));
-        // expression_in_range_base(-10,0.6,0.65,0.9) + noise_layer_noise(21)
-        let grass_3 = expression_in_range_base(a, m, -10.0, 0.6, 0.65, 0.9)
-            + f64::from(self.layer21.eval_at(at));
-        // expression_in_range_base(-10,0.5,0.55,0.7) + noise_layer_noise(22)
-        let grass_4 = expression_in_range_base(a, m, -10.0, 0.5, 0.55, 0.7)
-            + f64::from(self.layer22.eval_at(at));
-
-        // expression_in_range_base(0.45,-10,0.55,0.35) + noise_layer_noise(13)
-        let dry_dirt = expression_in_range_base(a, m, 0.45, -10.0, 0.55, 0.35)
-            + f64::from(self.layer13.eval_at(at));
-
-        // max(expression_in_range_base(-10,0.25,0.45,0.3),
-        //     expression_in_range_base(0.4,-10,0.45,0.25)) + noise_layer_noise(6)
-        let dirt_1 = max2(
-            expression_in_range_base(a, m, -10.0, 0.25, 0.45, 0.3),
-            expression_in_range_base(a, m, 0.4, -10.0, 0.45, 0.25),
-        ) + f64::from(self.layer6.eval_at(at));
-        // expression_in_range_base(-10,0.3,0.45,0.35) + noise_layer_noise(7)
-        let dirt_2 = expression_in_range_base(a, m, -10.0, 0.3, 0.45, 0.35)
-            + f64::from(self.layer7.eval_at(at));
-        // expression_in_range_base(-10,0.35,0.55,0.4) + noise_layer_noise(8)
-        let dirt_3 = expression_in_range_base(a, m, -10.0, 0.35, 0.55, 0.4)
-            + f64::from(self.layer8.eval_at(at));
-        // max(expression_in_range_base(0.55,-10,0.6,0.35),
-        //     expression_in_range_base(0.6,0.3,11,0.35)) + noise_layer_noise(9)
-        let dirt_4 = max2(
-            expression_in_range_base(a, m, 0.55, -10.0, 0.6, 0.35),
-            expression_in_range_base(a, m, 0.6, 0.3, 11.0, 0.35),
-        ) + f64::from(self.layer9.eval_at(at));
-        // expression_in_range_base(-10,0.4,0.55,0.45) + noise_layer_noise(10)
-        let dirt_5 = expression_in_range_base(a, m, -10.0, 0.4, 0.55, 0.45)
-            + f64::from(self.layer10.eval_at(at));
-        // expression_in_range_base(-10,0.45,0.55,0.5) + noise_layer_noise(11)
-        let dirt_6 = expression_in_range_base(a, m, -10.0, 0.45, 0.55, 0.5)
-            + f64::from(self.layer11.eval_at(at));
-        // expression_in_range_base(-10,0.5,0.55,0.55) + noise_layer_noise(12)
-        let dirt_7 = expression_in_range_base(a, m, -10.0, 0.5, 0.55, 0.55)
-            + f64::from(self.layer12.eval_at(at));
-
-        // max(expression_in_range_base(-10,-10,0.25,0.15),
-        //     expression_in_range(5, inf, elevation, aux, -1.5, 0.5, 1.5, 1)) + noise_layer_noise(36)
-        //
-        // The one tile whose second term is NOT an (aux, moisture) box: it is an
-        // unbounded coastal term over (elevation, aux), and its `inf` peak
-        // maximum is what lets sand-1 beat a saturated climate box on a shore.
-        let sand_1 = max2(
-            expression_in_range_base(a, m, -10.0, -10.0, 0.25, 0.15),
-            expression_in_range(
-                5.0,
-                f64::INFINITY,
-                &[f.elevation, a],
-                &[-1.5, 0.5],
-                &[1.5, 1.0],
-            ),
-        ) + f64::from(self.layer36.eval_at(at));
-        // max(expression_in_range_base(-10,0.15,0.3,0.2),
-        //     expression_in_range_base(0.25,-10,0.3,0.15)) + noise_layer_noise(37)
-        let sand_2 = max2(
-            expression_in_range_base(a, m, -10.0, 0.15, 0.3, 0.2),
-            expression_in_range_base(a, m, 0.25, -10.0, 0.3, 0.15),
-        ) + f64::from(self.layer37.eval_at(at));
-        // max(expression_in_range_base(-10,0.2,0.4,0.25),
-        //     expression_in_range_base(0.3,-10,0.4,0.2)) + noise_layer_noise(38)
-        let sand_3 = max2(
-            expression_in_range_base(a, m, -10.0, 0.2, 0.4, 0.25),
-            expression_in_range_base(a, m, 0.3, -10.0, 0.4, 0.2),
-        ) + f64::from(self.layer38.eval_at(at));
-
-        // expression_in_range_base(0.55,0.35,11,0.5) + noise_layer_noise(30)
-        let red_desert_0 = expression_in_range_base(a, m, 0.55, 0.35, 11.0, 0.5)
-            + f64::from(self.layer30.eval_at(at));
-        // max(expression_in_range_base(0.6,-10,0.7,0.3),
-        //     expression_in_range_base(0.7,0.25,11,0.3)) + noise_layer_noise(31)
-        let red_desert_1 = max2(
-            expression_in_range_base(a, m, 0.6, -10.0, 0.7, 0.3),
-            expression_in_range_base(a, m, 0.7, 0.25, 11.0, 0.3),
-        ) + f64::from(self.layer31.eval_at(at));
-        // max(expression_in_range_base(0.7,-10,0.8,0.25),
-        //     expression_in_range_base(0.8,0.2,11,0.25)) + noise_layer_noise(32)
-        let red_desert_2 = max2(
-            expression_in_range_base(a, m, 0.7, -10.0, 0.8, 0.25),
-            expression_in_range_base(a, m, 0.8, 0.2, 11.0, 0.25),
-        ) + f64::from(self.layer32.eval_at(at));
-        // expression_in_range_base(0.8,-10,11,0.2) + noise_layer_noise(33)
-        let red_desert_3 = expression_in_range_base(a, m, 0.8, -10.0, 11.0, 0.2)
-            + f64::from(self.layer33.eval_at(at));
-
-        // Each land score is `box + noise_layer_noise(N)`, one f32 add in the
-        // game; the sums above are f64, so round them here (#521). The two
-        // water tiles are `water_base` alone.
-        let land = |v: f64| f32r(v);
-        [
-            deepwater,
-            water,
-            land(grass_1),
-            land(grass_2),
-            land(grass_3),
-            land(grass_4),
-            land(dry_dirt),
-            land(dirt_1),
-            land(dirt_2),
-            land(dirt_3),
-            land(dirt_4),
-            land(dirt_5),
-            land(dirt_6),
-            land(dirt_7),
-            land(sand_1),
-            land(sand_2),
-            land(sand_3),
-            land(red_desert_0),
-            land(red_desert_1),
-            land(red_desert_2),
-            land(red_desert_3),
-        ]
+        let climate = land_climate(f);
+        let water = water_scores(f);
+        core::array::from_fn(|i| match i.checked_sub(WATER_COUNT) {
+            None => water[i],
+            Some(land) => self.land_score(land, climate[land], at),
+        })
     }
 
     /// The tile the game would place here: the argmax over
@@ -413,14 +276,176 @@ impl NauvisTileCatalog {
     /// same shape of climate box, so exact ties are reachable.
     ///
     /// [`argmax`] says what a NaN score does.
+    ///
+    /// It reads [`Self::contending_scores`], which has the same winner and a
+    /// fraction of the noise.
     #[must_use]
     pub fn resolve(&self, f: &NauvisTileFields) -> NauvisTile {
-        let best_index = argmax(&self.probabilities(f));
+        let best_index = argmax(&self.contending_scores(f));
         // A numeric hook cannot reach a DISCRETE output - measured in phase 3,
         // where a one-ULP nudge left the Fulgora tile test green. This is the
         // argmax's own control.
         TILE_ORDER[crate::poison::index_result(best_index, TILE_ORDER.len())]
     }
+
+    /// [`Self::probabilities`], with `-inf` for a land tile that cannot win.
+    ///
+    /// The noise layers are nearly all of a land tile's cost and
+    /// [`Prepared::bound`] limits what one can add. So a tile whose climate box
+    /// plus that limit is still BELOW another tile's score has lost, and its
+    /// layer is not read. Below and not equal: a tie goes by order, so a tile
+    /// that could still tie is scored. The f32 rounding keeps the order of what
+    /// it rounds, so the rounded limit is a limit on the rounded score.
+    fn contending_scores(&self, f: &NauvisTileFields) -> [f64; 21] {
+        let at = f.at();
+        let climate = land_climate(f);
+        let mut scores = [f64::NEG_INFINITY; 21];
+        scores[..WATER_COUNT].copy_from_slice(&water_scores(f));
+
+        // The tile with the best box first, so there is a score to beat.
+        let mut first = 0;
+        for (land, &c) in climate.iter().enumerate() {
+            if c > climate[first] {
+                first = land;
+            }
+        }
+        let score = self.land_score(first, climate[first], at);
+        scores[WATER_COUNT + first] = score;
+        let mut best = max2(max2(scores[0], scores[1]), score);
+
+        for (land, &c) in climate.iter().enumerate() {
+            let limit = f32r(c + f64::from(self.layers[land].bound()));
+            if land == first || limit < best {
+                continue;
+            }
+            let score = self.land_score(land, c, at);
+            scores[WATER_COUNT + land] = score;
+            if score > best {
+                best = score;
+            }
+        }
+        scores
+    }
+}
+
+/// The two water tiles' scores: `water_base` alone.
+fn water_scores(f: &NauvisTileFields) -> [f64; WATER_COUNT] {
+    [
+        // water_base(-2, 200)
+        water_base(f.elevation, -2.0, 200.0),
+        // water_base(0, 100)
+        water_base(f.elevation, 0.0, 100.0),
+    ]
+}
+
+/// Each land tile's score without its noise layer, in the order of
+/// [`LAND_LAYERS`]. The comments give the whole expression.
+#[allow(clippy::too_many_lines)]
+fn land_climate(f: &NauvisTileFields) -> [f64; LAND_COUNT] {
+    let (a, m) = (f.aux, f.moisture);
+
+    // expression_in_range_base(-10,0.7,11,11) + noise_layer_noise(19)
+    let grass_1 = expression_in_range_base(a, m, -10.0, 0.7, 11.0, 11.0);
+    // expression_in_range_base(0.45,0.45,11,0.8) + noise_layer_noise(20)
+    let grass_2 = expression_in_range_base(a, m, 0.45, 0.45, 11.0, 0.8);
+    // expression_in_range_base(-10,0.6,0.65,0.9) + noise_layer_noise(21)
+    let grass_3 = expression_in_range_base(a, m, -10.0, 0.6, 0.65, 0.9);
+    // expression_in_range_base(-10,0.5,0.55,0.7) + noise_layer_noise(22)
+    let grass_4 = expression_in_range_base(a, m, -10.0, 0.5, 0.55, 0.7);
+
+    // expression_in_range_base(0.45,-10,0.55,0.35) + noise_layer_noise(13)
+    let dry_dirt = expression_in_range_base(a, m, 0.45, -10.0, 0.55, 0.35);
+
+    // max(expression_in_range_base(-10,0.25,0.45,0.3),
+    //     expression_in_range_base(0.4,-10,0.45,0.25)) + noise_layer_noise(6)
+    let dirt_1 = max2(
+        expression_in_range_base(a, m, -10.0, 0.25, 0.45, 0.3),
+        expression_in_range_base(a, m, 0.4, -10.0, 0.45, 0.25),
+    );
+    // expression_in_range_base(-10,0.3,0.45,0.35) + noise_layer_noise(7)
+    let dirt_2 = expression_in_range_base(a, m, -10.0, 0.3, 0.45, 0.35);
+    // expression_in_range_base(-10,0.35,0.55,0.4) + noise_layer_noise(8)
+    let dirt_3 = expression_in_range_base(a, m, -10.0, 0.35, 0.55, 0.4);
+    // max(expression_in_range_base(0.55,-10,0.6,0.35),
+    //     expression_in_range_base(0.6,0.3,11,0.35)) + noise_layer_noise(9)
+    let dirt_4 = max2(
+        expression_in_range_base(a, m, 0.55, -10.0, 0.6, 0.35),
+        expression_in_range_base(a, m, 0.6, 0.3, 11.0, 0.35),
+    );
+    // expression_in_range_base(-10,0.4,0.55,0.45) + noise_layer_noise(10)
+    let dirt_5 = expression_in_range_base(a, m, -10.0, 0.4, 0.55, 0.45);
+    // expression_in_range_base(-10,0.45,0.55,0.5) + noise_layer_noise(11)
+    let dirt_6 = expression_in_range_base(a, m, -10.0, 0.45, 0.55, 0.5);
+    // expression_in_range_base(-10,0.5,0.55,0.55) + noise_layer_noise(12)
+    let dirt_7 = expression_in_range_base(a, m, -10.0, 0.5, 0.55, 0.55);
+
+    // max(expression_in_range_base(-10,-10,0.25,0.15),
+    //     expression_in_range(5, inf, elevation, aux, -1.5, 0.5, 1.5, 1)) + noise_layer_noise(36)
+    //
+    // The one tile whose second term is NOT an (aux, moisture) box: it is an
+    // unbounded coastal term over (elevation, aux), and its `inf` peak
+    // maximum is what lets sand-1 beat a saturated climate box on a shore.
+    let sand_1 = max2(
+        expression_in_range_base(a, m, -10.0, -10.0, 0.25, 0.15),
+        expression_in_range(
+            5.0,
+            f64::INFINITY,
+            &[f.elevation, a],
+            &[-1.5, 0.5],
+            &[1.5, 1.0],
+        ),
+    );
+    // max(expression_in_range_base(-10,0.15,0.3,0.2),
+    //     expression_in_range_base(0.25,-10,0.3,0.15)) + noise_layer_noise(37)
+    let sand_2 = max2(
+        expression_in_range_base(a, m, -10.0, 0.15, 0.3, 0.2),
+        expression_in_range_base(a, m, 0.25, -10.0, 0.3, 0.15),
+    );
+    // max(expression_in_range_base(-10,0.2,0.4,0.25),
+    //     expression_in_range_base(0.3,-10,0.4,0.2)) + noise_layer_noise(38)
+    let sand_3 = max2(
+        expression_in_range_base(a, m, -10.0, 0.2, 0.4, 0.25),
+        expression_in_range_base(a, m, 0.3, -10.0, 0.4, 0.2),
+    );
+
+    // expression_in_range_base(0.55,0.35,11,0.5) + noise_layer_noise(30)
+    let red_desert_0 = expression_in_range_base(a, m, 0.55, 0.35, 11.0, 0.5);
+    // max(expression_in_range_base(0.6,-10,0.7,0.3),
+    //     expression_in_range_base(0.7,0.25,11,0.3)) + noise_layer_noise(31)
+    let red_desert_1 = max2(
+        expression_in_range_base(a, m, 0.6, -10.0, 0.7, 0.3),
+        expression_in_range_base(a, m, 0.7, 0.25, 11.0, 0.3),
+    );
+    // max(expression_in_range_base(0.7,-10,0.8,0.25),
+    //     expression_in_range_base(0.8,0.2,11,0.25)) + noise_layer_noise(32)
+    let red_desert_2 = max2(
+        expression_in_range_base(a, m, 0.7, -10.0, 0.8, 0.25),
+        expression_in_range_base(a, m, 0.8, 0.2, 11.0, 0.25),
+    );
+    // expression_in_range_base(0.8,-10,11,0.2) + noise_layer_noise(33)
+    let red_desert_3 = expression_in_range_base(a, m, 0.8, -10.0, 11.0, 0.2);
+
+    [
+        grass_1,
+        grass_2,
+        grass_3,
+        grass_4,
+        dry_dirt,
+        dirt_1,
+        dirt_2,
+        dirt_3,
+        dirt_4,
+        dirt_5,
+        dirt_6,
+        dirt_7,
+        sand_1,
+        sand_2,
+        sand_3,
+        red_desert_0,
+        red_desert_1,
+        red_desert_2,
+        red_desert_3,
+    ]
 }
 
 /// The index of the largest score, the first one on a tie.
@@ -579,33 +604,13 @@ mod tests {
     #[test]
     fn the_nineteen_noise_layers_are_all_distinct() {
         let catalog = NauvisTileCatalog::new(123_456);
-        let layers = [
-            &catalog.layer6,
-            &catalog.layer7,
-            &catalog.layer8,
-            &catalog.layer9,
-            &catalog.layer10,
-            &catalog.layer11,
-            &catalog.layer12,
-            &catalog.layer13,
-            &catalog.layer19,
-            &catalog.layer20,
-            &catalog.layer21,
-            &catalog.layer22,
-            &catalog.layer30,
-            &catalog.layer31,
-            &catalog.layer32,
-            &catalog.layer33,
-            &catalog.layer36,
-            &catalog.layer37,
-            &catalog.layer38,
-        ];
-        assert_eq!(layers.len(), 19);
-        let mut bits: Vec<u32> = layers
+        let mut bits: Vec<u32> = catalog
+            .layers
             .iter()
             .map(|l| l.eval(31.5, -17.25).to_bits())
             .collect();
         let count = bits.len();
+        assert_eq!(count, 19);
         bits.sort_unstable();
         bits.dedup();
         assert_eq!(count, bits.len(), "two noise layers share a seed");
@@ -630,6 +635,43 @@ mod tests {
         assert_eq!(p.len(), TILE_ORDER.len());
         assert_eq!(p[0], water_base(f.elevation, -2.0, 200.0));
         assert_eq!(p[1], water_base(f.elevation, 0.0, 100.0));
+    }
+
+    /// Skipping a tile that cannot win must not change who wins.
+    ///
+    /// The climate sweep covers every box edge and the shore, where `sand-1`'s
+    /// uncapped term is live, on both noise kernels. Every score that was read
+    /// must be the full vector's, bit for bit, and every one that was not must
+    /// be below the winner. The last assertion keeps the skip from being empty.
+    #[test]
+    fn a_skipped_land_tile_never_had_the_winning_score() {
+        let catalog = NauvisTileCatalog::new(123_456);
+        let (mut read, mut total) = (0usize, 0usize);
+        for n in 0..60_000u32 {
+            let step = |k: u32, m: u32| f64::from(n / k % m);
+            let f = NauvisTileFields {
+                x: f64::from(n % 211) - 105.0,
+                y: f64::from(n % 199) - 99.0,
+                elevation: [-3.0, -0.75, 0.25, 1.0, 9.0][(n % 5) as usize],
+                aux: step(5, 41) / 40.0,
+                moisture: step(205, 41) / 40.0,
+                grid: n % 2 == 0,
+            };
+            let full = catalog.probabilities(&f);
+            let scores = catalog.contending_scores(&f);
+            let winner = argmax(&full);
+            assert_eq!(argmax(&scores), winner, "{f:?}");
+            for i in WATER_COUNT..21 {
+                total += 1;
+                if scores[i] == f64::NEG_INFINITY {
+                    assert!(full[i] < full[winner], "{f:?}: skipped tile {i}");
+                } else {
+                    read += 1;
+                    assert_eq!(scores[i].to_bits(), full[i].to_bits(), "{f:?}: tile {i}");
+                }
+            }
+        }
+        assert!(read * 2 < total, "read {read} of {total} noise layers");
     }
 
     /// An exact tie resolves to the EARLIER tile in [`TILE_ORDER`], and this is

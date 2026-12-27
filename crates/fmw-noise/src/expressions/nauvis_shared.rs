@@ -43,13 +43,12 @@
 //! octave fields underneath were already exact; the f64 arithmetic around
 //! them was not, and it held `aux` at 14 of 26 against the game.
 //!
-//! ## No memo, for the reason the Fulgora and Vulcanus layers record
+//! ## One layer for the elevation, aux and moisture, with two memos
 //!
-//! The TypeScript hands out closures and its consumers wrap them in `memoXY`,
-//! because it builds a DAG of lazy nodes. This port hands out accessors and
-//! lets each consumer evaluate the subset it needs into locals - which is what
-//! the memo achieves, bit-identically and with no cache, because every read in
-//! these chains is at the SAME `(x, y)`.
+//! The elevation, `aux` and `moisture` read the hills five times a land tile
+//! between them and the bridge billows twice, four octaves a time. So
+//! `NauvisStack` hands all three the same layer, and those two fields keep
+//! their value per tile ([`GridMemo`]).
 //!
 //! The accessors are deliberately NOT collapsed into one `eval` returning every
 //! field, the way the Vulcanus layers are. The three consumers read genuinely
@@ -60,6 +59,7 @@
 use crate::at::At;
 use crate::basis_noise::{basis_noise, tables_from_seed, BasisNoiseTables};
 use crate::eval::math::{clamp, f32r};
+use crate::eval::memo_grid::GridMemo;
 use crate::eval::primitives::{basis_noise_expr_at, basis_noise_grid_at, BasisExprParams};
 use crate::multioctave_noise::{MultioctaveParams, Prepared};
 use crate::poison;
@@ -91,7 +91,9 @@ pub struct NauvisShared {
     /// `1.5 * segmentation_multiplier` - the scale every sub-node below uses.
     pub nauvis_seg: f64,
     hills: Prepared,
+    hills_memo: GridMemo<f32>,
     bridge_billows: Prepared,
+    bridge_billows_memo: GridMemo<f32>,
     forest_path_billows: Prepared,
     cliff_level: BasisExprParams,
     cliff_level_tables: BasisNoiseTables,
@@ -116,6 +118,8 @@ impl NauvisShared {
                 input_scale: nauvis_seg / 90.0,
                 output_scale: 1.0,
             }),
+            hills_memo: GridMemo::new(),
+            bridge_billows_memo: GridMemo::new(),
             bridge_billows: Prepared::new(&MultioctaveParams {
                 seed0,
                 seed1: 700,
@@ -156,7 +160,7 @@ impl NauvisShared {
     /// [`Self::hills`] at an [`At`].
     #[must_use]
     pub fn hills_at(&self, at: At) -> f64 {
-        f64::from(self.hills.eval_at(at)).abs()
+        f64::from(self.hills_memo.get(at, || self.hills.eval_at(at))).abs()
     }
 
     /// `nauvis_bridge_billows`: `abs` of the seed1 = 700 four-octave field.
@@ -168,7 +172,11 @@ impl NauvisShared {
     /// [`Self::bridge_billows`] at an [`At`].
     #[must_use]
     pub fn bridge_billows_at(&self, at: At) -> f64 {
-        f64::from(self.bridge_billows.eval_at(at)).abs()
+        f64::from(
+            self.bridge_billows_memo
+                .get(at, || self.bridge_billows.eval_at(at)),
+        )
+        .abs()
     }
 
     /// `forest_path_billows`: `abs` of the seed1 = 1800 four-octave field.

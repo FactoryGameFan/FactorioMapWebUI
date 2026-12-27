@@ -7,10 +7,10 @@
 //! the DAG. Its own comment records why that mattered there: `memoXY` is a
 //! SINGLE-ENTRY cache, so separate copies share nothing at all.
 //!
-//! **That reason does not carry over, and the shape here is different because of
-//! it.** There is no memo in this port - the chain is evaluated top to bottom at
-//! one point and its intermediates live in locals, which is bit-identical to
-//! memoising and needs no cache. What a shared stack buys HERE is the per-render
+//! **Here each layer keeps its own memo instead** ([`crate::eval::memo_grid`]).
+//! The tile program reaches the biomes, the cracks, the wobbles and the basalt
+//! lakes more than once a tile, so those four keep their value per tile. What a
+//! shared stack buys is that every reader shares those memos, and the per-render
 //! state: the `Prepared` multioctave tables, the `Plasma` leaves, and the two
 //! region caches. Rebuilding those per pixel is the 20x mistake
 //! `multioctave_noise`'s docs record.

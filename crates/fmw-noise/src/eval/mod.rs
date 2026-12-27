@@ -43,6 +43,7 @@
 
 pub mod ctx;
 pub mod math;
+pub mod memo_grid;
 pub mod memo_region;
 pub mod memo_xy;
 pub mod multisample;

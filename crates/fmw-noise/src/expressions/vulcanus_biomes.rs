@@ -18,15 +18,17 @@
 //! the post-volcano raw by mistake would not. That is why the pre-volcano stage
 //! is a named method here rather than an inline local.
 //!
-//! ## No memo, except where the TypeScript's memo is not a memo
+//! ## Two caches: spots per region, and the biomes per tile
 //!
-//! The rest of this port evaluates a layer top to bottom into locals, because
-//! every read is at the same `(x, y)`. This layer has one genuine exception:
+//! The layer is evaluated top to bottom into locals, because every read is at
+//! the same `(x, y)`. `eval_at` keeps its result per tile ([`GridMemo`]), since
+//! the tile program and the elevation both ask for it.
+//!
 //! `regionSpots` caches SELECTED SPOTS PER REGION, and `raw_spots` at one point
 //! reads spots from up to four neighbouring regions. That is cross-position
-//! state, so it is a real cache and it is kept - as a `RefCell<BTreeMap>`, so
-//! that `eval` can stay `&self` and the density and favorability closures handed
-//! to `select_spots` can borrow it immutably alongside.
+//! state, kept as a `RefCell<BTreeMap>`, so that `eval` can stay `&self` and the
+//! density and favorability closures handed to `select_spots` can borrow it
+//! immutably alongside.
 //!
 //! `BTreeMap` rather than `HashMap` deliberately: nothing here iterates the
 //! cache, but a determinism-critical port should not carry a container whose
@@ -60,6 +62,7 @@ use std::collections::BTreeMap;
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
 use crate::eval::ctx::EvalCtx;
 use crate::eval::math::{clamp, f32r, lerp_f32, max2, slider_rescale};
+use crate::eval::memo_grid::GridMemo;
 use crate::expressions::starting_spot_at_angle::{starting_spot_at_angle, AngleTrig, StartingSpot};
 use crate::expressions::vulcanus_helpers::VulcanusHelpers;
 use crate::expressions::vulcanus_spawn::{
@@ -142,6 +145,7 @@ pub struct VulcanusBiomes<'a> {
     volcano_spot: StartingSpot,
 
     region_cache: RefCell<BTreeMap<(i64, i64), Vec<SelectedSpot>>>,
+    memo: GridMemo<BiomeFields>,
 }
 
 impl<'a> VulcanusBiomes<'a> {
@@ -205,6 +209,7 @@ impl<'a> VulcanusBiomes<'a> {
             },
 
             region_cache: RefCell::new(BTreeMap::new()),
+            memo: GridMemo::new(),
         }
     }
 
@@ -507,6 +512,10 @@ impl<'a> VulcanusBiomes<'a> {
     /// [`Self::eval`] at an [`At`] (#451).
     #[must_use]
     pub fn eval_at(&self, at: At) -> BiomeFields {
+        self.memo.get(at, || self.compute_at(at))
+    }
+
+    fn compute_at(&self, at: At) -> BiomeFields {
         let pre = self.pre_volcano_at(at);
         let spots = self.mountain_volcano_spots_at(at);
 

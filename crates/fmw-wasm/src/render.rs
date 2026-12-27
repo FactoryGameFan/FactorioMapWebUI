@@ -1027,9 +1027,9 @@ fn render_aquilo(req: &Request, p: &AquiloParams, out: &mut [u8]) {
 ///
 /// High is the graded render: the planet's own ring and margin, so a worker
 /// tile stitches to the whole render byte for byte. Fast is the window's own
-/// chunks only, no ring and no margin. Tile correction is most of an entity
-/// render's time (65 to 97% of a tile, measured), and the ring and margin
-/// make a tile correct about 2.9 times its own area, so Fast takes about half
+/// chunks only, no ring and no margin. Evaluating the tiles correction reads is
+/// most of an entity render's time, and the ring and margin make a tile correct
+/// 1.6 to 2.2 times its own area (4 to 15 workers), so Fast takes about half
 /// the time. What it gives up is measured in `docs/rust-wasm-port.md`, "Fast
 /// and High": entities and corrected tiles near a chunk at the window's edge
 /// can differ from the real surface, so worker tiles show faint seams.

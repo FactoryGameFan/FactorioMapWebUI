@@ -43,6 +43,7 @@ use crate::at::At;
 use crate::basis_noise::{tables_from_seed, BasisNoiseTables};
 use crate::eval::ctx::EvalCtx;
 use crate::eval::math::{clamp, f32r, lerp_f32, max2, min, min2};
+use crate::eval::memo_grid::GridMemo;
 use crate::eval::multisample::multisample;
 use crate::eval::primitives::{basis_noise_expr_at, BasisExprParams};
 use crate::expressions::vulcanus_biomes::VulcanusBiomes;
@@ -129,6 +130,8 @@ pub struct VulcanusElevation<'a> {
     lakes_837: Prepared,
     lakes_234: Prepared,
     lakes_643: Prepared,
+    /// `multisample` reads each tile's lakes for up to four tiles.
+    lakes_memo: GridMemo<f64>,
 }
 
 impl<'a> VulcanusElevation<'a> {
@@ -169,6 +172,7 @@ impl<'a> VulcanusElevation<'a> {
             lakes_837: helpers.detail_noise(837, 1.0 / 40.0, 4.0, 1.25),
             lakes_234: helpers.detail_noise(234, 1.0 / 50.0, 4.0, 1.0),
             lakes_643: helpers.detail_noise(643, 1.0 / 70.0, 4.0, 0.7),
+            lakes_memo: GridMemo::new(),
         }
     }
 
@@ -249,6 +253,10 @@ impl<'a> VulcanusElevation<'a> {
     /// [`Self::basalt_lakes`] at an [`At`] (#451).
     #[must_use]
     pub fn basalt_lakes_at(&self, at: At) -> f64 {
+        self.lakes_memo.get(at, || self.compute_basalt_lakes_at(at))
+    }
+
+    fn compute_basalt_lakes_at(&self, at: At) -> f64 {
         // One f32 operation per step (#521). The Lua is
         // `-0.2 + flood - 0.35 * clamp(...)`, which associates to the left.
         let carve = f32r(

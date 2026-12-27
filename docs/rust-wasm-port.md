@@ -4199,9 +4199,10 @@ parity specs check terrain is byte-identical.
   planet's ring of chunks, corrected with its margin, so a worker tile stitches
   to the whole render byte for byte. Every parity spec grades High.
 - **Fast** places the window's own chunks only, with no ring and no correction
-  margin. Tile correction is 65 to 97% of an entity tile's time (the apply step
-  about 1%), and the ring and margin make a tile correct about 2.9 times its
-  own area, so dropping them roughly halves a render.
+  margin. Evaluating the tiles that correction reads is most of an entity
+  tile's time (the correction rules themselves are 2 to 12%), and the ring and
+  margin make a tile correct 2.2 times its own area at 15 workers and 1.6 times
+  at 4, so dropping them roughly halves a render.
 
 What Fast gives up, frozen in the parity specs against the same real-surface
 fixtures (1024 window, seed 123456), with High beside it. Since #586
@@ -4293,16 +4294,20 @@ cores). A Fast picture normally takes 1.01 s and 4.03 s.
 Smaller High tiles shorten the wait too, but they make every finished picture
 later (0.5 s for twice as many), so the shipped plan is unchanged.
 
-Time to each picture on 15 workers, same method, medians of 3. The finished
-picture equals "High only" at all 1,048,576 pixels on every planet:
+Time to each picture on 15 workers, same method, with the engine of "Reading
+each tile once" below. The finished picture equals "High only" at all 1,048,576
+pixels on every planet:
 
 | planet | Fast | finished | High only |
 | --- | ---: | ---: | ---: |
-| Nauvis | 0.52 s | 1.47 s | 0.94 s |
-| Vulcanus | 1.03 s | 3.21 s | 2.17 s |
-| Gleba | 0.51 s | 1.49 s | 0.99 s |
-| Fulgora | 0.43 s | 1.28 s | 0.84 s |
-| Aquilo | 0.18 s | 0.51 s | 0.34 s |
+| Nauvis | 0.36 s | 0.96 s | 0.61 s |
+| Vulcanus | 0.51 s | 1.55 s | 1.05 s |
+| Gleba | 0.48 s | 1.41 s | 0.93 s |
+| Fulgora | 0.38 s | 1.14 s | 0.76 s |
+| Aquilo | 0.17 s | 0.50 s | 0.34 s |
+
+The click table above was measured before that engine, so its times are longer
+than today's.
 
 The Map Tools finders have their own workers, so the High pass cannot break
 them, but the two share the CPU. A tower search started the moment a Gleba High
@@ -4338,6 +4343,47 @@ fake worker factory, and fetching from the host made those tests print a page of
 `ECONNREFUSED` while still passing - under vitest the module URL points at a dev
 server that is not running. Loading beside the real `new Worker` means only the
 real browser path ever reaches the network.
+
+### Reading each tile once (2026-12-26)
+
+Nearly all of an entity render is evaluating raw tiles, in Fast and High alike.
+Four changes evaluate less for the same bytes:
+
+- **Vulcanus keeps its biomes, cracks, wobbles and basalt lakes per tile**
+  (`GridMemo`). A tile's program read them two to seven times, and
+  `multisample` read three neighbours' lakes that those tiles read again. The key
+  is the whole `At::Grid`, chunk included, because column 32 of one chunk and
+  column 0 of the next can round differently.
+- **Nauvis's elevation, `aux` and `moisture` share one `NauvisShared`**, which
+  keeps the hills and bridge billows the same way.
+- **Nauvis skips a land tile that cannot win.** A land score is a climate box
+  plus a noise layer, and no layer can pass `Prepared::bound`. If the box plus
+  the bound is below a score already read, the layer is not evaluated
+  (`contending_scores`). `probabilities` still returns all 21.
+- **The grid kernel keeps the last lattice cell's four gradients** for each
+  octave (`GridCell`), and Voronoi keeps the points around the last cell. A
+  pyramid also takes its nearest point from the search `cell_id` just did.
+
+What is left is about one evaluation per tile per worker. High still evaluates again
+what Fast did (45% of High's tiles at 15 workers) and what the neighbouring
+workers do.
+
+Before and after, `all`, seed 123456, 15 workers, headless Chrome with no DevTools
+attached, hammond while other jobs ran (load 9 to 14, this run included). Five
+alternating pairs of builds: medians of 15 pictures for Fast and finished, and
+of 5 for High only.
+
+| planet | Fast | finished | High only |
+| --- | ---: | ---: | ---: |
+| Nauvis | 0.51 to 0.36 s | 1.44 to 0.96 s | 0.95 to 0.61 s |
+| Vulcanus | 1.02 to 0.51 s | 3.17 to 1.55 s | 2.17 to 1.05 s |
+| Gleba | 0.51 to 0.48 s | 1.48 to 1.41 s | 0.98 to 0.93 s |
+| Fulgora | 0.43 to 0.38 s | 1.29 to 1.14 s | 0.87 to 0.76 s |
+| Aquilo | 0.17 to 0.17 s | 0.50 to 0.50 s | 0.34 to 0.34 s |
+
+The old and new modules drew the same bytes for 12,900 worker tiles: every view
+that reads the accuracy plus terrain, three seeds, default and moved sliders, both
+accuracies, and the app's own plans for 3, 4, 7, 11 and 15 workers.
 
 ### Performance
 
@@ -4563,14 +4609,17 @@ running the wasm parity specs**, especially tier 3's byte-identical renders.
   request carries an off-grid sweep perfectly well**, so nothing about this
   form makes the parity coordinates binary.
 
-- **No memo in the Rust chain, and that is not a shortcut.** The TypeScript
-  wraps every field in `memoXY` because it builds a DAG of lazy closures; the
-  Rust evaluates top to bottom in one pass and keeps intermediates in locals.
-  That achieves what the memo achieves, bit-identically, with no cache and no
-  `&mut` plumbing. It is legitimate only because every read in that chain is at
-  the SAME `(x, y)` - checked field by field. A field that read a neighbour
-  would need the cache back.
-- **`vulcanus_biomes` is the one layer that keeps a real cache**, because
+- **Evaluate top to bottom into locals, and memoize only what is really read
+  twice.** The TypeScript wraps every field in `memoXY` because it builds a DAG
+  of lazy closures; the Rust evaluates in one pass and keeps intermediates in
+  locals, which needs no cache. That holds only while one function does all the
+  reading. Vulcanus's layers grew to ask each other for the same field at the
+  same tile, and `multisample` reads neighbours, so those fields sit behind a
+  `GridMemo` (`eval/memo_grid.rs`; see "Reading each tile once" above). Count
+  the calls before assuming a chain is evaluated once: this note used to say
+  there was no memo because nothing needed one, and Vulcanus was making 3.8
+  noise calls for each different one.
+- **`vulcanus_biomes` keeps its selected spots per region**, because
   `raw_spots` reads selected spots from up to four neighbouring regions. It is a
   `RefCell<BTreeMap>` so `eval` can stay `&self` while the closures handed to
   `select_spots` borrow it, and `BTreeMap` rather than `HashMap` because a

@@ -32,6 +32,8 @@
 //! means the fixture grades none of the blend. Anything changed in there has to
 //! be graded by moving the slider, not by the oracle.
 
+use std::rc::Rc;
+
 use crate::at::At;
 use crate::distance_from_nearest_point::{distance_from_nearest_point, Point};
 use crate::eval::math::{clamp, f32r, lerp_f32, max2, min, min2, slider_to_linear};
@@ -83,20 +85,28 @@ impl AuxParams {
 pub struct Aux {
     bias: f64,
     basic: bool,
-    shared: NauvisShared,
+    shared: Rc<NauvisShared>,
     noise: QuickOctaves,
 }
 
 impl Aux {
     #[must_use]
     pub fn new(params: &AuxParams) -> Self {
+        let shared = NauvisShared::new(&NauvisSharedParams {
+            seed0: params.seed0,
+            segmentation_multiplier: params.segmentation_multiplier,
+        });
+        Self::sharing(params, Rc::new(shared))
+    }
+
+    /// [`Self::new`], reading the shared layer out of `shared` rather than
+    /// building its own. It must be for the same seed and segmentation.
+    #[must_use]
+    pub fn sharing(params: &AuxParams, shared: Rc<NauvisShared>) -> Self {
         Self {
             bias: params.bias,
             basic: params.overrides.aux_basic,
-            shared: NauvisShared::new(&NauvisSharedParams {
-                seed0: params.seed0,
-                segmentation_multiplier: params.segmentation_multiplier,
-            }),
+            shared,
             noise: quick_octave_terms(&QuickMultioctaveParams {
                 seed0: params.seed0,
                 seed1: 7,
@@ -196,13 +206,24 @@ pub struct Moisture {
     /// `control:starting_area_moisture:frequency / 400`, folded in f32.
     region_scale: f64,
     starting_positions: Vec<Point>,
-    shared: NauvisShared,
+    shared: Rc<NauvisShared>,
     noise: QuickOctaves,
 }
 
 impl Moisture {
     #[must_use]
     pub fn new(params: &MoistureParams) -> Self {
+        let shared = NauvisShared::new(&NauvisSharedParams {
+            seed0: params.seed0,
+            segmentation_multiplier: params.segmentation_multiplier,
+        });
+        Self::sharing(params, Rc::new(shared))
+    }
+
+    /// [`Self::new`], reading the shared layer out of `shared` rather than
+    /// building its own. It must be for the same seed and segmentation.
+    #[must_use]
+    pub fn sharing(params: &MoistureParams, shared: Rc<NauvisShared>) -> Self {
         // Every step here is a constant the game folds in f32 (#452).
         let base_bias = f32r(params.moisture_bias);
         // `slider_to_linear` is f32 per operation, so this is narrowed once
@@ -225,10 +246,7 @@ impl Moisture {
             // `var('control:starting_area_moisture:frequency') / 400`.
             region_scale: f32r(f32r(params.starting_area_moisture_frequency) / 400.0),
             starting_positions: params.starting_positions.clone(),
-            shared: NauvisShared::new(&NauvisSharedParams {
-                seed0: params.seed0,
-                segmentation_multiplier: params.segmentation_multiplier,
-            }),
+            shared,
             noise: quick_octave_terms(&QuickMultioctaveParams {
                 seed0: params.seed0,
                 seed1: 6,
