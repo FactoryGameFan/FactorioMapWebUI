@@ -24,8 +24,9 @@ use core::cell::{Cell, RefCell};
 use fmw_noise::placement::generate::Queued;
 use fmw_noise::tiles::kept::KeptTiles;
 
+/// What one Fast render left, or nothing.
 #[derive(Default)]
-struct Left {
+pub struct Left {
     key: Vec<u8>,
     kept: Option<Box<dyn Any>>,
     queues: Option<Box<dyn Any>>,
@@ -100,7 +101,13 @@ impl<T: Copy + PartialEq> Queues<T> {
     }
 }
 
-/// One render's hold on the slot.
+/// Empty the slot and hand over what it held. Every render calls this before
+/// it looks at its request, so a refused request frees the state too.
+pub fn empty_slot() -> Left {
+    SLOT.with_borrow_mut(Option::take).unwrap_or_default()
+}
+
+/// What one render takes over, and what it leaves.
 pub struct Carry {
     earlier: Left,
     /// What this render leaves; `None` for High, whose work nothing reads
@@ -109,10 +116,9 @@ pub struct Carry {
 }
 
 impl Carry {
-    /// Empty the slot, keeping what it held if this is the High render of the
-    /// request that filled it. `request` must have decoded.
-    pub fn take(request: &[u8], accuracy: Accuracy) -> Self {
-        let left = SLOT.with_borrow_mut(Option::take).unwrap_or_default();
+    /// Take over `left` if this is the High render of the request that left
+    /// it. `request` must have decoded.
+    pub fn new(left: Left, request: &[u8], accuracy: Accuracy) -> Self {
         let key = key(request);
         match accuracy {
             Accuracy::Fast => Self {
@@ -133,8 +139,12 @@ impl Carry {
         }
     }
 
-    /// Fill `kept` with what the Fast render of this request resolved.
+    /// Fill `kept` with what the Fast render of this request resolved. `None`,
+    /// a window too large to keep, leaves nothing either.
     pub fn start<V: Copy + 'static>(&mut self, kept: Option<&mut KeptTiles<V>>) {
+        if kept.is_none() {
+            self.leaving = None;
+        }
         let earlier = self.earlier.kept.take();
         if let (Some(k), Some(e)) = (kept, earlier.and_then(|e| e.downcast().ok())) {
             k.start_from(&e);
@@ -206,6 +216,7 @@ impl Drop for Carry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::abi::Status;
 
     const CHUNK: (i64, i64) = (0, 0);
 
@@ -221,7 +232,7 @@ mod tests {
     /// Do what a Fast render of `request` does: resolve tile (3, 4) of chunk
     /// (0, 0) and queue the chunk, reading tiles (0, 0) to (reach, 0).
     fn fast(request: &[u8], tiles: &[u8], reach: i64) {
-        let mut carry = Carry::take(request, Accuracy::Fast);
+        let mut carry = Carry::new(empty_slot(), request, Accuracy::Fast);
         let mut kept = KeptTiles::new((0, 0), (0, 0));
         carry.start(Some(&mut kept));
         kept.read(3, 4, || (7, Some(1.5f32)));
@@ -246,7 +257,7 @@ mod tests {
     /// What a High render of `request` takes over: whether the tile, and
     /// whether the queue.
     fn high(request: &[u8], tiles: &[u8]) -> (bool, bool) {
-        let mut carry = Carry::take(request, Accuracy::High);
+        let mut carry = Carry::new(empty_slot(), request, Accuracy::High);
         let mut kept = KeptTiles::<f32>::new((-1, 1), (-1, 1));
         carry.start(Some(&mut kept));
         let mut evaluated = false;
@@ -295,9 +306,27 @@ mod tests {
         assert_eq!(high(&request(), &TILES), (false, false));
 
         fast(&request(), &TILES, 31);
-        drop(Carry::take(&other, Accuracy::Fast));
+        drop(Carry::new(empty_slot(), &other, Accuracy::Fast));
         assert!(SLOT.with_borrow(Option::is_none));
         assert_eq!(high(&request(), &TILES), (false, false));
+    }
+
+    /// A refused request, here one too short to decode, frees the state.
+    #[test]
+    fn a_refused_request_empties_the_slot() {
+        fast(&request(), &TILES, 31);
+        assert_ne!(crate::render::render(&[0; 8], &mut []), Status::Ok);
+        assert!(SLOT.with_borrow(Option::is_none));
+    }
+
+    /// A window over the kept-tile cap keeps no copy of its queues.
+    #[test]
+    fn a_render_that_keeps_no_tiles_notes_no_queues() {
+        let mut carry = Carry::new(empty_slot(), &request(), Accuracy::Fast);
+        carry.start::<f32>(None);
+        let q = carry.queue_chunks(area(&TILES), &[CHUNK], |_, _| queued(1));
+        assert_eq!(q, [queued(1)]);
+        assert!(carry.leaving.is_none());
     }
 
     /// High corrects a wider area than Fast, so a corrected tile can differ.

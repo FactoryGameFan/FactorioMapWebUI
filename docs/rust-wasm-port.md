@@ -4408,7 +4408,8 @@ most of what Fast worked out. The module keeps it between the two requests
 replace it with a list of fields: a new field would then be missed silently.
 A request with no match evaluates everything, as before.
 
-**There is one slot.** Every render empties it first, a Fast entity render fills
+**There is one slot.** Every render empties it first, a refused one too, a Fast
+entity render fills
 it, and High frees it. A cancelled pass needs no special case: a replaced worker
 starts with a new instance, and a kept one has an empty slot or a slot whose key
 decides.

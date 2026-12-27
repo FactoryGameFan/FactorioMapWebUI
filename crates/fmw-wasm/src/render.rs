@@ -8,7 +8,7 @@ use crate::abi::{
     self, Accuracy, AquiloParams, FulgoraParams, GlebaParams, NauvisParams, Params, Request,
     Status, VulcanusBearing, VulcanusParams,
 };
-use crate::carry::{Area, Carry};
+use crate::carry::{empty_slot, Area, Carry};
 use crate::chart::{self, Ink, Mark};
 use core::cell::RefCell;
 use fmw_noise::at::At;
@@ -318,6 +318,7 @@ fn tile_color(tile: FulgoraTile) -> [u8; 3] {
 /// is what lets the module reuse one buffer for every request in a worker's
 /// lifetime rather than allocating.
 pub fn render(request: &[u8], out: &mut [u8]) -> Status {
+    let left = empty_slot();
     let req = match abi::decode(request) {
         Ok(r) => r,
         Err(status) => return status,
@@ -386,7 +387,7 @@ pub fn render(request: &[u8], out: &mut [u8]) -> Status {
     // mismatch here would be a decoder bug rather than a caller error - which is
     // why these arms return a status instead of being `unreachable!()`. A trap
     // would poison the instance for every later request in the worker.
-    let mut carry = Carry::take(request, req.accuracy);
+    let mut carry = Carry::new(left, request, req.accuracy);
     match (req.planet, req.params) {
         (PLANET_FULGORA, Params::Fulgora(p)) => {
             render_fulgora(&req, &p, &mut carry, &mut out[..needed]);
