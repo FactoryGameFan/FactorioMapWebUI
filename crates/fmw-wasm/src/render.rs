@@ -8,6 +8,7 @@ use crate::abi::{
     self, Accuracy, AquiloParams, FulgoraParams, GlebaParams, NauvisParams, Params, Request,
     Status, VulcanusBearing, VulcanusParams,
 };
+use crate::carry::{empty_slot, Area, Carry};
 use crate::chart::{self, Ink, Mark};
 use core::cell::RefCell;
 use fmw_noise::at::At;
@@ -51,7 +52,7 @@ use fmw_noise::expressions::starting_spot_at_angle::AngleTrig;
 use fmw_noise::expressions::vulcanus_biomes::VulcanusBiomes;
 use fmw_noise::expressions::vulcanus_stack::{VulcanusBase, VulcanusStack};
 use fmw_noise::placement::aquilo::{
-    real_surface_window, AquiloEntityView, AQUILO_ENTITY_RING_CHUNKS,
+    kept_window, real_surface_window_keeping, AquiloEntityView, AQUILO_ENTITY_RING_CHUNKS,
 };
 use fmw_noise::placement::fulgora::{
     apply_chunks as fulgora_apply_chunks, corrected_tiles_keeping as fulgora_corrected_keeping,
@@ -60,8 +61,8 @@ use fmw_noise::placement::fulgora::{
 };
 use fmw_noise::placement::fulgora_cliffs::{fulgora_cliffs, FulgoraCliffControls};
 use fmw_noise::placement::gleba::{
-    columns, place_chunks_with_cliffs as place_gleba_chunks_with_cliffs, GlebaEntity, GlebaLayer,
-    GlebaPaint,
+    apply_with_cliffs as gleba_apply_with_cliffs, columns, queue_chunks as gleba_queue_chunks,
+    Apply as GlebaApply, GlebaEntity, GlebaLayer, GlebaPaint,
 };
 use fmw_noise::placement::gleba_cliffs::{
     queued_gleba_cliffs, GlebaCliffControls, GLEBA_CLIFF_COLOR,
@@ -317,6 +318,7 @@ fn tile_color(tile: FulgoraTile) -> [u8; 3] {
 /// is what lets the module reuse one buffer for every request in a worker's
 /// lifetime rather than allocating.
 pub fn render(request: &[u8], out: &mut [u8]) -> Status {
+    let left = empty_slot();
     let req = match abi::decode(request) {
         Ok(r) => r,
         Err(status) => return status,
@@ -385,12 +387,23 @@ pub fn render(request: &[u8], out: &mut [u8]) -> Status {
     // mismatch here would be a decoder bug rather than a caller error - which is
     // why these arms return a status instead of being `unreachable!()`. A trap
     // would poison the instance for every later request in the worker.
+    let mut carry = Carry::new(left, request, req.accuracy);
     match (req.planet, req.params) {
-        (PLANET_FULGORA, Params::Fulgora(p)) => render_fulgora(&req, &p, &mut out[..needed]),
-        (PLANET_VULCANUS, Params::Vulcanus(p)) => render_vulcanus(&req, &p, &mut out[..needed]),
-        (PLANET_NAUVIS, Params::Nauvis(p)) => render_nauvis(&req, &p, &mut out[..needed]),
-        (PLANET_AQUILO, Params::Aquilo(p)) => render_aquilo(&req, &p, &mut out[..needed]),
-        (PLANET_GLEBA, Params::Gleba(p)) => render_gleba(&req, &p, &mut out[..needed]),
+        (PLANET_FULGORA, Params::Fulgora(p)) => {
+            render_fulgora(&req, &p, &mut carry, &mut out[..needed]);
+        }
+        (PLANET_VULCANUS, Params::Vulcanus(p)) => {
+            render_vulcanus(&req, &p, &mut carry, &mut out[..needed]);
+        }
+        (PLANET_NAUVIS, Params::Nauvis(p)) => {
+            render_nauvis(&req, &p, &mut carry, &mut out[..needed]);
+        }
+        (PLANET_AQUILO, Params::Aquilo(p)) => {
+            render_aquilo(&req, &p, &mut carry, &mut out[..needed]);
+        }
+        (PLANET_GLEBA, Params::Gleba(p)) => {
+            render_gleba(&req, &p, &mut carry, &mut out[..needed]);
+        }
         _ => return Status::UnsupportedPlanetOrView,
     }
     Status::Ok
@@ -420,7 +433,7 @@ pub fn render(request: &[u8], out: &mut [u8]) -> Status {
 /// ([`FulgoraRealSurface`], #400): `resources` the scrap, `all` the scrap, the
 /// cliffs, the ruins, the attractors, the fulgurites and the rocks. At any
 /// other zoom both draw the salted scrap roll of [`FulgoraScrapPlacement`].
-fn render_fulgora(req: &Request, p: &FulgoraParams, out: &mut [u8]) {
+fn render_fulgora(req: &Request, p: &FulgoraParams, carry: &mut Carry, out: &mut [u8]) {
     let ctx = FulgoraCtx {
         seed0: req.seed0,
         islands_frequency: p.islands_frequency,
@@ -455,7 +468,7 @@ fn render_fulgora(req: &Request, p: &FulgoraParams, out: &mut [u8]) {
         && req.tiles_per_pixel == 1.0
         && whole(req.origin_x)
         && whole(req.origin_y);
-    let surface = (real && overlay).then(|| FulgoraRealSurface::new(req, p, &stack));
+    let surface = (real && overlay).then(|| FulgoraRealSurface::new(req, p, &stack, carry));
 
     // Built for every view rather than only the composites. It is lazy - a
     // `PlacementSet` resolves a chunk on first ask and caches it - so a terrain
@@ -546,7 +559,12 @@ struct FulgoraRealSurface {
 }
 
 impl FulgoraRealSurface {
-    fn new(req: &Request, p: &FulgoraParams, stack: &RefCell<FulgoraStack>) -> Self {
+    fn new(
+        req: &Request,
+        p: &FulgoraParams,
+        stack: &RefCell<FulgoraStack>,
+        carry: &mut Carry,
+    ) -> Self {
         let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
         let (w, h) = (i64::from(req.width), i64::from(req.height));
         // Fast drops the ring and the correction margin (`RealSurfaceReach`).
@@ -563,16 +581,18 @@ impl FulgoraRealSurface {
         let mut kept = ((aw / 32) * (ah / 32) <= FULGORA_KEPT_CHUNKS_MAX).then(|| {
             FulgoraKeptInputs::new((cx.0 as i32, cx.1 as i32), (cy.0 as i32, cy.1 as i32))
         });
+        carry.start(kept.as_mut());
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let (origin, size) = ((ox as i32, oy as i32), (aw as u32, ah as u32));
         let tiles = match kept.as_mut() {
             Some(k) => fulgora_corrected_keeping(stack, p.scrap_frequency, origin, size, margin, k),
             None => stack.borrow_mut().corrected_tiles(origin, size, margin),
         };
-        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-        let at = |tx: i64, ty: i64| {
-            ((ox..ox + aw).contains(&tx) && (oy..oy + ah).contains(&ty))
-                .then(|| tiles[((ty - oy) * aw + (tx - ox)) as usize])
+        let area = Area {
+            tiles: &tiles,
+            ox,
+            oy,
+            aw,
         };
         let fields = FulgoraEntityFields {
             stack,
@@ -580,13 +600,16 @@ impl FulgoraRealSurface {
             kept: kept.as_ref(),
         };
         let chunks = nauvis_columns(cx, cy);
-        let queues = fulgora_queue_chunks(&fields, &at, &chunks);
+        let queues = carry.queue_chunks(area, &chunks, |at, chunk| {
+            fulgora_queue_chunks(&fields, at, &[chunk]).remove(0)
+        });
         let controls = FulgoraCliffControls {
             frequency: p.cliff_frequency,
             continuity: p.cliff_continuity,
         };
         let cliffs = fulgora_cliffs(stack, controls, (cx, cy));
         let surface = fulgora_apply_chunks(&queues, &chunks, &cliffs, CliffApply::GAME);
+        carry.leave(kept);
         Self {
             tiles,
             ox,
@@ -722,7 +745,7 @@ pub(crate) fn vulcanus_stack<'a>(
 /// stack**, because the layers above them borrow them - see
 /// `vulcanus_stack`'s module docs. That is three lines here instead of one, and
 /// it is the honest shape.
-fn render_vulcanus(req: &Request, p: &VulcanusParams, out: &mut [u8]) {
+fn render_vulcanus(req: &Request, p: &VulcanusParams, carry: &mut Carry, out: &mut [u8]) {
     let ctx = vulcanus_ctx(req.seed0, p);
     let base = vulcanus_base(&ctx, p);
     let biomes = vulcanus_biomes(&base, p);
@@ -747,7 +770,7 @@ fn render_vulcanus(req: &Request, p: &VulcanusParams, out: &mut [u8]) {
             req.view,
             VIEW_ROCKS | VIEW_RESOURCES | VIEW_CLIFFS | VIEW_ALL
         ))
-    .then(|| VulcanusRealSurface::new(req, &ctx, &stack));
+    .then(|| VulcanusRealSurface::new(req, &ctx, &stack, carry));
     let corrected = match &real {
         Some(r) => Some(r.window_tiles(req)),
         None => on_tiles.then(|| {
@@ -837,7 +860,7 @@ struct VulcanusRealSurface {
 }
 
 impl VulcanusRealSurface {
-    fn new(req: &Request, ctx: &EvalCtx, stack: &VulcanusStack<'_>) -> Self {
+    fn new(req: &Request, ctx: &EvalCtx, stack: &VulcanusStack<'_>, carry: &mut Carry) -> Self {
         let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
         let (w, h) = (i64::from(req.width), i64::from(req.height));
         // Fast drops the ring and the correction margin (`RealSurfaceReach`).
@@ -854,17 +877,20 @@ impl VulcanusRealSurface {
         let mut kept = ((aw / 32) * (ah / 32) <= VULCANUS_KEPT_CHUNKS_MAX).then(|| {
             VulcanusKeptInputs::new((cx.0 as i32, cx.1 as i32), (cy.0 as i32, cy.1 as i32))
         });
+        carry.start(kept.as_mut());
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let (origin, size) = ((ox as i32, oy as i32), (aw as u32, ah as u32));
         let tiles = match kept.as_mut() {
             Some(k) => vulcanus_correction::corrected_tiles_keeping(stack, origin, size, margin, k),
             None => vulcanus_correction::corrected_tiles(stack, origin, size, margin),
         };
-        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-        let at = |tx: i64, ty: i64| {
-            ((ox..ox + aw).contains(&tx) && (oy..oy + ah).contains(&ty))
-                .then(|| tiles[((ty - oy) * aw + (tx - ox)) as usize])
+        let area = Area {
+            tiles: &tiles,
+            ox,
+            oy,
+            aw,
         };
+        let at = |tx: i64, ty: i64| area.at(tx, ty);
         let fields = VulcanusEntityFields::new(
             stack,
             req.seed0,
@@ -872,7 +898,9 @@ impl VulcanusRealSurface {
             kept.as_ref(),
         );
         let chunks = nauvis_columns(cx, cy);
-        let queues = vulcanus_queue_chunks(&fields, &at, &chunks);
+        let queues = carry.queue_chunks(area, &chunks, |at, chunk| {
+            vulcanus_queue_chunks(&fields, at, &[chunk]).remove(0)
+        });
         let cliffs = vulcanus_cliffs(&VulcanusCliffFields::new(stack, req.seed0), &at, (cx, cy));
         let surface = vulcanus_apply_chunks(
             &queues,
@@ -882,6 +910,7 @@ impl VulcanusRealSurface {
             req.seed0,
             VulcanusApply::GAME,
         );
+        carry.leave(kept);
         Self {
             tiles,
             ox,
@@ -969,7 +998,7 @@ pub(crate) fn aquilo_stack(seed0: u32, p: &AquiloParams) -> AquiloStack {
 /// The stack sits behind a `RefCell` because the generator and the terrain
 /// pass both evaluate it and `eval_at` needs `&mut self`. Every borrow is
 /// taken and dropped inside one statement.
-fn render_aquilo(req: &Request, p: &AquiloParams, out: &mut [u8]) {
+fn render_aquilo(req: &Request, p: &AquiloParams, carry: &mut Carry, out: &mut [u8]) {
     let stack = RefCell::new(aquilo_stack(req.seed0, p));
 
     if req.view == VIEW_ENTITY_FOOTPRINT {
@@ -991,7 +1020,7 @@ fn render_aquilo(req: &Request, p: &AquiloParams, out: &mut [u8]) {
         && whole(req.origin_y);
     if on_tiles {
         if let Some(view) = view {
-            render_aquilo_entities(req, &stack, view, out);
+            render_aquilo_entities(req, &stack, view, carry, out);
             return;
         }
     }
@@ -1101,6 +1130,7 @@ fn render_aquilo_entities(
     req: &Request,
     stack: &RefCell<AquiloStack>,
     view: AquiloEntityView,
+    carry: &mut Carry,
     out: &mut [u8],
 ) {
     let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
@@ -1110,14 +1140,17 @@ fn render_aquilo_entities(
         AQUILO_ENTITY_RING_CHUNKS,
         AQUILO_CORRECTION_MARGIN_CHUNKS,
     );
-    let surface = real_surface_window(
+    let mut kept = kept_window((x0, y0), (w, h), reach.ring, KEPT_CHUNKS_MAX);
+    carry.start(kept.as_mut());
+    let surface = real_surface_window_keeping(
         stack,
         (x0, y0),
         (w, h),
         reach.ring,
         reach.margin,
-        KEPT_CHUNKS_MAX,
+        kept.as_mut(),
     );
+    carry.leave(kept);
     let mut offset = 0usize;
     for ty in y0..y0 + h {
         for tx in x0..x0 + w {
@@ -1193,7 +1226,7 @@ const GLEBA_KEPT_CHUNKS_MAX: i64 = 324;
 /// is defined on tiles, so at any other zoom a pixel is the raw argmax at a
 /// point, as the game's own preview draws it, and no entity is drawn: the
 /// entities a real surface places depend on its corrected tiles.
-fn render_gleba(req: &Request, p: &GlebaParams, out: &mut [u8]) {
+fn render_gleba(req: &Request, p: &GlebaParams, carry: &mut Carry, out: &mut [u8]) {
     // An empty window paints nothing. Without this, tile correction would
     // still generate and correct the margin chunks around it.
     if req.width == 0 || req.height == 0 {
@@ -1212,7 +1245,7 @@ fn render_gleba(req: &Request, p: &GlebaParams, out: &mut [u8]) {
             VIEW_RESOURCES | VIEW_ALL | VIEW_TREES | VIEW_CLIFFS | VIEW_ENEMIES
         )
     {
-        render_gleba_entities(req, p, &stack, out);
+        render_gleba_entities(req, p, &stack, carry, out);
         return;
     }
     let tiles = on_tiles.then(|| {
@@ -1302,7 +1335,13 @@ fn render_gleba_towers(req: &Request, p: &GlebaParams, stack: &GlebaStack, out: 
 /// chunk, stone can remove a plant, and stone and earlier chunks' entities
 /// remove cliffs. Footprints are whole tiles, so two entities can share one:
 /// they draw in the map's own order (`chart`).
-fn render_gleba_entities(req: &Request, p: &GlebaParams, stack: &GlebaStack, out: &mut [u8]) {
+fn render_gleba_entities(
+    req: &Request,
+    p: &GlebaParams,
+    stack: &GlebaStack,
+    carry: &mut Carry,
+    out: &mut [u8],
+) {
     let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
     let (w, h) = (i64::from(req.width), i64::from(req.height));
     let reach = RealSurfaceReach::at(
@@ -1325,6 +1364,7 @@ fn render_gleba_entities(req: &Request, p: &GlebaParams, stack: &GlebaStack, out
     let chunks = (ecx.1 - ecx.0 + 1) * (ecy.1 - ecy.0 + 1);
     let mut kept = (chunks <= GLEBA_KEPT_CHUNKS_MAX)
         .then(|| KeptInputs::new((ecx.0 as i32, ecx.1 as i32), (ecy.0 as i32, ecy.1 as i32)));
+    carry.start(kept.as_mut());
     let tiles = stack.corrected_tiles_keeping(
         (ox as i32, oy as i32),
         (aw as u32, ah as u32),
@@ -1345,9 +1385,13 @@ fn render_gleba_entities(req: &Request, p: &GlebaParams, stack: &GlebaStack, out
         }
     }
 
-    let at = |tx: i64, ty: i64| {
-        ((ox..ox + aw).contains(&tx) && (oy..oy + ah).contains(&ty)).then(|| tiles[index(tx, ty)])
+    let area = Area {
+        tiles: &tiles,
+        ox,
+        oy,
+        aw,
     };
+    let at = |tx: i64, ty: i64| area.at(tx, ty);
     // Each chunk's cliffs stand before its entities and block them, and the
     // entities of an earlier chunk and stone remove some, so every view that
     // draws either places both.
@@ -1362,8 +1406,17 @@ fn render_gleba_entities(req: &Request, p: &GlebaParams, stack: &GlebaStack, out
         ecx,
         ecy,
     );
-    let (placed, cliffs) =
-        place_gleba_chunks_with_cliffs(stack, &at, kept.as_ref(), &columns(ecx, ecy), &queued);
+    let chunks = columns(ecx, ecy);
+    let queues = carry.queue_chunks(area, &chunks, |at, chunk| {
+        gleba_queue_chunks(stack, at, kept.as_ref(), &[chunk]).remove(0)
+    });
+    let (placed, cliffs) = gleba_apply_with_cliffs(
+        &queues,
+        &chunks,
+        GlebaApply::RealSurface,
+        Some((&queued, CliffApply::GAME)),
+    );
+    carry.leave(kept);
     let drawn = |layer: GlebaLayer| match req.view {
         VIEW_TREES => layer == GlebaLayer::Plants,
         VIEW_RESOURCES => layer == GlebaLayer::Resources,
@@ -1746,6 +1799,7 @@ impl NauvisRealSurface {
         ctx: &NauvisCtx,
         stack: &NauvisStack,
         catalog: &NauvisTileCatalog,
+        carry: &mut Carry,
     ) -> Self {
         let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
         let (w, h) = (i64::from(req.width), i64::from(req.height));
@@ -1769,6 +1823,7 @@ impl NauvisRealSurface {
         #[allow(clippy::cast_possible_truncation)]
         let mut kept = (chunks <= NAUVIS_KEPT_CHUNKS_MAX)
             .then(|| KeptClimate::new((cx.0 as i32, cx.1 as i32), (cy.0 as i32, cy.1 as i32)));
+        carry.start(kept.as_mut());
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let tiles = nauvis_corrected_tiles_keeping(
             stack,
@@ -1814,11 +1869,13 @@ impl NauvisRealSurface {
             enemies: Some(&enemies),
             resources: Some(&resources),
         };
-        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-        let at = |tx: i64, ty: i64| {
-            ((ox..ox + aw).contains(&tx) && (oy..oy + ah).contains(&ty))
-                .then(|| tiles[((ty - oy) * aw + (tx - ox)) as usize])
+        let area = Area {
+            tiles: &tiles,
+            ox,
+            oy,
+            aw,
         };
+        let at = |tx: i64, ty: i64| area.at(tx, ty);
         // A control at size 0 drops its own autoplacers, which then spend no
         // draws (`docs/noise/entity-generation-NOTES.md`, section 1). The
         // resources' autoplace names no control, so their groups always run.
@@ -1829,7 +1886,9 @@ impl NauvisRealSurface {
             enemies: ctx.enemy_controls.size > 0.0,
         });
         let chunks = nauvis_columns(cx, cy);
-        let queues = queue_chunks(&sources, &at, &chunks, &groups);
+        let queues = carry.queue_chunks(area, &chunks, |at, chunk| {
+            queue_chunks(&sources, at, &[chunk], &groups).remove(0)
+        });
         // The cliffs stand before each chunk's entities, so every entity
         // view places them; and the entities remove some, so the cliffs view
         // places every entity.
@@ -1850,6 +1909,7 @@ impl NauvisRealSurface {
             &queued,
             CliffApply::GAME,
         );
+        carry.leave(kept);
         Self {
             tiles,
             ox,
@@ -1917,7 +1977,7 @@ impl NauvisRealSurface {
 }
 
 /// Sweep the window and paint each pixel's winning tile, then the overlays.
-fn render_nauvis(req: &Request, p: &NauvisParams, out: &mut [u8]) {
+fn render_nauvis(req: &Request, p: &NauvisParams, carry: &mut Carry, out: &mut [u8]) {
     // The elevation views share the planet code and nothing else: they paint a
     // sign test on one tree, with no tile argmax, no catalog and no overlay. So
     // they leave before the terrain sweep builds a catalog they would not read.
@@ -1947,7 +2007,7 @@ fn render_nauvis(req: &Request, p: &NauvisParams, out: &mut [u8]) {
             req.view,
             VIEW_TREES | VIEW_ROCKS | VIEW_ENEMIES | VIEW_RESOURCES | VIEW_CLIFFS | VIEW_ALL
         ))
-    .then(|| NauvisRealSurface::new(req, &ctx, &stack, &catalog));
+    .then(|| NauvisRealSurface::new(req, &ctx, &stack, &catalog, carry));
 
     // The terrain grid is the window, plus the old rock pass's sweep halo when
     // that pass runs: its pre-roll water test reads the terrain one pixel past

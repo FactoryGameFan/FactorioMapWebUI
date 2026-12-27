@@ -26,6 +26,7 @@
 use crate::at::At;
 use crate::expressions::nauvis_stack::NauvisStack;
 use crate::tiles::correction::{correct_window_reading_out, Neighbours, TileWorld};
+use crate::tiles::kept::KeptTiles;
 use crate::tiles::nauvis_catalog::{NauvisTile, NauvisTileCatalog, TILE_ORDER};
 use crate::tiles::nauvis_resolve::{is_water_tile, nauvis_tile, nauvis_tile_and_climate};
 
@@ -169,40 +170,7 @@ pub fn nauvis_corrected_tiles_reading_out(
 /// (the rocks) at the same tiles, so they read these instead of evaluating
 /// them again. A tile the pass did not resolve, or resolved as water, has
 /// none, and the fields evaluate their own; the values are the same.
-pub struct KeptClimate {
-    cx0: i32,
-    cy0: i32,
-    chunks_wide: i32,
-    chunks_high: i32,
-    climate: Vec<Option<(f64, f64)>>,
-}
-
-impl KeptClimate {
-    /// Room for chunks `cx0..=cx1` by `cy0..=cy1`.
-    #[must_use]
-    pub fn new((cx0, cx1): (i32, i32), (cy0, cy1): (i32, i32)) -> Self {
-        let (chunks_wide, chunks_high) = (cx1 - cx0 + 1, cy1 - cy0 + 1);
-        Self {
-            cx0,
-            cy0,
-            chunks_wide,
-            chunks_high,
-            climate: vec![None; (chunks_wide * chunks_high * 1024) as usize],
-        }
-    }
-
-    fn slot(&self, x: i32, y: i32) -> Option<usize> {
-        let (i, j) = (x - self.cx0 * 32, y - self.cy0 * 32);
-        ((0..self.chunks_wide * 32).contains(&i) && (0..self.chunks_high * 32).contains(&j))
-            .then(|| (j * self.chunks_wide * 32 + i) as usize)
-    }
-
-    /// The `(moisture, aux)` at tile `(x, y)`, if the pass resolved it as land.
-    #[must_use]
-    pub fn get(&self, x: i32, y: i32) -> Option<(f64, f64)> {
-        self.slot(x, y).and_then(|k| self.climate[k])
-    }
-}
+pub type KeptClimate = KeptTiles<(f64, f64)>;
 
 /// [`nauvis_corrected_tiles`], keeping the climate of every land tile the
 /// pass resolves inside `keep`'s chunks. The tiles are the same.
@@ -217,13 +185,14 @@ pub fn nauvis_corrected_tiles_keeping(
 ) -> Vec<NauvisTile> {
     let neighbours = nauvis_neighbours();
     let mut raw = |x: i32, y: i32| {
-        let (tile, climate) = nauvis_tile_and_climate(stack, catalog, At::tile(x, y));
-        if let (Some(k), Some(c)) = (keep.as_deref_mut(), climate) {
-            if let Some(slot) = k.slot(x, y) {
-                k.climate[slot] = Some(c);
-            }
+        let evaluate = || {
+            let (tile, climate) = nauvis_tile_and_climate(stack, catalog, At::tile(x, y));
+            (tile_id(tile), climate)
+        };
+        match keep.as_deref_mut() {
+            Some(k) => k.read(x, y, evaluate),
+            None => evaluate().0,
         }
-        tile_id(tile)
     };
     correct_window_reading_out(
         &mut raw,

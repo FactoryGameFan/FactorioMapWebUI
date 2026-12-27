@@ -14,6 +14,7 @@ pub mod fulgora_catalog;
 pub mod fulgora_ocean;
 pub mod gleba_catalog;
 pub mod helpers;
+pub mod kept;
 pub mod nauvis_catalog;
 pub mod nauvis_correction;
 pub mod nauvis_resolve;

@@ -51,9 +51,12 @@ use crate::at::At;
 use crate::cliffs::collision::{entity_boxes_meet, get_aabb, FixedBox, RotationWord, NO_ROTATION};
 use crate::cliffs::standing::{CliffApply, LiveCliffs, QueuedCliff, StandingCliff};
 use crate::eval::math::{f32r, max, max2, min2, modulo};
-use crate::expressions::fulgora_stack::{FulgoraStack, StackFields};
+use crate::expressions::fulgora_stack::{
+    correction_id, tile_from_correction_id, FulgoraStack, StackFields,
+};
 use crate::resources::fulgora_catalog::SCRAP_MAP_COLOR;
 use crate::tiles::fulgora_catalog::FulgoraTile;
+use crate::tiles::kept::KeptTiles;
 use core::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -275,43 +278,9 @@ impl TileInputs {
     }
 }
 
-/// The [`TileInputs`] of a rectangle of chunks, kept as a correction pass
-/// resolves its tiles ([`corrected_tiles_keeping`]), so the generator does not
-/// evaluate the stack again.
-pub struct KeptInputs {
-    cx0: i32,
-    cy0: i32,
-    chunks_wide: i32,
-    chunks_high: i32,
-    inputs: Vec<Option<TileInputs>>,
-}
-
-impl KeptInputs {
-    /// Room for chunks `cx0..=cx1` by `cy0..=cy1`.
-    #[must_use]
-    pub fn new((cx0, cx1): (i32, i32), (cy0, cy1): (i32, i32)) -> Self {
-        let (chunks_wide, chunks_high) = (cx1 - cx0 + 1, cy1 - cy0 + 1);
-        Self {
-            cx0,
-            cy0,
-            chunks_wide,
-            chunks_high,
-            #[allow(clippy::cast_sign_loss)]
-            inputs: vec![None; (chunks_wide * chunks_high * 1024) as usize],
-        }
-    }
-
-    fn slot(&self, x: i32, y: i32) -> Option<usize> {
-        let (i, j) = (x - self.cx0 * 32, y - self.cy0 * 32);
-        #[allow(clippy::cast_sign_loss)]
-        ((0..self.chunks_wide * 32).contains(&i) && (0..self.chunks_high * 32).contains(&j))
-            .then(|| (j * self.chunks_wide * 32 + i) as usize)
-    }
-
-    fn get(&self, x: i32, y: i32) -> Option<TileInputs> {
-        self.slot(x, y).and_then(|k| self.inputs[k])
-    }
-}
+/// The [`TileInputs`] a correction pass keeps ([`corrected_tiles_keeping`]), so
+/// the generator does not evaluate the stack again.
+pub type KeptInputs = KeptTiles<TileInputs>;
 
 /// `FulgoraStack::corrected_tiles`, keeping what the entity generator reads at
 /// every tile the pass resolves inside `keep`'s chunks. The tiles are the same.
@@ -326,12 +295,14 @@ pub fn corrected_tiles_keeping(
     let mut stack = stack.borrow_mut();
     stack.corrected_tiles_with(origin, size, margin_chunks, &mut |stack, x, y| {
         let at = At::tile(x, y);
-        let Some(slot) = keep.slot(x, y) else {
+        if !keep.holds(x, y) {
             return stack.tile_at(at);
-        };
-        let f = stack.eval_at(at);
-        keep.inputs[slot] = Some(TileInputs::new(at, &f, scrap_frequency));
-        f.tile()
+        }
+        tile_from_correction_id(keep.read(x, y, || {
+            let f = stack.eval_at(at);
+            let inputs = TileInputs::new(at, &f, scrap_frequency);
+            (correction_id(f.tile()), Some(inputs))
+        }))
     })
 }
 

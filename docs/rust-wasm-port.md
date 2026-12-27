@@ -4364,14 +4364,19 @@ Four changes evaluate less for the same bytes:
   octave (`GridCell`), and Voronoi keeps the points around the last cell. A
   pyramid also takes its nearest point from the search `cell_id` just did.
 
-What is left is about one evaluation per tile per worker. High still evaluates again
-what Fast did (45% of High's tiles at 15 workers) and what the neighbouring
-workers do.
+What is left is about one evaluation per tile per worker, plus what the
+neighbouring workers do too. High used to repeat what Fast did as well; see "High
+takes over what Fast did" below.
 
 Before and after, `all`, seed 123456, 15 workers, headless Chrome with no DevTools
 attached, hammond while other jobs ran (load 9 to 14, this run included). Five
 alternating pairs of builds: medians of 15 pictures for Fast and finished, and
 of 5 for High only.
+
+These times come from the first commit of #658. A later commit in the same PR
+removed a hidden gradient cache and costs 1 to 3% of a tile's CPU time, so the
+merged engine is that much slower than this table and than the Fast, then High
+table above.
 
 | planet | Fast | finished | High only |
 | --- | ---: | ---: | ---: |
@@ -4384,6 +4389,59 @@ of 5 for High only.
 The old and new modules drew the same bytes for 12,900 worker tiles: every view
 that reads the accuracy plus terrain, three seeds, default and moved sliders, both
 accuracies, and the app's own plans for 3, 4, 7, 11 and 15 workers.
+
+### High takes over what Fast did (2026-12-26)
+
+The default setting renders each worker tile twice, Fast then High, and High needs
+most of what Fast worked out. The module keeps it between the two requests
+(`crates/fmw-wasm/src/carry.rs`); the ABI did not change. Two things are kept:
+
+- **The raw tiles Fast resolved**, with the values its entity generator read
+  there (`tiles::kept::KeptTiles`, one type for all five planets now). They
+  depend on the surface and the tile alone. The corrected tiles are not
+  reused, because High corrects a wider area.
+- **Each chunk's entity queue.** A queue reads the corrected tiles too, so Fast
+  notes the box of tiles each chunk's queue read. High takes a queue only if
+  every tile in that box is inside Fast's area and unchanged in its own.
+
+**The key is the whole request, with only the accuracy word blanked.** Do not
+replace it with a list of fields: a new field would then be missed silently.
+A request with no match evaluates everything, as before.
+
+**There is one slot.** Every render empties it first, a refused one too, a Fast
+entity render fills
+it, and High frees it. A cancelled pass needs no special case: a replaced worker
+starts with a new instance, and a kept one has an empty slot or a slot whose key
+decides.
+
+**A High tile must run on the worker that did the Fast one.** `createRenderPool`
+hands tile `i` to slot `i` in both passes, and `planForPool` cuts one tile per
+worker from 4 workers up, so that already holds and nothing was moved. With 3
+workers or fewer there are more tiles than workers, and most High tiles find
+another tile's state and evaluate.
+
+Time to the finished picture before and after, `all`, seed 123456, headless Chrome
+with no DevTools attached, on hammond while other jobs ran. Alternating builds,
+medians of 15 pictures (9 for 3 workers):
+
+| planet | 15 workers | 7 workers | 4 workers | 3 workers |
+| --- | ---: | ---: | ---: | ---: |
+| Nauvis | 0.99 to 0.71 s | 1.35 to 0.90 s | 1.86 to 1.21 s | 2.50 to 2.47 s |
+| Vulcanus | 1.56 to 1.15 s | 2.14 to 1.47 s | 2.91 to 1.94 s | 4.01 to 3.94 s |
+| Gleba | 1.43 to 1.08 s | 1.94 to 1.38 s | 2.74 to 1.86 s | 3.65 to 3.77 s |
+| Fulgora | 1.15 to 0.88 s | 1.59 to 1.15 s | 2.19 to 1.51 s | 2.92 to 2.98 s |
+| Aquilo | 0.49 to 0.39 s | 0.66 to 0.47 s | 0.88 to 0.61 s | 1.16 to 1.18 s |
+
+The Fast picture takes as long as before, and so does a High picture drawn alone.
+
+A worker's WASM memory never shrinks, so its highest point is the cost. After one
+Fast and one High tile of one planet it is 0 to 10 MiB higher than before. After
+all five planets on one worker it is 48 MiB at 15 workers (28 before) and 109 MiB
+at 4 (76 before). It does not grow after the first round of tiles.
+
+`carry.rs` checks that a change to any byte of the request takes nothing, and that
+a queue is dropped when a tile it read changed. `test/wasmFastThenHigh.spec.ts`
+compares the pictures with those of a new instance.
 
 ### Performance
 

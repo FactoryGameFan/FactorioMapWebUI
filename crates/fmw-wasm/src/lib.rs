@@ -11,6 +11,7 @@
 //! memory, read a result back - before any noise math depended on it.
 
 pub mod abi;
+mod carry;
 mod chart;
 pub mod render;
 
