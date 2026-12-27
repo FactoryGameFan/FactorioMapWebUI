@@ -40,6 +40,8 @@ export interface EngineExports {
   request_bytes: () => number;
   abi_version: () => number;
   render_request: (len: number) => number;
+  /** Fast tiles held for the High renders that may follow. Only tests read it. */
+  held_tiles: () => number;
   /**
    * Sweep a strided box and write `[cell_id, cell_x, cell_y]` per position.
    *

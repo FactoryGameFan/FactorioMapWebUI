@@ -15,25 +15,34 @@
 //! blanked. A field added to the ABI later is part of the key without anyone
 //! remembering to add it. Any other request finds nothing and evaluates.
 //!
-//! One slot. Every render empties it before it starts, so it never holds more
-//! than one Fast tile's worth, and a High render frees what it used.
+//! **The state of several tiles, all of one picture.** A pool of 1 to 3 workers
+//! draws more tiles than it has workers, so a worker does two to four Fast
+//! tiles before the first High one. A render of any other picture, or a
+//! refused request, drops everything held; a High render frees what it used;
+//! and what is held never passes `HELD_BYTES_MAX`, the oldest going first.
 
-use crate::abi::{Accuracy, ACCURACY_OFFSET};
+use crate::abi::{tile_fields, Accuracy, ACCURACY_OFFSET};
 use core::any::Any;
 use core::cell::{Cell, RefCell};
 use fmw_noise::placement::generate::Queued;
 use fmw_noise::tiles::kept::KeptTiles;
 
+/// The most a worker holds between renders. A worker's memory never shrinks,
+/// so this bounds what a small machine pays for the whole visit.
+const HELD_BYTES_MAX: usize = 96 << 20;
+
 /// What one Fast render left, or nothing.
 #[derive(Default)]
 pub struct Left {
     key: Vec<u8>,
+    bytes: usize,
     kept: Option<Box<dyn Any>>,
     queues: Option<Box<dyn Any>>,
 }
 
 thread_local! {
-    static SLOT: RefCell<Option<Left>> = const { RefCell::new(None) };
+    /// What earlier Fast renders of one picture left, oldest first.
+    static HELD: RefCell<Vec<Left>> = const { RefCell::new(Vec::new()) };
 }
 
 /// `request` with the accuracy word blanked.
@@ -41,6 +50,20 @@ fn key(request: &[u8]) -> Vec<u8> {
     let mut k = request.to_vec();
     k[ACCURACY_OFFSET..ACCURACY_OFFSET + 4].fill(0);
     k
+}
+
+/// Whether two keys are tiles of one picture: the same but for the fields that
+/// say which tile. This decides only what is worth holding, never what a
+/// render takes over.
+fn same_picture(a: &[u8], b: &[u8]) -> bool {
+    let blank = |k: &[u8]| {
+        let mut k = k.to_vec();
+        for field in tile_fields(&k) {
+            k[field].fill(0);
+        }
+        k
+    };
+    blank(a) == blank(b)
 }
 
 /// A rectangle of corrected tiles, row-major from `(ox, oy)`, `aw` wide.
@@ -79,6 +102,11 @@ struct Queues<T> {
 }
 
 impl<T: Copy + PartialEq> Queues<T> {
+    fn bytes(&self) -> usize {
+        let queued: usize = self.chunks.iter().map(|(_, _, q)| q.len()).sum();
+        size_of_val(&*self.tiles) + size_of_val(&*self.chunks) + queued * size_of::<Queued>()
+    }
+
     /// `chunk`'s queue, if every tile it read is inside this area and the same
     /// in `now`. A read outside this area gave `None`, and `now` may hold a
     /// tile there, so it rules the queue out.
@@ -101,10 +129,15 @@ impl<T: Copy + PartialEq> Queues<T> {
     }
 }
 
-/// Empty the slot and hand over what it held. Every render calls this before
+/// Hand over everything held, and hold nothing. Every render calls this before
 /// it looks at its request, so a refused request frees the state too.
-pub fn empty_slot() -> Left {
-    SLOT.with_borrow_mut(Option::take).unwrap_or_default()
+pub fn take_held() -> Vec<Left> {
+    HELD.take()
+}
+
+/// How many tiles are held, for the tests that draw through the module.
+pub fn held_tiles() -> usize {
+    HELD.with_borrow(Vec::len)
 }
 
 /// What one render takes over, and what it leaves.
@@ -113,13 +146,20 @@ pub struct Carry {
     /// What this render leaves; `None` for High, whose work nothing reads
     /// afterwards.
     leaving: Option<Left>,
+    /// The other tiles of this picture, for renders still to come.
+    others: Vec<Left>,
 }
 
 impl Carry {
-    /// Take over `left` if this is the High render of the request that left
-    /// it. `request` must have decoded.
-    pub fn new(left: Left, request: &[u8], accuracy: Accuracy) -> Self {
+    /// Take over this tile's part of `held` if this is the High render of a
+    /// request that left one. `request` must have decoded.
+    pub fn new(mut held: Vec<Left>, request: &[u8], accuracy: Accuracy) -> Self {
         let key = key(request);
+        if held.first().is_some_and(|l| !same_picture(&l.key, &key)) {
+            held.clear();
+        }
+        let this = held.iter().position(|l| l.key == key);
+        let earlier = this.map(|i| held.remove(i)).unwrap_or_default();
         match accuracy {
             Accuracy::Fast => Self {
                 earlier: Left::default(),
@@ -127,14 +167,12 @@ impl Carry {
                     key,
                     ..Left::default()
                 }),
+                others: held,
             },
             Accuracy::High => Self {
-                earlier: if left.key == key {
-                    left
-                } else {
-                    Left::default()
-                },
+                earlier,
                 leaving: None,
+                others: held,
             },
         }
     }
@@ -154,6 +192,7 @@ impl Carry {
     /// Leave `kept` for the High render that may follow, if this is a Fast one.
     pub fn leave<V: Copy + 'static>(&mut self, kept: Option<KeptTiles<V>>) {
         if let (Some(l), Some(k)) = (&mut self.leaving, kept) {
+            l.bytes += k.bytes();
             l.kept = Some(Box::new(k));
         }
     }
@@ -192,24 +231,30 @@ impl Carry {
             noted.push((c, reads.get(), q));
         }
         let queues = noted.iter().map(|(_, _, q)| q.clone()).collect();
-        leaving.queues = Some(Box::new(Queues {
+        let noted = Queues {
             tiles: area.tiles.to_vec(),
             ox: area.ox,
             oy: area.oy,
             aw: area.aw,
             chunks: noted,
-        }));
+        };
+        leaving.bytes += noted.bytes();
+        leaving.queues = Some(Box::new(noted));
         queues
     }
 }
 
-/// A finished render hands over what it leaves. One that left nothing (a view
-/// or a zoom with no real-surface entities) leaves the slot empty.
+/// A finished render hands on what it leaves, and the other tiles. One that
+/// kept nothing (a view or a zoom with no real-surface entities) leaves
+/// nothing.
 impl Drop for Carry {
     fn drop(&mut self) {
-        if let Some(l) = self.leaving.take().filter(|l| l.kept.is_some()) {
-            SLOT.set(Some(l));
+        let mut held = core::mem::take(&mut self.others);
+        held.extend(self.leaving.take().filter(|l| l.kept.is_some()));
+        while held.iter().map(|l| l.bytes).sum::<usize>() > HELD_BYTES_MAX {
+            held.remove(0);
         }
+        HELD.set(held);
     }
 }
 
@@ -220,7 +265,7 @@ mod tests {
 
     const CHUNK: (i64, i64) = (0, 0);
 
-    /// Any bytes: the slot never reads a request's fields.
+    /// Any bytes: only the planet code is read, and this one has no boxes.
     fn request() -> Vec<u8> {
         (0..200u8).collect()
     }
@@ -232,7 +277,7 @@ mod tests {
     /// Do what a Fast render of `request` does: resolve tile (3, 4) of chunk
     /// (0, 0) and queue the chunk, reading tiles (0, 0) to (reach, 0).
     fn fast(request: &[u8], tiles: &[u8], reach: i64) {
-        let mut carry = Carry::new(empty_slot(), request, Accuracy::Fast);
+        let mut carry = Carry::new(take_held(), request, Accuracy::Fast);
         let mut kept = KeptTiles::new((0, 0), (0, 0));
         carry.start(Some(&mut kept));
         kept.read(3, 4, || (7, Some(1.5f32)));
@@ -257,7 +302,7 @@ mod tests {
     /// What a High render of `request` takes over: whether the tile, and
     /// whether the queue.
     fn high(request: &[u8], tiles: &[u8]) -> (bool, bool) {
-        let mut carry = Carry::new(empty_slot(), request, Accuracy::High);
+        let mut carry = Carry::new(take_held(), request, Accuracy::High);
         let mut kept = KeptTiles::<f32>::new((-1, 1), (-1, 1));
         carry.start(Some(&mut kept));
         let mut evaluated = false;
@@ -295,34 +340,111 @@ mod tests {
         assert_eq!(high(&longer, &TILES), (false, false));
     }
 
-    /// The newest Fast render is the one held, and a render that leaves
-    /// nothing still empties the slot.
+    /// Request `n` of one picture: another tile, so another size field.
+    fn tile(n: u8) -> Vec<u8> {
+        let mut r = request();
+        r[20] = n;
+        r
+    }
+
+    /// The pool draws every Fast tile before the first High one, so a worker
+    /// with several tiles needs them all, in any order.
     #[test]
-    fn a_later_render_replaces_or_empties_the_slot() {
+    fn the_tiles_of_one_picture_are_held_together() {
+        for n in 0..4 {
+            fast(&tile(n), &TILES, 31);
+        }
+        assert_eq!(held_tiles(), 4);
+        for (n, left) in [(2, 3), (0, 2), (3, 1), (1, 0)] {
+            assert_eq!(high(&tile(n), &TILES), (true, true), "tile {n}");
+            assert_eq!(held_tiles(), left);
+        }
+    }
+
+    /// A High tile another worker drew the Fast one of takes nothing, and
+    /// leaves the rest alone.
+    #[test]
+    fn a_tile_that_is_not_held_leaves_the_others() {
+        fast(&tile(0), &TILES, 31);
+        assert_eq!(high(&tile(1), &TILES), (false, false));
+        assert_eq!(high(&tile(0), &TILES), (true, true));
+    }
+
+    /// The same picture asked for again, after a High pass that was given up.
+    #[test]
+    fn a_tile_is_held_once() {
+        for n in [0, 1, 0, 1, 1] {
+            fast(&tile(n), &TILES, 31);
+        }
+        assert_eq!(held_tiles(), 2);
+    }
+
+    /// The cap, with tiles of 40 MiB each: the oldest goes first, and a tile
+    /// over the cap on its own is not held at all.
+    #[test]
+    fn what_is_held_stays_under_the_cap() {
+        type Big = [u8; 1023];
+        let leave = |n, chunks: i32| {
+            let mut carry = Carry::new(take_held(), &tile(n), Accuracy::Fast);
+            carry.leave(Some(KeptTiles::<Big>::new((1, chunks), (0, 0))));
+        };
+        let keys = || HELD.with_borrow(|h| h.iter().map(|l| l.key[20]).collect::<Vec<_>>());
+        for (n, held) in [
+            (0, vec![0]),
+            (1, vec![0, 1]),
+            (2, vec![1, 2]),
+            (3, vec![2, 3]),
+        ] {
+            leave(n, 40);
+            assert_eq!(keys(), held);
+            let bytes: usize = HELD.with_borrow(|h| h.iter().map(|l| l.bytes).sum());
+            assert!(
+                (80 << 20..=HELD_BYTES_MAX).contains(&bytes) || n == 0,
+                "{bytes}"
+            );
+        }
+        leave(4, 97);
+        assert_eq!(keys(), [0u8; 0]);
+    }
+
+    /// The queues count towards the cap too.
+    #[test]
+    fn a_tiles_size_counts_its_queues() {
+        fast(&request(), &TILES, 31);
+        let kept = KeptTiles::<f32>::new((0, 0), (0, 0)).bytes();
+        let bytes = HELD.with_borrow(|h| h[0].bytes);
+        assert!(bytes >= kept + TILES.len() + size_of::<Queued>(), "{bytes}");
+    }
+
+    /// Another picture frees what was held, whether it leaves anything or not.
+    #[test]
+    fn another_picture_replaces_or_empties_what_is_held() {
         let mut other = request();
         other[0] ^= 1;
-        fast(&request(), &TILES, 31);
+        fast(&tile(0), &TILES, 31);
+        fast(&tile(1), &TILES, 31);
         fast(&other, &TILES, 31);
+        assert_eq!(held_tiles(), 1);
         assert_eq!(high(&request(), &TILES), (false, false));
 
         fast(&request(), &TILES, 31);
-        drop(Carry::new(empty_slot(), &other, Accuracy::Fast));
-        assert!(SLOT.with_borrow(Option::is_none));
+        drop(Carry::new(take_held(), &other, Accuracy::Fast));
+        assert_eq!(held_tiles(), 0);
         assert_eq!(high(&request(), &TILES), (false, false));
     }
 
     /// A refused request, here one too short to decode, frees the state.
     #[test]
-    fn a_refused_request_empties_the_slot() {
+    fn a_refused_request_frees_everything() {
         fast(&request(), &TILES, 31);
         assert_ne!(crate::render::render(&[0; 8], &mut []), Status::Ok);
-        assert!(SLOT.with_borrow(Option::is_none));
+        assert_eq!(held_tiles(), 0);
     }
 
     /// A window over the kept-tile cap keeps no copy of its queues.
     #[test]
     fn a_render_that_keeps_no_tiles_notes_no_queues() {
-        let mut carry = Carry::new(empty_slot(), &request(), Accuracy::Fast);
+        let mut carry = Carry::new(take_held(), &request(), Accuracy::Fast);
         carry.start::<f32>(None);
         let q = carry.queue_chunks(area(&TILES), &[CHUNK], |_, _| queued(1));
         assert_eq!(q, [queued(1)]);

@@ -1190,6 +1190,13 @@ pub extern "C" fn request_bytes() -> u32 {
     abi::REQUEST_BYTES as u32
 }
 
+/// How many Fast tiles this instance holds for the High renders that may
+/// follow (`carry.rs`). Nothing in the app reads it; the tests do.
+#[unsafe(no_mangle)]
+pub extern "C" fn held_tiles() -> u32 {
+    carry::held_tiles() as u32
+}
+
 /// The ABI version this module speaks.
 #[unsafe(no_mangle)]
 pub extern "C" fn abi_version() -> u32 {

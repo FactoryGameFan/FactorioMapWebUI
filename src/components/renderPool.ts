@@ -67,6 +67,8 @@ export function createRenderPool(opts: RenderPoolOptions): RenderPool {
   // never paint over a newer one.
   let generation = 0;
   let nextId = 1;
+  // Which slot drew each tile of the latest render, by its place in the plan.
+  let lastSlots: number[] = [];
 
   return {
     async render(req, onTile) {
@@ -86,15 +88,35 @@ export function createRenderPool(opts: RenderPoolOptions): RenderPool {
       };
       const queue = opts.plan(full);
 
-      let next = 0;
+      // A worker's engine keeps what a Fast tile worked out for the High tile
+      // of the same request (`crates/fmw-wasm/src/carry.rs`), so a High render
+      // gives each slot the tiles it drew last time. This is about speed only:
+      // on any other slot, or after another request, the tile is worked out
+      // from nothing.
+      const before = req.accuracy === "high" ? lastSlots : [];
+      const slots: number[] = [];
+      lastSlots = slots;
+      const waiting = queue.map((_, i) => i);
+      const takeTile = (slot: number): number | undefined => {
+        const mine = waiting.findIndex((i) => (before[i] ?? slot) === slot);
+        // With none of its own left, a slot takes the last tile of the slot
+        // that has the most waiting, so nothing idles while a tile waits.
+        const left = (i: number) => waiting.filter((j) => before[j] === before[i]).length;
+        const at =
+          mine >= 0 ? mine : waiting.reduce((a, i, k) => (left(i) >= left(waiting[a]) ? k : a), 0);
+        return waiting.splice(at, 1)[0];
+      };
+
       let painted = 0;
       let aborted = false;
 
       const runSlot = async (slot: number): Promise<void> => {
         for (;;) {
           if (aborted || gen !== generation) return;
-          const tile = queue[next++];
-          if (!tile) return;
+          const index = takeTile(slot);
+          if (index === undefined) return;
+          const tile = queue[index];
+          slots[index] = slot;
           const result = await opts.execute(
             {
               ...req,
