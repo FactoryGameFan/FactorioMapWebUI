@@ -225,17 +225,27 @@ describe("createRenderPool", () => {
     const { calls, execute, settle } = controlled();
     const pool = createRenderPool({ size: 2, plan: (f) => planTiles(f, 2), execute });
     const fast = pool.render(FAST, () => {});
+    settle(1); // so slot 1 takes the third tile
+    await turn();
     pool.cancel();
     settle(0);
-    settle(1);
+    settle(2);
     expect(await fast).toBe(false);
+    expect(calls.map((c) => c.slot)).toEqual([0, 1, 1]);
+
     const high = pool.render(HIGH, () => {});
-    for (const i of [2, 3, 4, 5]) {
+    for (const i of [3, 4, 5, 6]) {
       settle(i);
       await turn();
     }
     expect(await high).toBe(true);
-    expect(new Set(calls.slice(2).map(at)).size).toBe(4);
+    // The three Fast tiles go back to their slots, and slot 0 takes the last.
+    expect(calls.slice(3).map((c) => [at(c), c.slot])).toEqual([
+      ["0,0", 0],
+      ["2,0", 1],
+      ["2,2", 0],
+      ["0,2", 1],
+    ]);
   });
 
   it("hands Fast tiles out in plan order, so they paint from the top", async () => {

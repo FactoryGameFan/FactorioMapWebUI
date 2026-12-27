@@ -43,6 +43,8 @@ pub struct Left {
 thread_local! {
     /// What earlier Fast renders of one picture left, oldest first.
     static HELD: RefCell<Vec<Left>> = const { RefCell::new(Vec::new()) };
+    /// How many renders have taken a tile over. Only tests read it.
+    static TAKEN_OVER: Cell<u32> = const { Cell::new(0) };
 }
 
 /// `request` with the accuracy word blanked.
@@ -103,7 +105,7 @@ struct Queues<T> {
 
 impl<T: Copy + PartialEq> Queues<T> {
     fn bytes(&self) -> usize {
-        let queued: usize = self.chunks.iter().map(|(_, _, q)| q.len()).sum();
+        let queued: usize = self.chunks.iter().map(|(_, _, q)| q.capacity()).sum();
         size_of_val(&*self.tiles) + size_of_val(&*self.chunks) + queued * size_of::<Queued>()
     }
 
@@ -138,6 +140,11 @@ pub fn take_held() -> Vec<Left> {
 /// How many tiles are held, for the tests that draw through the module.
 pub fn held_tiles() -> usize {
     HELD.with_borrow(Vec::len)
+}
+
+/// How many renders have taken a Fast tile over, for the same tests.
+pub fn tiles_taken_over() -> u32 {
+    TAKEN_OVER.get()
 }
 
 /// What one render takes over, and what it leaves.
@@ -186,6 +193,7 @@ impl Carry {
         let earlier = self.earlier.kept.take();
         if let (Some(k), Some(e)) = (kept, earlier.and_then(|e| e.downcast().ok())) {
             k.start_from(&e);
+            TAKEN_OVER.set(TAKEN_OVER.get() + 1);
         }
     }
 
@@ -220,6 +228,7 @@ impl Carry {
                 .collect();
         };
         let mut noted = Vec::with_capacity(chunks.len());
+        let mut queues = Vec::with_capacity(chunks.len());
         for &c in chunks {
             let reads = Cell::new(NO_READS);
             let at = |x: i64, y: i64| {
@@ -228,9 +237,10 @@ impl Carry {
                 area.at(x, y)
             };
             let q = queue(&at, c);
-            noted.push((c, reads.get(), q));
+            // The copy is what is held: it has no spare capacity.
+            noted.push((c, reads.get(), q.clone()));
+            queues.push(q);
         }
-        let queues = noted.iter().map(|(_, _, q)| q.clone()).collect();
         let noted = Queues {
             tiles: area.tiles.to_vec(),
             ox: area.ox,
@@ -414,6 +424,22 @@ mod tests {
         let kept = KeptTiles::<f32>::new((0, 0), (0, 0)).bytes();
         let bytes = HELD.with_borrow(|h| h[0].bytes);
         assert!(bytes >= kept + TILES.len() + size_of::<Queued>(), "{bytes}");
+    }
+
+    /// The generator's own queue has room to spare. What is held has not, or
+    /// the cap would count less than the memory it takes.
+    #[test]
+    fn a_held_queue_has_no_spare_capacity() {
+        let mut carry = Carry::new(take_held(), &request(), Accuracy::Fast);
+        carry.queue_chunks(area(&TILES), &[CHUNK], |_, _| {
+            let mut q = Vec::with_capacity(1000);
+            q.extend(queued(1));
+            q
+        });
+        let left = carry.leaving.take().expect("a Fast render leaves");
+        let queues = left.queues.and_then(|q| q.downcast::<Queues<u8>>().ok());
+        assert_eq!(queues.expect("its queues").chunks[0].2.capacity(), 1);
+        assert!(left.bytes < 1000 * size_of::<Queued>(), "{}", left.bytes);
     }
 
     /// Another picture frees what was held, whether it leaves anything or not.

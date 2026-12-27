@@ -42,6 +42,8 @@ export interface EngineExports {
   render_request: (len: number) => number;
   /** Fast tiles held for the High renders that may follow. Only tests read it. */
   held_tiles: () => number;
+  /** High renders that took a Fast tile over, ever. Only tests read it. */
+  tiles_taken_over: () => number;
   /**
    * Sweep a strided box and write `[cell_id, cell_x, cell_y]` per position.
    *

@@ -88,8 +88,8 @@ describe.each(PLANETS)("High after Fast on %s", (planet) => {
 
 /**
  * The pool and the module together, with one instance per slot as in the app.
- * `held` counts the Fast tiles each instance holds, so a High tile that takes
- * one over is a drop of one.
+ * `held` counts the Fast tiles the instances hold, and `hits` the High tiles
+ * of one picture that took one over.
  */
 describe.each([1, 2, 3, 4])("Fast then High on a pool of %i", (size) => {
   const FULL = { ...request({}), width: 96, height: 96, originX: -64, originY: -96 };
@@ -101,9 +101,9 @@ describe.each([1, 2, 3, 4])("Fast then High on a pool of %i", (size) => {
       size,
       plan: (full) => planForPool(full, size),
       execute: async (req, slot) => {
-        const before = slots[slot].held_tiles();
+        const before = slots[slot].tiles_taken_over();
         const result = runRenderRequest(req, slots[slot]);
-        if (req.accuracy === "high") hits += before - slots[slot].held_tiles();
+        hits += slots[slot].tiles_taken_over() - before;
         return result;
       },
     });
@@ -149,6 +149,14 @@ describe.each([1, 2, 3, 4])("Fast then High on a pool of %i", (size) => {
     const cut = picture({ planet, accuracy: "fast" });
     pool.cancel();
     expect((await cut).ok).toBe(false);
+    // Each slot had finished one tile, and keeps it for the High pass.
+    const afterCut = await picture({ planet });
+    expect(afterCut.hits).toBe(size);
+    expect(afterCut.tiles === want).toBe(true);
+
+    const cutAgain = picture({ planet, accuracy: "fast" });
+    pool.cancel();
+    await cutAgain;
     await picture({ planet, accuracy: "fast" });
     expect(held()).toBe(tiles);
     expect((await picture({ planet })).tiles === want).toBe(true);
@@ -157,6 +165,7 @@ describe.each([1, 2, 3, 4])("Fast then High on a pool of %i", (size) => {
     await picture({ planet, accuracy: "fast" });
     const moved = await picture({ planet, seed0: 7 });
     expect(held()).toBe(0);
+    expect(moved.hits).toBe(0);
     expect(moved.tiles === want).toBe(false);
     expect(moved.tiles === (await fresh({ seed0: 7 }))).toBe(true);
   });
