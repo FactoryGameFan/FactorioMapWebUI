@@ -645,26 +645,57 @@ pub fn real_surface_window(
     margin_chunks: i32,
     keep_max_chunks: i64,
 ) -> AquiloSurfaceWindow {
-    let cx = (
-        origin.0.div_euclid(CHUNK) - ring,
-        (origin.0 + size.0 - 1).div_euclid(CHUNK) + ring,
-    );
-    let cy = (
-        origin.1.div_euclid(CHUNK) - ring,
-        (origin.1 + size.1 - 1).div_euclid(CHUNK) + ring,
-    );
-    let area_origin = (cx.0 * CHUNK, cy.0 * CHUNK);
-    let area_size = ((cx.1 - cx.0 + 1) * CHUNK, (cy.1 - cy.0 + 1) * CHUNK);
+    let mut kept = kept_window(origin, size, ring, keep_max_chunks);
+    real_surface_window_keeping(stack, origin, size, ring, margin_chunks, kept.as_mut())
+}
+
+/// The chunks of a window and `ring` more on each side, as `(x, y)` ranges.
+fn window_chunks(origin: (i64, i64), size: (i64, i64), ring: i64) -> ((i64, i64), (i64, i64)) {
+    let range = |o: i64, s: i64| {
+        (
+            o.div_euclid(CHUNK) - ring,
+            (o + s - 1).div_euclid(CHUNK) + ring,
+        )
+    };
+    (range(origin.0, size.0), range(origin.1, size.1))
+}
+
+/// Room for the fields [`real_surface_window_keeping`] keeps, if the area is
+/// at most `max_chunks` chunks.
+#[must_use]
+pub fn kept_window(
+    origin: (i64, i64),
+    size: (i64, i64),
+    ring: i64,
+    max_chunks: i64,
+) -> Option<KeptFields> {
+    let (cx, cy) = window_chunks(origin, size, ring);
     let chunks = (cx.1 - cx.0 + 1) * (cy.1 - cy.0 + 1);
     #[allow(clippy::cast_possible_truncation)]
-    let mut kept = (chunks <= keep_max_chunks)
-        .then(|| KeptFields::new((cx.0 as i32, cx.1 as i32), (cy.0 as i32, cy.1 as i32)));
+    (chunks <= max_chunks)
+        .then(|| KeptFields::new((cx.0 as i32, cx.1 as i32), (cy.0 as i32, cy.1 as i32)))
+}
+
+/// [`real_surface_window`] keeping the fields it evaluates in `kept`, and
+/// reading the ones already there.
+#[must_use]
+pub fn real_surface_window_keeping(
+    stack: &RefCell<AquiloStack>,
+    origin: (i64, i64),
+    size: (i64, i64),
+    ring: i64,
+    margin_chunks: i32,
+    mut kept: Option<&mut KeptFields>,
+) -> AquiloSurfaceWindow {
+    let (cx, cy) = window_chunks(origin, size, ring);
+    let area_origin = (cx.0 * CHUNK, cy.0 * CHUNK);
+    let area_size = ((cx.1 - cx.0 + 1) * CHUNK, (cy.1 - cy.0 + 1) * CHUNK);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let tiles = stack.borrow_mut().corrected_tiles_keeping(
         (area_origin.0 as i32, area_origin.1 as i32),
         (area_size.0 as u32, area_size.1 as u32),
         margin_chunks,
-        kept.as_mut(),
+        kept.as_deref_mut(),
     );
     let mut window = AquiloSurfaceWindow {
         area_origin,
@@ -674,7 +705,7 @@ pub fn real_surface_window(
         shown: Vec::new(),
     };
     let lookup = |tx: i64, ty: i64| window.tile(tx, ty);
-    let placed = place_chunks(stack, &lookup, kept.as_ref(), &columns(cx, cy));
+    let placed = place_chunks(stack, &lookup, kept.as_deref(), &columns(cx, cy));
     window.placed = placed;
     // Then the wells rewrite the water near them. The entities were placed
     // from the tiles before it, as in the game's forced request.

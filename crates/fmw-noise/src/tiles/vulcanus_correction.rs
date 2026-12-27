@@ -141,9 +141,10 @@ pub fn corrected_tiles_keeping(
     keep: &mut KeptInputs,
 ) -> Vec<VulcanusTile> {
     let mut raw = |x: i32, y: i32| {
-        let (tile, inputs) = TileInputs::with_tile(stack, At::tile(x, y));
-        keep.put(x, y, inputs);
-        tile_id(tile)
+        keep.read(x, y, || {
+            let (tile, inputs) = TileInputs::with_tile(stack, At::tile(x, y));
+            (tile_id(tile), Some(inputs))
+        })
     };
     corrected(&mut raw, origin, size, margin_chunks)
 }

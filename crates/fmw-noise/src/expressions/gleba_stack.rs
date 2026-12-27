@@ -22,6 +22,7 @@ use crate::expressions::gleba_resources::{
 use crate::expressions::gleba_terrain::{GlebaControls, GlebaTerrain, GlebaTerrainFields};
 use crate::tiles::correction::correct_window;
 use crate::tiles::gleba_catalog::{resolve_tile, GlebaTile, TILE_ORDER};
+use crate::tiles::kept::KeptTiles;
 
 /// What a render fixes: the map seed (the Gleba surface seed, which a preview
 /// derives and a tier-1 capture forces) and the terrain controls.
@@ -184,11 +185,15 @@ impl GlebaStack {
     ) -> Vec<GlebaTile> {
         let layers = gleba_layers();
         let mut raw = |x: i32, y: i32| {
-            let f = self.eval_at(At::tile(x, y));
-            if let Some(k) = keep.as_deref_mut() {
-                k.put(x, y, ResourceInputs::from(&f));
+            let at = At::tile(x, y);
+            match keep.as_deref_mut() {
+                Some(k) => k.read(x, y, || {
+                    let f = self.eval_at(at);
+                    let inputs = ResourceInputs::from(&f).pack();
+                    (tile_id(resolve_tile(&f)), Some(inputs))
+                }),
+                None => tile_id(self.tile_at(at)),
             }
-            tile_id(resolve_tile(&f))
         };
         correct_window(&mut raw, &layers, None, origin, size, margin_chunks)
             .into_iter()
@@ -197,50 +202,10 @@ impl GlebaStack {
     }
 }
 
-/// The resource inputs of the tiles of a rectangle of chunks, filled as a
-/// correction pass evaluates them ([`GlebaStack::corrected_tiles_keeping`]).
-/// Held as f32s, which is exact: about 40 KB a chunk.
-pub struct KeptInputs {
-    x0: i32,
-    y0: i32,
-    width: i32,
-    height: i32,
-    inputs: Vec<Option<[f32; 9]>>,
-}
-
-impl KeptInputs {
-    /// Room for the tiles of chunks `cx0..=cx1` by `cy0..=cy1`.
-    #[must_use]
-    pub fn new((cx0, cx1): (i32, i32), (cy0, cy1): (i32, i32)) -> Self {
-        let (width, height) = ((cx1 - cx0 + 1) * 32, (cy1 - cy0 + 1) * 32);
-        Self {
-            x0: cx0 * 32,
-            y0: cy0 * 32,
-            width,
-            height,
-            inputs: vec![None; (width * height) as usize],
-        }
-    }
-
-    fn index(&self, x: i32, y: i32) -> Option<usize> {
-        let (i, j) = (x - self.x0, y - self.y0);
-        ((0..self.width).contains(&i) && (0..self.height).contains(&j))
-            .then(|| (j * self.width + i) as usize)
-    }
-
-    fn put(&mut self, x: i32, y: i32, f: ResourceInputs) {
-        if let Some(i) = self.index(x, y) {
-            self.inputs[i] = Some(f.pack());
-        }
-    }
-
-    /// The kept inputs of tile `(x, y)`, if a correction pass evaluated it.
-    #[must_use]
-    pub fn get(&self, x: i32, y: i32) -> Option<ResourceInputs> {
-        self.index(x, y)
-            .and_then(|i| self.inputs[i].as_ref().map(ResourceInputs::unpack))
-    }
-}
+/// The resource inputs a correction pass keeps
+/// ([`GlebaStack::corrected_tiles_keeping`]), packed as f32s, which hold them
+/// exactly.
+pub type KeptInputs = KeptTiles<[f32; 9]>;
 
 /// The margin, in chunks, [`GlebaStack::corrected_tiles`] corrects around a
 /// window for the renderer. See `gleba_corrected_tiles_against_the_real_surface`

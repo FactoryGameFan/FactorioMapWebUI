@@ -15,6 +15,7 @@ use crate::expressions::aquilo_resources::{
 use crate::expressions::aquilo_terrain::{AquiloTerrain, AquiloTerrainFields};
 use crate::tiles::aquilo_catalog::{resolve_tile, AquiloTile, TILE_ORDER};
 use crate::tiles::correction::correct_window;
+use crate::tiles::kept::KeptTiles;
 
 /// What a render fixes: the map seed (the Aquilo surface seed, which a preview
 /// derives and a tier-1 capture forces) and the three resource controls.
@@ -124,11 +125,14 @@ impl AquiloStack {
             .chain(TILE_ORDER.iter().map(|t| t.layer()))
             .collect();
         let mut raw = |x: i32, y: i32| {
-            let f = self.eval_at(At::tile(x, y));
-            if let Some(k) = keep.as_deref_mut() {
-                k.put(x, y, f);
+            let mut evaluate = || {
+                let f = self.eval_at(At::tile(x, y));
+                (aquilo_tile_id(f.tile()), Some(f))
+            };
+            match keep.as_deref_mut() {
+                Some(k) => k.read(x, y, evaluate),
+                None => evaluate().0,
             }
-            aquilo_tile_id(f.tile())
         };
         correct_window(&mut raw, &layers, None, origin, size, margin_chunks)
             .into_iter()
@@ -137,48 +141,9 @@ impl AquiloStack {
     }
 }
 
-/// The fields of the tiles of a rectangle of chunks, filled as a correction
-/// pass evaluates them (`AquiloStack::corrected_tiles_keeping`).
-pub struct KeptFields {
-    cx0: i32,
-    cy0: i32,
-    chunks_wide: i32,
-    chunks_high: i32,
-    fields: Vec<Option<AquiloFields>>,
-}
-
-impl KeptFields {
-    /// Room for chunks `cx0..=cx1` by `cy0..=cy1`.
-    #[must_use]
-    pub fn new((cx0, cx1): (i32, i32), (cy0, cy1): (i32, i32)) -> Self {
-        let (chunks_wide, chunks_high) = (cx1 - cx0 + 1, cy1 - cy0 + 1);
-        Self {
-            cx0,
-            cy0,
-            chunks_wide,
-            chunks_high,
-            fields: vec![None; (chunks_wide * chunks_high * 1024) as usize],
-        }
-    }
-
-    fn slot(&self, x: i32, y: i32) -> Option<usize> {
-        let (i, j) = (x - self.cx0 * 32, y - self.cy0 * 32);
-        ((0..self.chunks_wide * 32).contains(&i) && (0..self.chunks_high * 32).contains(&j))
-            .then(|| (j * self.chunks_wide * 32 + i) as usize)
-    }
-
-    fn put(&mut self, x: i32, y: i32, f: AquiloFields) {
-        if let Some(k) = self.slot(x, y) {
-            self.fields[k] = Some(f);
-        }
-    }
-
-    /// The fields at tile `(x, y)`, if the pass evaluated it.
-    #[must_use]
-    pub fn get(&self, x: i32, y: i32) -> Option<AquiloFields> {
-        self.slot(x, y).and_then(|k| self.fields[k])
-    }
-}
+/// The fields a correction pass keeps
+/// ([`AquiloStack::corrected_tiles_keeping`]).
+pub type KeptFields = KeptTiles<AquiloFields>;
 
 /// The margin, in chunks, [`AquiloStack::corrected_tiles`] corrects around a
 /// window for the renderer. See `aquilo_corrected_tiles_against_the_real_surface`

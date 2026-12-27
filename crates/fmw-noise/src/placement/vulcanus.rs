@@ -62,6 +62,7 @@ use crate::resources::vulcanus_ore_roll::{ore_probability, VulcanusOreRoll};
 use crate::rocks::catalog::ROCK_MAP_COLOR;
 use crate::rocks::vulcanus_field::{rock_probabilities, vulcanus_decorative_knockout};
 use crate::taus88::{seeded_state, taus88_next};
+use crate::tiles::kept::KeptTiles;
 use crate::tiles::vulcanus_catalog::VulcanusTile;
 use std::collections::BTreeMap;
 
@@ -250,52 +251,10 @@ impl TileInputs {
     }
 }
 
-/// The [`TileInputs`] of a rectangle of chunks, as a correction pass resolves
-/// its tiles (`tiles::vulcanus_correction::corrected_tiles_keeping`), so the
-/// generator does not evaluate the biome and resource layers again.
-pub struct KeptInputs {
-    cx0: i32,
-    cy0: i32,
-    chunks_wide: i32,
-    chunks_high: i32,
-    inputs: Vec<Option<TileInputs>>,
-}
-
-impl KeptInputs {
-    /// Room for chunks `cx0..=cx1` by `cy0..=cy1`.
-    #[must_use]
-    pub fn new((cx0, cx1): (i32, i32), (cy0, cy1): (i32, i32)) -> Self {
-        let (chunks_wide, chunks_high) = (cx1 - cx0 + 1, cy1 - cy0 + 1);
-        Self {
-            cx0,
-            cy0,
-            chunks_wide,
-            chunks_high,
-            #[allow(clippy::cast_sign_loss)]
-            inputs: vec![None; (chunks_wide * chunks_high * 1024) as usize],
-        }
-    }
-
-    fn slot(&self, x: i32, y: i32) -> Option<usize> {
-        let (i, j) = (x - self.cx0 * 32, y - self.cy0 * 32);
-        #[allow(clippy::cast_sign_loss)]
-        ((0..self.chunks_wide * 32).contains(&i) && (0..self.chunks_high * 32).contains(&j))
-            .then(|| (j * self.chunks_wide * 32 + i) as usize)
-    }
-
-    /// Keep one tile's inputs, if it is inside the rectangle.
-    pub fn put(&mut self, x: i32, y: i32, inputs: TileInputs) {
-        if let Some(k) = self.slot(x, y) {
-            self.inputs[k] = Some(inputs);
-        }
-    }
-
-    /// The inputs at tile `(x, y)`, if the pass resolved it.
-    #[must_use]
-    pub fn get(&self, x: i32, y: i32) -> Option<TileInputs> {
-        self.slot(x, y).and_then(|k| self.inputs[k])
-    }
-}
+/// The [`TileInputs`] a correction pass keeps
+/// (`tiles::vulcanus_correction::corrected_tiles_keeping`), so the generator
+/// does not evaluate the biome and resource layers again.
+pub type KeptInputs = KeptTiles<TileInputs>;
 
 /// `place_every_n{x_spacing = n, y_spacing = n, x_offset = 0, y_offset = 0}`
 /// (`core/prototypes/noise-functions.lua`), as 1 or 0: a sparse skewed grid.

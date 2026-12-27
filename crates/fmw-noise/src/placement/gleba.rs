@@ -544,6 +544,7 @@ impl<'a> GlebaChunkInputs<'a> {
             #[allow(clippy::cast_possible_truncation)]
             let (x, y) = (tx as i32, ty as i32);
             kept.and_then(|k| k.get(x, y))
+                .map(|p| ResourceInputs::unpack(&p))
                 .unwrap_or_else(|| ResourceInputs::from(&stack.eval_at(At::tile(x, y))))
         })
     }
