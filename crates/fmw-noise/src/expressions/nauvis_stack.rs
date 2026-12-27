@@ -31,6 +31,8 @@
 
 use std::cell::OnceCell;
 
+use std::rc::Rc;
+
 use crate::at::At;
 use crate::cliffs::catalog::{CliffControls, CliffSettings};
 use crate::cliffs::fields::{CliffFieldParams, NauvisCliffFields};
@@ -241,14 +243,12 @@ impl NauvisCtx {
 /// Every Nauvis expression, built once from one context.
 ///
 /// Two structs are NOT needed here, unlike `vulcanus_stack`: nothing in this
-/// chain borrows a layer beneath it, because each expression owns its own
-/// [`NauvisShared`]. That is three shared layers rather than one - see
-/// [`NauvisStack::new`] for why that is the faithful arrangement and not
-/// waste to be optimised away.
+/// chain borrows a layer beneath it. The expressions share one
+/// [`NauvisShared`] by reference count.
 pub struct NauvisStack {
     /// The shared sub-tree at the stack's own segmentation, for callers that
     /// want its fields directly.
-    pub shared: NauvisShared,
+    pub shared: Rc<NauvisShared>,
     /// `elevation_nauvis`.
     pub elevation_nauvis: ElevationNauvis,
     /// `elevation_nauvis_no_cliff` - `cliff_elevation_nauvis`'s dependency.
@@ -270,13 +270,10 @@ pub struct NauvisStack {
 impl NauvisStack {
     /// Build every expression from one context.
     ///
-    /// Each member derives its own [`NauvisShared`] rather than borrowing one,
-    /// which is what the TypeScript does - `makeAux`, `makeMoisture` and
-    /// `makeElevationNauvis` each call `makeNauvisShared` - and the results are
-    /// bit-identical either way, because the layer is a pure function of
-    /// `(seed0, segmentation)`. Sharing one would be a performance change with
-    /// a borrow-checker cost and no behavioural difference; it is deliberately
-    /// not made here, so that this construction stays a transcription.
+    /// The elevation, `aux` and `moisture` read one [`NauvisShared`], which
+    /// keeps the hills and bridge billows per tile. The layer is a pure function
+    /// of `(seed0, segmentation)`, so a copy each gave the same bits and
+    /// evaluated those fields again for each reader.
     #[must_use]
     pub fn new(ctx: &NauvisCtx) -> Self {
         let seed0 = ctx.seed0;
@@ -302,32 +299,45 @@ impl NauvisStack {
             bias: 20.0,
         };
 
+        let shared = Rc::new(NauvisShared::new(&NauvisSharedParams {
+            seed0,
+            segmentation_multiplier: seg,
+        }));
         Self {
-            shared: NauvisShared::new(&NauvisSharedParams {
-                seed0,
-                segmentation_multiplier: seg,
-            }),
-            elevation_nauvis: ElevationNauvis::new(&elevation_nauvis_params),
-            elevation_nauvis_no_cliff: ElevationNauvis::new(&no_cliff_params),
+            shared: Rc::clone(&shared),
+            elevation_nauvis: ElevationNauvis::sharing(
+                &elevation_nauvis_params,
+                Rc::clone(&shared),
+            ),
+            elevation_nauvis_no_cliff: ElevationNauvis::sharing(
+                &no_cliff_params,
+                Rc::clone(&shared),
+            ),
             elevation_lakes: ElevationLakes::new(&lakes_params),
             elevation_island: ElevationLakes::new(&lakes_params.clone().to_island()),
-            aux: Aux::new(&AuxParams {
-                seed0,
-                segmentation_multiplier: seg,
-                frequency: ctx.aux_frequency,
-                bias: ctx.aux_bias,
-                overrides: ctx.overrides,
-            }),
-            moisture: Moisture::new(&MoistureParams {
-                seed0,
-                segmentation_multiplier: seg,
-                moisture_frequency: ctx.moisture_frequency,
-                moisture_bias: ctx.moisture_bias,
-                starting_area_moisture_size: ctx.starting_area_moisture_size,
-                starting_area_moisture_frequency: ctx.starting_area_moisture_frequency,
-                starting_positions: ctx.starting_positions.clone(),
-                overrides: ctx.overrides,
-            }),
+            aux: Aux::sharing(
+                &AuxParams {
+                    seed0,
+                    segmentation_multiplier: seg,
+                    frequency: ctx.aux_frequency,
+                    bias: ctx.aux_bias,
+                    overrides: ctx.overrides,
+                },
+                Rc::clone(&shared),
+            ),
+            moisture: Moisture::sharing(
+                &MoistureParams {
+                    seed0,
+                    segmentation_multiplier: seg,
+                    moisture_frequency: ctx.moisture_frequency,
+                    moisture_bias: ctx.moisture_bias,
+                    starting_area_moisture_size: ctx.starting_area_moisture_size,
+                    starting_area_moisture_frequency: ctx.starting_area_moisture_frequency,
+                    starting_positions: ctx.starting_positions.clone(),
+                    overrides: ctx.overrides,
+                },
+                Rc::clone(&shared),
+            ),
             temperature: Temperature::new(&TemperatureParams {
                 seed0,
                 frequency: ctx.temperature_frequency,

@@ -226,20 +226,80 @@ pub fn grid_coordinate(index: u32, step: f32, origin: f32, input_scale: f32) -> 
 /// no-FMA rule applies.
 #[must_use]
 pub fn basis_noise_grid(nx: f32, ny: f32, tables: &BasisNoiseTables) -> f32 {
+    basis_noise_grid_in(nx, ny, tables, &mut GridCell::empty())
+}
+
+/// The gradients of one lattice cell's four corners, kept from one call of
+/// [`basis_noise_grid_in`] to the next.
+///
+/// Neighbouring tiles mostly share a lattice cell (the scales are well below
+/// one cell a tile), and looking the corners up is about half of the kernel's
+/// work: two permutation reads, the direction and two gradient reads for each.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GridCell {
+    /// The cell: the floor of the noise coordinates.
+    x: f32,
+    y: f32,
+    /// `[gradient x, gradient y]` at the corners (0,0), (1,0), (0,1), (1,1).
+    gradients: [[f32; 2]; 4],
+}
+
+impl GridCell {
+    /// No cell: a NaN equals no coordinate, so the first call looks one up.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            x: f32::NAN,
+            y: f32::NAN,
+            gradients: [[0.0; 2]; 4],
+        }
+    }
+}
+
+/// [`basis_noise_grid`], reading the corner gradients out of `cell` when it
+/// already holds this point's lattice cell, and leaving them there when not.
+/// The value does not depend on what `cell` held, as long as it was filled
+/// from the same `tables`. The key cannot check that, so this is not public.
+#[must_use]
+#[inline]
+pub(crate) fn basis_noise_grid_in(
+    nx: f32,
+    ny: f32,
+    tables: &BasisNoiseTables,
+    cell: &mut GridCell,
+) -> f32 {
     let floor_x = nx.floor();
     let floor_y = ny.floor();
+    if floor_x != cell.x || floor_y != cell.y {
+        // In range for the same reason as in `basis_noise`: Factorio's map limit
+        // keeps |floor| far below 2^31, where the game's own index arithmetic
+        // (an int subtraction, then the low byte) and `& 255` here agree.
+        let ix = floor_x as i64;
+        let iy = floor_y as i64;
+        let gradient = |cx: i64, cy: i64| {
+            let hash =
+                tables.a[((ix + cx) & MASK) as usize] ^ tables.b[((iy + cy) & MASK) as usize];
+            let g = tables.sigma[hash as usize] as usize;
+            [GRADIENT_X[g], GRADIENT_Y[g]]
+        };
+        *cell = GridCell {
+            x: floor_x,
+            y: floor_y,
+            gradients: [
+                gradient(0, 0),
+                gradient(1, 0),
+                gradient(0, 1),
+                gradient(1, 1),
+            ],
+        };
+    }
     let fx = nx - floor_x;
     let fy = ny - floor_y;
-    // In range for the same reason as in `basis_noise`: Factorio's map limit
-    // keeps |floor| far below 2^31, where the game's own index arithmetic
-    // (an int subtraction, then the low byte) and `& 255` here agree.
-    let ix = floor_x as i64;
-    let iy = floor_y as i64;
-
     let dx = [fx, fx - 1.0];
     let dy = [fy, fy - 1.0];
     let row_base = [1.0 - dy[0] * dy[0], 1.0 - dy[1] * dy[1]];
 
+    let gradients = &cell.gradients;
     let corner = |cx: usize, cy: usize| -> f32 {
         let q = row_base[cy] - dx[cx] * dx[cx];
         // `maxps q, 0`: the second operand wins unless the first is GREATER,
@@ -249,10 +309,8 @@ pub fn basis_noise_grid(nx: f32, ny: f32, tables: &BasisNoiseTables) -> f32 {
         // `(q * q) * q`; the same two products as the point kernel's
         // `t * (t * t)`, since f32 multiplication commutes.
         let falloff = (q * q) * q;
-        let hash = tables.a[((ix + cx as i64) & MASK) as usize]
-            ^ tables.b[((iy + cy as i64) & MASK) as usize];
-        let g = tables.sigma[hash as usize] as usize;
-        let dot = dx[cx] * GRADIENT_X[g] + dy[cy] * GRADIENT_Y[g];
+        let [gx, gy] = gradients[2 * cy + cx];
+        let dot = dx[cx] * gx + dy[cy] * gy;
         dot * falloff
     };
 
@@ -260,6 +318,14 @@ pub fn basis_noise_grid(nx: f32, ny: f32, tables: &BasisNoiseTables) -> f32 {
     let column_x0 = corner(0, 0) + corner(0, 1);
     poison(column_x1 + column_x0)
 }
+
+/// No `basis_noise` value, from either kernel, is further from zero than this.
+///
+/// A corner at distance `d` adds at most `|gradient| * d * (1 - d^2)^3`, no
+/// gradient is longer than 4.2, and the four corners' `d * (1 - d^2)^3` add up
+/// to at most 27/64, midway along an edge. That is 1.772;
+/// `tests::no_value_passes_the_bound` proves the two maxima.
+pub const BASIS_NOISE_BOUND: f32 = 1.8;
 
 /// One call of the game's grid kernel: a `w` by `h` block of grid points,
 /// each ADDED into `out`.
@@ -362,5 +428,44 @@ pub fn tables_from_seed(seed0: u32, seed1: u32) -> BasisNoiseTables {
         sigma,
         a: x_table,
         b: y_table,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The two maxima behind [`BASIS_NOISE_BOUND`].
+    ///
+    /// A corner's `d * (1 - d^2)^3` never changes faster than `d` does, so the
+    /// sum over four corners moves by at most 4 times the distance moved. Points
+    /// 1/512 apart leave no position further than `sqrt(2) / 1024` from one, so
+    /// the largest sampled sum plus that slack covers the whole cell.
+    #[test]
+    fn no_value_passes_the_bound() {
+        let longest = GRADIENT_X
+            .iter()
+            .zip(GRADIENT_Y.iter())
+            .map(|(&x, &y)| f64::from(x).hypot(f64::from(y)))
+            .fold(0.0, f64::max);
+        let corner = |dx: f64, dy: f64| {
+            let q = 1.0 - (dx * dx + dy * dy);
+            if q > 0.0 {
+                (1.0 - q).sqrt() * q * q * q
+            } else {
+                0.0
+            }
+        };
+        let mut largest = 0.0f64;
+        for i in 0..=512 {
+            for j in 0..=512 {
+                let (x, y) = (f64::from(i) / 512.0, f64::from(j) / 512.0);
+                let sum = corner(x, y) + corner(x - 1.0, y) + corner(x, y - 1.0);
+                largest = largest.max(sum + corner(x - 1.0, y - 1.0));
+            }
+        }
+        assert_eq!(largest, 27.0 / 64.0, "the middle of an edge is the maximum");
+        let slack = 4.0 * 2.0f64.sqrt() / 1024.0;
+        assert!(longest * (largest + slack) < f64::from(BASIS_NOISE_BOUND));
     }
 }

@@ -486,8 +486,8 @@ pub struct Voronoi {
     /// The per-cell point cache - the whole of this type's performance story.
     ///
     /// A render sweeps one pixel at a time and every sample reads a
-    /// `(2*ring+1)^2` block of cells, with the pyramid walking its own block
-    /// twice. At `grid_size = 175` a whole 175x175-tile cell is the same cell
+    /// `(2*ring+1)^2` block of cells, with the pyramid walking it once
+    /// more. At `grid_size = 175` a whole 175x175-tile cell is the same cell
     /// for 30,625 consecutive samples, so the same six Wang mixes would be
     /// redone tens of thousands of times per cell without this.
     ///
@@ -513,6 +513,15 @@ pub struct Voronoi {
     /// in the Fulgora tree that read the SAME field at the SAME pixel, so
     /// without this the 9- or 25-cell search runs three times per pixel.
     last_search: Option<((f32, f32), SearchResult)>,
+    /// The cell whose neighbours' points `around` holds.
+    ///
+    /// Both loops below read the same 9 or 25 points for every sample in a
+    /// cell, and neighbouring tiles mostly share one. The point cache answers
+    /// that too, but with a hash and a key check for each point.
+    around_cell: Option<(i32, i32)>,
+    /// The points of the cells around `around_cell`, out to `search_ring`, in
+    /// the loops' order: x outer, y inner.
+    around: Vec<(f32, f32)>,
 }
 
 /// One direct-mapped cache slot: the cell it holds, and that cell's in-cell
@@ -539,6 +548,8 @@ impl Voronoi {
                 .unwrap_or_else(|| points_search_range(p.distance_type, p.jitter)),
             point_cache: vec![None; POINT_CACHE_SLOTS],
             last_search: None,
+            around_cell: None,
+            around: Vec::new(),
         }
     }
 
@@ -621,6 +632,23 @@ impl Voronoi {
         (offset + rel as f32) - sample_frac
     }
 
+    /// Fill `around` for the cell `(cx, cy)`, unless it holds that cell.
+    fn load_around(&mut self, cx: i32, cy: i32) {
+        if self.around_cell == Some((cx, cy)) {
+            return;
+        }
+        let ring = self.search_ring;
+        let mut around = std::mem::take(&mut self.around);
+        around.clear();
+        for a in -ring..=ring {
+            for b in -ring..=ring {
+                around.push(self.offset_at(cx + a, cy + b));
+            }
+        }
+        self.around = around;
+        self.around_cell = Some((cx, cy));
+    }
+
     /// The two smallest distances to a cell point, in grid units, ascending,
     /// plus the nearest point's cell.
     ///
@@ -638,13 +666,14 @@ impl Voronoi {
             cell_x: cx,
             cell_y: cy,
         };
+        self.load_around(cx, cy);
+        let mut points = self.around.iter();
         for a in -self.search_ring..=self.search_ring {
-            for b in -self.search_ring..=self.search_ring {
+            for (b, o) in (-self.search_ring..=self.search_ring).zip(&mut points) {
                 // At jitter 0 every offset is exactly 0.5, so this reduces to
                 // the cell centre with no special case - confirmed rather than
                 // assumed, since `spot_noise` reads exactly 0 (not merely
                 // small) at all 25 of the jitter-0 fixture's cell centres.
-                let o = self.offset_at(cx + a, cy + b);
                 let d = distance_of(
                     self.distance_type,
                     Self::delta_to(sfx, a, o.0),
@@ -757,29 +786,25 @@ impl Voronoi {
         let sfy = uy - cy as f32;
         let ring = self.search_ring;
 
-        let delta_at = |me: &mut Self, a: i32, b: i32| -> Vec2 {
-            let o = me.offset_at(cx + a, cy + b);
+        // The nearest point is the one `search` finds: the same points in the
+        // same order under the same strict `<`. The Fulgora tree reads this
+        // sample's cell id first, so the search is usually done already.
+        // Finding it is ring-insensitive - every ring agrees on WHICH point is
+        // nearest - but the same range also bounds the neighbour loop below,
+        // where it does change the answer.
+        let nearest = self.search_at(ux, uy);
+        let (na, nb) = (nearest.cell_x - cx, nearest.cell_y - cy);
+        // `last_search` can answer for a cell `around` has since left.
+        self.load_around(cx, cy);
+        let delta = |a: i32, b: i32, o: (f32, f32)| -> Vec2 {
             (Self::delta_to(sfx, a, o.0), Self::delta_to(sfy, b, o.1))
         };
-
-        // The nearest point. Finding it is ring-insensitive - every ring agrees
-        // on WHICH point is nearest - but the same range also bounds the
-        // neighbour loop below, where it does change the answer.
-        let mut d1 = f32::INFINITY;
-        let mut na = 0;
-        let mut nb = 0;
-        for a in -ring..=ring {
-            for b in -ring..=ring {
-                let (dx, dy) = delta_at(self, a, b);
-                let d = distance_of(self.distance_type, dx, dy);
-                if d < d1 {
-                    d1 = d;
-                    na = a;
-                    nb = b;
-                }
-            }
-        }
-        let near = delta_at(self, na, nb);
+        let side = 2 * ring + 1;
+        let near = delta(
+            na,
+            nb,
+            self.around[((na + ring) * side + nb + ring) as usize],
+        );
 
         let chebyshev = self.distance_type == VoronoiDistanceType::Chebyshev;
         let reflect = |d: Vec2| (sfx - d.0, sfy - d.1);
@@ -796,12 +821,13 @@ impl Voronoi {
         };
 
         let mut best = f32::INFINITY;
+        let mut points = self.around.iter();
         for a in -ring..=ring {
-            for b in -ring..=ring {
+            for (b, &o) in (-ring..=ring).zip(&mut points) {
                 if a == na && b == nb {
                     continue;
                 }
-                let far = delta_at(self, a, b);
+                let far = delta(a, b, o);
                 let v = if self.distance_type == VoronoiDistanceType::Euclidean {
                     let mut nx = far.0 - near.0;
                     let mut ny = far.1 - near.1;

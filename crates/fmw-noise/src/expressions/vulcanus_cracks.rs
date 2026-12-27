@@ -24,15 +24,16 @@
 //! `flood_basalts_func` nests `min(max(a, b), c)` and `flood_paths` takes
 //! `min(0, ...)`, so this layer has four such sites.
 //!
-//! ## No memo, evaluated top to bottom in one pass
+//! ## Evaluated top to bottom in one pass, and kept per tile
 //!
-//! The TypeScript memoizes each field because `flood_basalts_func` reads all
-//! four of the others and it builds a DAG of lazy closures. [`CrackFields`]
-//! computes them in dependency order into locals instead, which is what the
-//! memo achieves bit-identically. Every read is at the SAME `(x, y)`.
+//! [`CrackFields`] computes the fields in dependency order into locals, since
+//! every read is at the SAME `(x, y)`. The result is kept ([`GridMemo`]): the
+//! climate, the metal spots and the four `multisample` reads of the basalt lakes
+//! all ask for the cracks, seven times a tile between them.
 
 use crate::at::At;
 use crate::eval::math::{clamp, f32r, lerp_f32, max2, min2};
+use crate::eval::memo_grid::GridMemo;
 use crate::expressions::vulcanus_helpers::{Plasma, VulcanusHelpers};
 use crate::multioctave_noise::Prepared;
 use crate::poison;
@@ -65,6 +66,7 @@ pub struct VulcanusCracks {
     crack_b_mix: Prepared,
     path_plasma: Plasma,
     path_detail: Prepared,
+    memo: GridMemo<CrackFields>,
 }
 
 impl VulcanusCracks {
@@ -88,6 +90,7 @@ impl VulcanusCracks {
             crack_b_mix: helpers.detail_noise(821, scaled(6.0), 2.0, 0.5),
             path_plasma: helpers.plasma(1_543, scaled(1.5), scaled(3.0), 0.5, 1.0),
             path_detail: helpers.detail_noise(121, scaled(4.0), 2.0, 0.5),
+            memo: GridMemo::new(),
         }
     }
 
@@ -100,6 +103,10 @@ impl VulcanusCracks {
     /// [`Self::eval`] at an [`At`] (#451).
     #[must_use]
     pub fn eval_at(&self, at: At) -> CrackFields {
+        self.memo.get(at, || self.compute_at(at))
+    }
+
+    fn compute_at(&self, at: At) -> CrackFields {
         let hairline_cracks = self.hairline.eval_at(at);
 
         // `lerp` toward 1, so a high mix value floods the cracks shut. Every

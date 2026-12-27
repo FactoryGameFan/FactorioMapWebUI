@@ -815,16 +815,24 @@ fn the_per_tile_multioctave_grid_entry_point_agrees_with_the_chunk_call() {
     // `sum_octaves_grid` is what a renderer calls per pixel. It must give the
     // chunk call's answer at every tile, including the negative-coordinate
     // chunks.
-    use crate::multioctave_noise::{grid_octave_terms, multioctave_grid_chunk, sum_octaves_grid};
+    // The cells live across the whole case, as `Prepared` keeps them, and a case
+    // with no offsets is read through `Prepared` too.
+    use crate::at::At;
+    use crate::multioctave_noise::{
+        grid_octave_terms, multioctave_grid_chunk, sum_octaves_grid, Prepared,
+    };
     let fixture = load_captured_at(MULTIOCTAVE_GRID_FIXTURE, "2.1.20");
     let seed0 = fixture.get("seed0").as_f64() as u32;
-    let mut compared = 0;
+    let (mut compared, mut through_prepared) = (0, 0);
     for case in fixture.get("cases").as_array() {
         if case.get("op").as_str() != "multioctave_noise" {
             continue;
         }
         let tables = tables_from_seed(seed0, case.get("seed1").as_f64() as u32);
-        let terms = grid_octave_terms(&multioctave_grid_params(case, seed0));
+        let params = multioctave_grid_params(case, seed0);
+        let terms = grid_octave_terms(&params);
+        let mut cells = terms.empty_cells();
+        let prepared = Prepared::new(&params);
         let offset = (
             case.get("offsetX").as_f64() as f32,
             case.get("offsetY").as_f64() as f32,
@@ -837,13 +845,13 @@ fn the_per_tile_multioctave_grid_entry_point_agrees_with_the_chunk_call() {
             let mut out = vec![0.0f32; 32 * 32];
             multioctave_grid_chunk(grid_origin(case, chunk), 32, 32, &terms, &tables, &mut out);
             for (k, want) in out.iter().enumerate() {
-                let got = sum_octaves_grid(
-                    (x, y),
-                    ((k % 32) as u32, (k / 32) as u32),
-                    offset,
-                    &terms,
-                    &tables,
-                );
+                let (i, r) = ((k % 32) as u32, (k / 32) as u32);
+                let got = sum_octaves_grid((x, y), (i, r), offset, &terms, &tables, &mut cells);
+                if offset == (0.0, 0.0) {
+                    let at = At::Grid { cx: x, cy: y, i, r };
+                    assert_eq!(prepared.eval_at(at).to_bits(), want.to_bits(), "{at:?}");
+                    through_prepared += 1;
+                }
                 assert_eq!(
                     got.to_bits(),
                     want.to_bits(),
@@ -856,6 +864,7 @@ fn the_per_tile_multioctave_grid_entry_point_agrees_with_the_chunk_call() {
         }
     }
     assert_eq!(compared, 3 * 9 * 1024);
+    assert_eq!(through_prepared, 2 * 9 * 1024);
 }
 
 #[test]
