@@ -82,6 +82,17 @@ const arm = ARMS[ARM];
 if (arm === undefined) throw new Error(`FMW_ARM must be one of ${Object.keys(ARMS).join(", ")}`);
 /** Scratch switch, never for a fixture: also dump every tile's name index. */
 const TILES = process.env.FMW_TILES === "1";
+/**
+ * Take away the fulgurite's `created_effect`, which rolls twelve small ones from
+ * the map's shared random stream. Nothing else on the surface changes, and what
+ * is left does not depend on what the map did before.
+ */
+const NO_SMALL = process.env.FMW_NO_SMALL === "1";
+/**
+ * Scratch switch, never for a fixture: create this many fulgurites on Nauvis
+ * first, so that Fulgora meets the shared stream at another place.
+ */
+const HISTORY = Number(process.env.FMW_HISTORY ?? 0);
 const OUT = process.env.FMW_OUT;
 if (OUT === undefined) throw new Error("FMW_OUT must name the file to write");
 
@@ -166,6 +177,9 @@ local function layers(mask)
 end
 
 script.on_init(function()
+  for _ = 1, ${HISTORY} do
+    game.surfaces[1].create_entity({ name = "fulgurite", position = { 0, 0 } })
+  end
   local s = game.planets["fulgora"].create_surface()
   local m = s.map_gen_settings
   for n, c in pairs(CONTROLS) do m.autoplace_controls[n] = c end
@@ -304,6 +318,11 @@ async function capture(positions: [number, number][]): Promise<{ dump: Dump; bui
           version: "0.0.1",
           dependencies: ["base", "space-age"],
           control_lua_file: controlPath,
+          ...(NO_SMALL
+            ? {
+                data_final_fixes_lua: 'data.raw["simple-entity"]["fulgurite"].created_effect = nil',
+              }
+            : {}),
         },
         seed: MAP_SEED,
         timeout_seconds: 900,
@@ -351,6 +370,9 @@ function f32Hex(v: number): string {
 const scout = pool();
 const { dump, buildLine } = await capture(scout);
 
+if (NO_SMALL !== (dump.census["fulgurite-small"] === undefined)) {
+  throw new Error(`${String(dump.census["fulgurite-small"])} small fulgurites`);
+}
 if (dump.pregenerated !== 0) throw new Error(`${String(dump.pregenerated)} chunks pregenerated`);
 if (dump.surfaceSeed !== SURFACE_SEED) throw new Error(`surface seed ${String(dump.surfaceSeed)}`);
 for (const [n, c] of Object.entries(arm.controls)) {
@@ -396,11 +418,11 @@ for (const n of FIELDS) {
 const at = [...kept];
 
 const fixture = {
-  about: `Every autoplaced entity and every cliff on a REAL Fulgora surface (game.planets.fulgora.create_surface(), derived seed) ${arm.about}, no data-stage mod; one request_to_generate_chunks radius request covering the window and 2 chunks of margin, then force_generate_chunk_requests. Each entity is [name index, x * 256, y * 256], its exact position in 1/256 tile, listed when floor(position) is in the window or within \`ring\` tiles of it; a cliff carries a fourth element, an index into orientations (LuaEntity.cliff_orientation). census is the window alone. autoplacers are read from the prototypes at runtime, sorted by (order, name) as the generator sorts them. fields are calculate_tile_properties at whole-tile positions (128 anywhere, then up to 32 more where each field is above 0), as f32 hex bits. Written by FMW_ARM=${ARM} scripts/probes/fulgora-real-surface-entities/capture.ts.`,
+  about: `Every autoplaced entity and every cliff on a REAL Fulgora surface (game.planets.fulgora.create_surface(), derived seed) ${arm.about}, ${NO_SMALL ? "with a data-stage mod that removes the fulgurite's created_effect, so that no small fulgurite stands" : "no data-stage mod"}; one request_to_generate_chunks radius request covering the window and 2 chunks of margin, then force_generate_chunk_requests. Each entity is [name index, x * 256, y * 256], its exact position in 1/256 tile, listed when floor(position) is in the window or within \`ring\` tiles of it; a cliff carries a fourth element, an index into orientations (LuaEntity.cliff_orientation). census is the window alone. autoplacers are read from the prototypes at runtime, sorted by (order, name) as the generator sorts them. fields are calculate_tile_properties at whole-tile positions (128 anywhere, then up to 32 more where each field is above 0), as f32 hex bits. Written by FMW_ARM=${ARM}${NO_SMALL ? ` FMW_NO_SMALL=1 FMW_MAP_SEED=${String(MAP_SEED)}` : ""} scripts/probes/fulgora-real-surface-entities/capture.ts.`,
   buildLine,
   mapSeed: MAP_SEED,
   surfaceSeed: dump.surfaceSeed,
-  arm: ARM,
+  arm: NO_SMALL ? `${ARM}-no-small` : ARM,
   window: { x0: arm.x0, y0: arm.y0, width: arm.side, height: arm.side },
   marginChunks: MARGIN_CHUNKS,
   ring: RING,

@@ -931,31 +931,59 @@ sunk big ruins; the big rock.
   Without the rule four captures gain 0, 130, 31 and 83 scrap.
 - **The attractor stands at its tile's centre** and spends no jitter draws.
 
-**The replay**, matched / missing / extra:
+**Small fulgurites cause every miss (tested 2026-12-26).** Each fulgurite's
+`created_effect` rolls twelve small ones at 0.15 each when it is created. With a
+data-stage mod that removes only that effect, the replay of the same captures is
+exact:
 
-| capture | matched | missing | extra |
-| --- | ---: | ---: | ---: |
-| default | 9,920 | 1 | 9 |
-| moved | 12,929 | 0 | 8 |
-| no-scrap | 6,230 | 1 | 9 |
-| seed 314159265, default | 11,396 | 4 | 14 |
-| seed 314159265, `sliders` | 13,336 | 5 | 10 |
+| capture | as the game ships: matched / missing / extra | effect removed |
+| --- | ---: | ---: |
+| 123456, default | 9,920 / 1 / 9 | 9,929 / 0 / 0 |
+| 123456, moved | 12,929 / 0 / 8 | 12,937 / 0 / 0 |
+| 123456, no-scrap | 6,230 / 1 / 9 | 6,239 / 0 / 0 |
+| 314159265, default | 11,396 / 4 / 14 | 11,410 / 0 / 0 |
+| 314159265, `sliders` | 13,336 / 5 / 10 | 13,346 / 0 / 0 |
+| 777001, default | 10,060 / 0 / 4 | 10,064 / 0 / 0 |
+| 42, default | 7,401 / 2 / 8 | 7,409 / 0 / 0 |
+| 42, moved | 11,152 / 0 / 2 | 11,154 / 0 / 0 |
 
-The last two rows are an out-of-sample check. The seed and sliders were picked
-before any result, and graded with no change to the code. They have no
-committed fixture.
+- **The one cliff missing and three extra at (-6, 30.5) are the same cause.** The
+  fulgurite at (-3.25, 30.5) made a small one at (-5.85, 31.5). Its box ends at
+  y = 32 and meets the box of the cliff at (-6, 34.5), in the next chunk down.
+  `applyCliffs` destroys a cliff that meets an entity of an earlier chunk, so
+  that cliff goes, its neighbour at (-2, 34.5) goes with it, and the one at
+  (-6, 30.5) loses an end. Adding that one box to the port's replay before chunk
+  (-1, 1) gives the game's cliffs exactly.
+- **The rolls cannot be known.** `TriggerEffectItem::apply` (2.1.28, 0x16f5010)
+  draws from one random generator that the whole map shares (`Map` + 0x444, saved
+  with the map). In a gdb trace nothing reseeds it. Nauvis had already drawn 36
+  times before the first Fulgora chunk, and each fulgurite draws 12 times, plus 2
+  for each small one made. Any trigger effect with a chance below 1, on any
+  surface, moves it, and so does the order the chunks are made in.
+- **Shown with captures of one map.** Creating 7 fulgurites on Nauvis first
+  brought all three cliffs back. So did making the chunks one by one in reverse
+  order. Over 24 histories (500, 1,000, ... 12,000 fulgurites on Nauvis first) all
+  24 maps differed. The cliff at (-6, 34.5) stood in 22. In those 24 and the first
+  capture it was gone in the 3 where a small fulgurite met its box, and stood in
+  the other 22.
+- **We draw the likeliest cliffs.** In the 24 histories of each of three captures
+  (314159265 default and `sliders`, 123456 default), every cliff the port draws
+  stood in at least 18, and none it leaves out stood in more than 6. Cliffs
+  differed from ours in 7, 0 and 3 of the 24. Of the fulgurites it draws, 13 stood
+  in half the histories or fewer.
+- **A trap for the next probe.** The stream slips back into step. A few extra
+  fulgurites on Nauvis shift it by whole fulgurites, so once Fulgora places as many
+  fewer, the rest of the map is the same again. One extra changed nothing in the
+  window. Use hundreds to get a new history.
 
-- **Small fulgurites are the likely cause of most misses.** Each fulgurite rolls
-  twelve small ones at 0.15 each when it is created, from a random stream the
-  preview cannot know. They block later fulgurites, and rocks. The misses are 8
-  fulgurites missing and 44 extra, and 2 rocks missing and 3 extra. In the first
-  three captures every miss is within 3.5 tiles of another fulgurite in its
-  chunk. That fits, and was not tested by switching them off.
-- **One cliff missing and three extra, not explained.** All are at the second
-  seed's default arm, near (-6, 30.5), with fulgurites and rocks round them. The
-  `sliders` arm had four missing and one extra beside scrap, near (-38, 440) and
-  (354, 332). The 2 by 2 cell rule (see Vulcanus above) fixed all five, on a
-  planet and seed it was not worked out from.
+`FMW_NO_SMALL=1` and `FMW_HISTORY=<n>` on the probe make both kinds of capture.
+The fixture `oracle-fulgora-real-surface-entities-default-no-small` holds the 64
+tiles round the cliff with the effect removed. Seeds 314159265, 777001 and 42 are
+an out-of-sample check, graded with no change to the code.
+
+The `sliders` arm used to have four more cliffs missing and one extra beside
+scrap, near (-38, 440) and (354, 332). The 2 by 2 cell rule (see Vulcanus above)
+fixed all five.
 
 **Each rule was switched off on its own** in the committed windows, and each
 turned the replay red.

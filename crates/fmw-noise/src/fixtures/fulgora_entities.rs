@@ -2,7 +2,8 @@
 //! every scrap tile, ruin, fulgurite, attractor, rock and cliff replayed through
 //! the generator and the apply step.
 //!
-//! Ground truth is `oracle-fulgora-real-surface-entities-{default,moved,no-scrap}`
+//! Ground truth is
+//! `oracle-fulgora-real-surface-entities-{default,moved,no-scrap,default-no-small}`
 //! (`scripts/probes/fulgora-real-surface-entities`), captured at 2.1.28 and cut
 //! to small windows. `fulgora_arms_whole_window` scores the 1024 x 1024 ones.
 //!
@@ -34,6 +35,9 @@ const DEFAULT: &str = "test/fixtures/oracle-fulgora-real-surface-entities-defaul
 const MOVED: &str = "test/fixtures/oracle-fulgora-real-surface-entities-moved.seed123456.json";
 const NO_SCRAP: &str =
     "test/fixtures/oracle-fulgora-real-surface-entities-no-scrap.seed123456.json";
+/// The check seed's map with the game's one random step switched off.
+const NO_SMALL: &str =
+    "test/fixtures/oracle-fulgora-real-surface-entities-default-no-small.seed314159265.json";
 const VERSION: &str = "2.1.28";
 /// The index the capture gives a `cliff-fulgora`, after the thirteen.
 const CLIFF: usize = FULGORA_ENTITY_COUNT;
@@ -287,6 +291,35 @@ fn fulgora_entities_match_the_real_surface() {
             "{path}"
         );
     }
+}
+
+/// The place where the check seed's map once had one cliff missing and three
+/// extra (#400), captured with the fulgurite's `created_effect` removed.
+///
+/// With the effect on, a small fulgurite at (-5.85, 31.5) destroyed the cliff at
+/// (-6, 34.5) in that capture. It comes from the map's shared random stream, so
+/// no preview can know it: the cliff stood in 22 of 24 other histories of the
+/// same map. With the effect off, everything here must match.
+#[test]
+fn fulgora_matches_where_a_small_fulgurite_took_a_cliff() {
+    let f = load_captured_at(NO_SMALL, VERSION);
+    let window = window_of(&f);
+    let want = game(&f, window);
+    for (x, y, orientation) in [
+        (-6.0, 30.5, "west-to-south"),
+        (-6.0, 34.5, "north-to-east"),
+        (-2.0, 34.5, "west-to-none"),
+    ] {
+        assert!(
+            want.iter().any(|&(proto, ex, ey, o)| {
+                #[allow(clippy::cast_precision_loss)]
+                let at = (ex as f64 / 256.0, ey as f64 / 256.0);
+                proto == CLIFF && at == (x, y) && CLIFF_ORIENTATION_NAMES[o as usize] == orientation
+            }),
+            "the window must hold {orientation} at ({x}, {y})"
+        );
+    }
+    assert_eq!(misses(&f, window, CliffApply::GAME), (vec![], 35));
 }
 
 /// The generator's table is the game's own: names, order, boxes, positioning
