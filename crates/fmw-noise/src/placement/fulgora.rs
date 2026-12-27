@@ -34,13 +34,13 @@
 //! - **Scrap** shares no layer with anything else here, so nothing blocks it.
 //!   Each one destroys the cliffs it reaches.
 //! - No tile blocks a cliff: `cliff-fulgora` may stand in the oil ocean.
-//! - **Small fulgurites are not modelled.** A fulgurite's `created_effect`
-//!   rolls twelve of them at 0.15 each from a generator the preview cannot
-//!   know. No preview can say which stand, and they are not drawn. They block
-//!   other fulgurites and now and then a rock, which is nearly every miss of the
-//!   four 1024 x 1024 captures: 7 fulgurites missing and 35 extra, with 2 and 3
-//!   rocks. The other 1 missing and 3 extra are cliffs, at one place of the
-//!   check seed (`docs/noise/entity-generation-NOTES.md`).
+//! - **Small fulgurites are not modelled, and cannot be.** A fulgurite's
+//!   `created_effect` rolls twelve of them at 0.15 each from the map's one
+//!   shared random stream, which every trigger effect since the map began has
+//!   moved on. They block later fulgurites and rocks, and destroy a cliff of a
+//!   later chunk. That is EVERY miss of eight 1024 x 1024 captures: with the
+//!   effect removed the game matches this port with none missing and none extra
+//!   (`docs/noise/entity-generation-NOTES.md`).
 
 use super::generate::{
     generate_chunk, Autoplacer, ChunkInputs, MapGenBox, Positioning, Queued, FIXED_ONE,

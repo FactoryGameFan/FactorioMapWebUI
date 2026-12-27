@@ -2944,6 +2944,13 @@ the sliders the app sent, which left scrap's out:
 Since 2026-12-25 the last row's High count is 78, not 103: five cliffs came right
 with the 2 by 2 cell rule (`cliffs::collision::entity_boxes_meet`, #84).
 
+**What is left at High is a known limit** (2026-12-26). The game rolls small
+fulgurites from a random stream that depends on everything the map did before, and
+they block fulgurites and rocks and now and then destroy a cliff. With that one
+effect removed from the game, all eight 1024 x 1024 captures match by position with
+none missing and none extra. `docs/noise/entity-generation-NOTES.md`, "Fulgora",
+has the counts and how often each cliff stands.
+
 **Paint rules**, read off the game's preview PNG of this map: `map_color` is
 blended by its alpha (64 for a fulgurite, 128 for the ruins and vault, 255 for
 the rest) and rounded down. The PNG draws scrap as a 2 x 2 checkerboard (`map_grid`); we draw it
