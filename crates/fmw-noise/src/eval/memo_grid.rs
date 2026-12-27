@@ -28,6 +28,9 @@ type Slot<V> = Option<((i32, i32), V)>;
 /// One slot per column and row of a chunk, each holding the last chunk's value
 /// there.
 ///
+/// The key is the tile alone, so one memo is for one expression of one layer:
+/// keep it a private field beside what `compute` reads, as every user does.
+///
 /// Slots carry their own chunk, so a caller that moves between chunks, as tile
 /// correction does along a border, only loses the slots it overwrites.
 pub struct GridMemo<V> {

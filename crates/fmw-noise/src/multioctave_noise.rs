@@ -205,6 +205,9 @@ pub struct Prepared {
     terms: OctaveTerms,
     grid: GridOctaveTerms,
     tables: BasisNoiseTables,
+    /// Each octave's last [`GridCell`], kept for the next tile. Here because
+    /// this type owns the one set of tables they are filled from.
+    cells: RefCell<Vec<GridCell>>,
     bound: f32,
 }
 
@@ -214,9 +217,11 @@ impl Prepared {
         let terms = octave_terms(params);
         // A thousandth over, for the rounding of the f32 sums.
         let bound = terms.amps.iter().map(|a| a.abs()).sum::<f32>() * BASIS_NOISE_BOUND * 1.001;
+        let grid = grid_octave_terms(params);
         Self {
             terms,
-            grid: grid_octave_terms(params),
+            cells: RefCell::new(grid.empty_cells()),
+            grid,
             tables: tables_from_seed(params.seed0, params.seed1),
             bound,
         }
@@ -239,9 +244,14 @@ impl Prepared {
     pub fn eval_at(&self, at: At) -> f32 {
         match at {
             At::Point { x, y } => self.eval(x, y),
-            At::Grid { cx, cy, i, r } => {
-                sum_octaves_grid((cx, cy), (i, r), (0.0, 0.0), &self.grid, &self.tables)
-            }
+            At::Grid { cx, cy, i, r } => sum_octaves_grid(
+                (cx, cy),
+                (i, r),
+                (0.0, 0.0),
+                &self.grid,
+                &self.tables,
+                &mut self.cells.borrow_mut(),
+            ),
         }
     }
 }
@@ -267,8 +277,13 @@ pub struct GridOctaveTerms {
     amps: Vec<f32>,
     /// `k * 17.17 / input_scale`, octave `k`'s x shift in world units.
     shifts: Vec<f64>,
-    /// Each octave's last [`GridCell`]. One set of terms, one set of tables.
-    cells: RefCell<Vec<GridCell>>,
+}
+
+impl GridOctaveTerms {
+    /// The `cells` [`sum_octaves_grid`] needs to start with: one an octave.
+    pub(crate) fn empty_cells(&self) -> Vec<GridCell> {
+        vec![GridCell::empty(); self.steps.len()]
+    }
 }
 
 /// Derive the grid path's per-octave steps and amplitudes.
@@ -292,13 +307,11 @@ pub fn grid_octave_terms(params: &MultioctaveParams) -> GridOctaveTerms {
     let shifts = (0..amps.len())
         .map(|k| (k as f64) * OCTAVE_OFFSET_X / f64::from(input_scale))
         .collect();
-    let cells = RefCell::new(vec![GridCell::empty(); amps.len()]);
     GridOctaveTerms {
         input_scale,
         steps,
         amps,
         shifts,
-        cells,
     }
 }
 
@@ -380,24 +393,29 @@ pub(crate) fn grid_kernel_calls(
 /// the tile is, so a renderer can ask for a pixel without building a chunk.
 /// `chunk` is the tile's chunk origin and `index` its column and row in it -
 /// usually below 32, but a `multisample` reads the 33rd (see [`At::Grid`]).
+///
+/// `cells` holds one [`GridCell`] an octave and must only ever have been used
+/// with these `tables`, which is why this is not public: [`Prepared`] keeps the
+/// two together.
 #[must_use]
-pub fn sum_octaves_grid(
+pub(crate) fn sum_octaves_grid(
     chunk: (i32, i32),
     index: (u32, u32),
     offset: (f32, f32),
     terms: &GridOctaveTerms,
     tables: &BasisNoiseTables,
+    cells: &mut [GridCell],
 ) -> f32 {
+    debug_assert_eq!(cells.len(), terms.steps.len(), "one cell an octave");
     let ((cx, cy), (i, r)) = (chunk, index);
     let origin = (cx as f32 + offset.0, cy as f32 + offset.1);
     let mut out = 0.0f32;
-    let mut cells = terms.cells.borrow_mut();
     for (((&step, &amp), &shift), cell) in terms
         .steps
         .iter()
         .zip(terms.amps.iter())
         .zip(terms.shifts.iter())
-        .zip(cells.iter_mut())
+        .zip(cells)
     {
         let (x0, y0) = octave_origin(origin, shift, step);
         let nx = grid_coordinate(i, step, x0, terms.input_scale);
@@ -405,4 +423,41 @@ pub fn sum_octaves_grid(
         out += basis_noise_grid_in(nx, ny, tables, cell) * amp;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The terms do not depend on the seed, so two seeds may share them. They
+    /// must hold nothing one set of tables left behind: each table's values are
+    /// its own, read turn about at the same tiles.
+    #[test]
+    fn one_set_of_terms_gives_each_tables_own_values() {
+        let terms = grid_octave_terms(&MultioctaveParams {
+            seed0: 123_456,
+            seed1: 7,
+            octaves: 4.0,
+            persistence: 0.7,
+            input_scale: 0.02,
+            output_scale: 1.0,
+        });
+        let sets = [7, 8].map(|seed1| tables_from_seed(123_456, seed1));
+        let want = sets.each_ref().map(|tables| {
+            let mut out = [0.0f32; 1024];
+            multioctave_grid_chunk((-32.0, 64.0), 32, 32, &terms, tables, &mut out);
+            out
+        });
+        let mut cells = [terms.empty_cells(), terms.empty_cells()];
+        let mut apart = 0;
+        for k in 0..1024 {
+            let index = ((k % 32) as u32, (k / 32) as u32);
+            for ((tables, want), cells) in sets.iter().zip(&want).zip(&mut cells) {
+                let got = sum_octaves_grid((-32, 64), index, (0.0, 0.0), &terms, tables, cells);
+                assert_eq!(got.to_bits(), want[k].to_bits(), "tile {k}");
+            }
+            apart += usize::from(want[0][k] != want[1][k]);
+        }
+        assert!(apart > 1000, "the tables differ at only {apart} tiles");
+    }
 }

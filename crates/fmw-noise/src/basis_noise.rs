@@ -236,7 +236,7 @@ pub fn basis_noise_grid(nx: f32, ny: f32, tables: &BasisNoiseTables) -> f32 {
 /// one cell a tile), and looking the corners up is about half of the kernel's
 /// work: two permutation reads, the direction and two gradient reads for each.
 #[derive(Clone, Copy, Debug)]
-pub struct GridCell {
+pub(crate) struct GridCell {
     /// The cell: the floor of the noise coordinates.
     x: f32,
     y: f32,
@@ -259,10 +259,10 @@ impl GridCell {
 /// [`basis_noise_grid`], reading the corner gradients out of `cell` when it
 /// already holds this point's lattice cell, and leaving them there when not.
 /// The value does not depend on what `cell` held, as long as it was filled
-/// from the same `tables`.
+/// from the same `tables`. The key cannot check that, so this is not public.
 #[must_use]
 #[inline]
-pub fn basis_noise_grid_in(
+pub(crate) fn basis_noise_grid_in(
     nx: f32,
     ny: f32,
     tables: &BasisNoiseTables,
