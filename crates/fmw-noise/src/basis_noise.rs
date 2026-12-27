@@ -323,7 +323,7 @@ pub fn basis_noise_grid_in(
 ///
 /// A corner at distance `d` adds at most `|gradient| * d * (1 - d^2)^3`, no
 /// gradient is longer than 4.2, and the four corners' `d * (1 - d^2)^3` add up
-/// to at most 27/64, at the middle of a cell. That is 1.772;
+/// to at most 27/64, midway along an edge. That is 1.772;
 /// `tests::no_value_passes_the_bound` proves the two maxima.
 pub const BASIS_NOISE_BOUND: f32 = 1.8;
 
@@ -464,7 +464,7 @@ mod tests {
                 largest = largest.max(sum + corner(x - 1.0, y - 1.0));
             }
         }
-        assert_eq!(largest, 27.0 / 64.0, "the middle of a cell is the maximum");
+        assert_eq!(largest, 27.0 / 64.0, "the middle of an edge is the maximum");
         let slack = 4.0 * 2.0f64.sqrt() / 1024.0;
         assert!(longest * (largest + slack) < f64::from(BASIS_NOISE_BOUND));
     }
