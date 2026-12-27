@@ -211,7 +211,7 @@ pub(super) struct NestScore {
 }
 
 /// Replay one window of `fixture` as the render does: its chunks plus one
-/// ring of entities and cliffs, the corrected tiles three rings out, then each
+/// ring of entities and cliffs, on the same chunks' corrected tiles, then each
 /// chunk's `applyCliffs` and entity apply step.
 pub(super) fn score_nests(
     stack: &GlebaStack,
@@ -230,7 +230,7 @@ pub(super) fn score_nests(
 
     let ecx = (x.0.div_euclid(32) - 1, (x.1 - 1).div_euclid(32) + 1);
     let ecy = (y.0.div_euclid(32) - 1, (y.1 - 1).div_euclid(32) + 1);
-    let tiles = Tiles::new(stack, x, y, 3);
+    let tiles = Tiles::new(stack, x, y, 1);
     let at = |tx: i64, ty: i64| tiles.at(tx, ty);
     let queued = if cliffs_on {
         queued_gleba_cliffs(stack, SEED, &GlebaCliffControls::default(), &at, ecx, ecy)
@@ -439,26 +439,28 @@ fn gleba_nests_whole_window() {
     eprintln!("gleba nests whole window, small nest map-gen box: {c:?}");
 }
 
-/// The size-0 question, by hand against a scratch capture made with
-/// `FMW_ARM=nests FMW_PLANTS_SIZE=0 FMW_OUT=<file>` (or `FMW_STONE_SIZE=0`;
-/// for the enemy control, the committed cliffs arm, which has it at size 0):
-/// `FMW_NEST_CHECK=<file> FMW_NEST_ZERO=plants cargo test --release --
-/// --ignored gleba_nests_at_a_size_0_control` (or `stone`, or `enemy`).
-/// Scores the whole window with that control's groups skipped (the game's
-/// rule) and run (a probability of 0 still spends a draw per tile).
-#[test]
-#[ignore = "a check by hand against a scratch capture"]
-fn gleba_nests_at_a_size_0_control() {
-    use crate::placement::gleba::{gleba_groups, GLEBA_GROUPS};
-    let path = std::env::var("FMW_NEST_CHECK").expect("FMW_NEST_CHECK");
-    let zero = std::env::var("FMW_NEST_ZERO").expect("FMW_NEST_ZERO");
-    let fixture = crate::test_json::parse(&std::fs::read_to_string(&path).expect("the capture"));
-    let (plants, stone, enemy) = match zero.as_str() {
-        "plants" => (0.0, 1.0, 1.0),
-        "stone" => (1.0, 0.0, 1.0),
-        "enemy" => (1.0, 1.0, 0.0),
-        _ => panic!("FMW_NEST_ZERO must be plants, stone or enemy"),
-    };
+/// Two small windows of real surfaces, `gleba_plants` and `gleba_stone` each
+/// at size 0 (`scripts/probes/gleba-size-0-controls`).
+const SIZE_0_FIXTURE: &str = "test/fixtures/oracle-gleba-size-0-controls.json";
+
+/// Score `window` of a capture with one control at size 0, read from the
+/// capture's own `controls`: under the shipped rule ([`gleba_groups`]), and
+/// with that control's groups treated the other way (run if the rule skips
+/// them, skipped if it runs them). A group that runs at a probability of 0
+/// still spends a draw per tile, so the nests behind it move.
+///
+/// [`gleba_groups`]: crate::placement::gleba::gleba_groups
+fn score_size_0(capture: &Json, window: ((i64, i64), (i64, i64))) -> (NestScore, NestScore) {
+    use crate::placement::gleba::{GlebaEntity, GLEBA_ENTITIES, GLEBA_GROUPS};
+    assert_eq!(capture.get("surfaceSeed").as_f64(), f64::from(SEED));
+    let size = |name: &str| capture.get("controls").get(name).get("size").as_f64();
+    let (plants, stone, enemy) = (
+        size("gleba_plants"),
+        size("gleba_stone"),
+        size("gleba_enemy_base"),
+    );
+    let zeros = [plants, stone, enemy].iter().filter(|&&s| s == 0.0).count();
+    assert_eq!(zeros, 1, "one of plants, stone and enemies at size 0");
     let stack = GlebaStack::with_enemies(
         &GlebaCtx {
             seed0: SEED,
@@ -474,34 +476,76 @@ fn gleba_nests_at_a_size_0_control() {
             ..GlebaEnemyControls::default()
         },
     );
-    let window = ((-512, 512), (-512, 512));
-    let rule = gleba_groups(plants > 0.0, enemy > 0.0);
-    // That control's groups alone left out, whatever the rule says.
-    let skipped: Vec<&[usize]> = GLEBA_GROUPS
+    // The shipped rule skips the plants and the nests, and runs stone.
+    let other: Vec<&[usize]> = GLEBA_GROUPS
         .iter()
         .copied()
-        .filter(|g| {
-            let e = crate::placement::gleba::GLEBA_ENTITIES[g[0]];
-            match zero.as_str() {
-                "plants" => !e.is_plant(),
-                "stone" => e != crate::placement::gleba::GlebaEntity::Stone,
-                _ => !e.is_nest(),
-            }
+        .filter(|g| stone > 0.0 || GLEBA_ENTITIES[g[0]] != GlebaEntity::Stone)
+        .collect();
+    let score = |groups| score_nests(&stack, capture, window, true, groups, Apply::RealSurface);
+    (score(None), score(Some(&other[..])))
+}
+
+/// **A control at size 0 drops its own autoplacers from the chunk's stream,
+/// and stone, which has no control of its own, still spends its draws.** The
+/// nests come last in the stream, so they show it: with `gleba_plants` or
+/// `gleba_stone` at size 0 every nest, cliff and other entity of the window is
+/// the game's, and with either rule turned round the nests are wrong.
+/// (`gleba_enemy_base` at size 0 is graded by the slice 3 to 5 replays, whose
+/// captures have it.)
+#[test]
+fn gleba_size_0_controls_match_the_game() {
+    let fixture = load_captured_at(SIZE_0_FIXTURE, "2.1.28");
+    let got: Vec<_> = fixture
+        .get("arms")
+        .as_array()
+        .iter()
+        .map(|arm| {
+            let w = arm.get("window").as_f64_array();
+            let [x0, y0, x1, y1] = [0, 1, 2, 3].map(|i: usize| w[i] as i64);
+            let (shipped, other) = score_size_0(arm, ((x0, x1), (y0, y1)));
+            let name = arm.get("name").as_str();
+            eprintln!("{name} at size 0: {shipped:?}, the other way: {other:?}");
+            (name, shipped, other.nests)
         })
         .collect();
-    for (label, groups) in [
-        ("the shipped rule", &rule[..]),
-        ("all groups run", &GLEBA_GROUPS[..]),
-        ("its groups skipped", &skipped[..]),
-    ] {
-        let s = score_nests(
-            &stack,
-            &fixture,
-            window,
-            true,
-            Some(groups),
-            Apply::RealSurface,
-        );
-        eprintln!("{zero} at size 0, {label}: {s:?}");
-    }
+    let exact = |cliffs, nests, others| NestScore {
+        cliffs: (cliffs, cliffs, cliffs),
+        nests: (nests, nests, nests),
+        others: (others, others, others),
+    };
+    assert_eq!(
+        got,
+        vec![
+            ("gleba_plants", exact(3, 6, 26), (0, 6, 6)),
+            ("gleba_stone", exact(3, 7, 74), (0, 6, 7)),
+        ],
+        "re-measure: these are frozen counts"
+    );
+}
+
+/// The same over a whole 1024 window, about 15 s in release: `cargo test
+/// --release -p fmw-noise --lib -- --ignored --nocapture
+/// gleba_nests_at_a_size_0_control`. It reads the cliffs arm, which has
+/// `gleba_enemy_base` at size 0, unless `FMW_NEST_CHECK` names (by absolute
+/// path) a scratch capture made with `FMW_ARM=nests FMW_PLANTS_SIZE=0
+/// FMW_OUT=<file>` (or `FMW_STONE_SIZE=0`).
+#[test]
+#[ignore = "a measurement: the whole window is too slow for the gate"]
+fn gleba_nests_at_a_size_0_control() {
+    let capture = std::env::var("FMW_NEST_CHECK").map_or_else(
+        |_| load_captured_at(super::gleba_cliffs::CLIFFS_FIXTURE, "2.1.23"),
+        |path| crate::test_json::parse(&std::fs::read_to_string(path).expect("the capture")),
+    );
+    let (shipped, other) = score_size_0(&capture, ((-512, 512), (-512, 512)));
+    eprintln!("the shipped rule: {shipped:?}\nthe other way: {other:?}");
+    let exact = |(matched, ours, game)| matched == game && ours == game;
+    assert!(exact(shipped.cliffs), "{shipped:?}");
+    assert!(exact(shipped.nests), "{shipped:?}");
+    // Nothing extra, and at most the two plants stone's tree-removal roll
+    // spares in this window at the default controls (see the module doc of
+    // `gleba_cliffs`).
+    let (matched, ours, game) = shipped.others;
+    assert!(matched == ours && game - matched <= 2, "{shipped:?}");
+    assert!(!exact(other.nests), "{other:?}");
 }

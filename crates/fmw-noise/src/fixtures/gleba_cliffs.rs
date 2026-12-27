@@ -31,7 +31,8 @@ use crate::tiles::gleba_catalog::GlebaTile;
 use std::collections::BTreeSet;
 
 /// The cliffs arm: everything but the nests.
-const CLIFFS_FIXTURE: &str = "test/fixtures/oracle-gleba-real-surface-cliffs.seed123456.json";
+pub(super) const CLIFFS_FIXTURE: &str =
+    "test/fixtures/oracle-gleba-real-surface-cliffs.seed123456.json";
 
 /// `123456 + crc32("gleba")`.
 const SEED: u32 = 3_215_206_427;
@@ -451,29 +452,24 @@ fn gleba_cliffs_whole_window() {
     }
 }
 
-/// A check by hand of `cliffiness_basic` at a moved continuity slider:
-/// `FMW_CLIFF_CHECK=<capture.json> FMW_CLIFF_SIZE=<size> cargo test --release
-/// -- --ignored gleba_cliffiness_at_a_moved_slider`, against a scratch
-/// capture made with `FMW_ARM=cliffs FMW_CLIFF_SIZE=<size>`.
+/// `cliffiness_basic` at the continuity slider a capture was made with. It
+/// reads the committed cliffs arm (size 1) unless `FMW_CLIFF_CHECK` names (by
+/// absolute path) a scratch capture made with `FMW_ARM=cliffs
+/// FMW_CLIFF_SIZE=<size> FMW_OUT=<file>`; the size comes from the capture.
 #[test]
 #[ignore = "a check by hand against a scratch capture"]
 fn gleba_cliffiness_at_a_moved_slider() {
     use crate::eval::math::f32r;
-    let path = std::env::var("FMW_CLIFF_CHECK").expect("FMW_CLIFF_CHECK");
-    let size: f64 = std::env::var("FMW_CLIFF_SIZE")
-        .expect("FMW_CLIFF_SIZE")
-        .parse()
-        .expect("a number");
-    let text = std::fs::read_to_string(&path).expect("the capture");
-    let fixture = crate::test_json::parse(&text);
+    let fixture = std::env::var("FMW_CLIFF_CHECK").map_or_else(
+        |_| load_captured_at(CLIFFS_FIXTURE, "2.1.23"),
+        |path| crate::test_json::parse(&std::fs::read_to_string(path).expect("the capture")),
+    );
+    let control = fixture.get("controls").get("gleba_cliff");
+    let size = control.get("size").as_f64();
     let positions = fixture.get("positions").as_array();
     let want = fixture.get("fields").get("cliffiness_basic").as_array();
     let stack = cliffs_stack();
-    for (label, richness) in [
-        ("0.8 * size", f32r(GLEBA_CLIFF_RICHNESS * size)),
-        ("size", size),
-        ("0.8", GLEBA_CLIFF_RICHNESS),
-    ] {
+    let score = |label: &str, richness: f64| {
         let f = GlebaCliffFields::new(&stack, SEED, richness);
         let got: Vec<f64> = positions
             .iter()
@@ -482,12 +478,14 @@ fn gleba_cliffiness_at_a_moved_slider() {
                 f.cliffiness_basic(a[0].as_f64(), a[1].as_f64())
             })
             .collect();
-        eprintln!(
-            "size {size}, richness {label}: {} of {}",
-            count_exact_bits(&got, want),
-            want.len()
-        );
-    }
+        let n = count_exact_bits(&got, want);
+        eprintln!("size {size}, richness {label}: {n} of {}", want.len());
+        n
+    };
+    score("size", size);
+    score("0.8", GLEBA_CLIFF_RICHNESS);
+    let shipped = score("0.8 * size", f32r(GLEBA_CLIFF_RICHNESS * size));
+    assert_eq!(shipped, want.len());
 }
 
 /// One arm of a capture of cliffs: a moved `gleba_cliff` control and the
@@ -501,8 +499,10 @@ struct Arm {
 }
 
 /// The arms of a parsed capture: `oracle-gleba-cliff-controls.json`, or the
-/// tower fixture, whose arms have no `window` and hold the whole one. Its
-/// `placed` arm has cliffs a script put there, so it is left out.
+/// tower fixture. The first writes a `window` as `[x0, y0, x1, y1)`; the
+/// second as `x0`, `y0` and `side`, with cliffs from a ring around it as well.
+/// The tower fixture's `placed` arm has cliffs a script put there, so it is
+/// left out.
 fn arms(fixture: &Json) -> Vec<Arm> {
     fixture
         .get("arms")
@@ -515,11 +515,16 @@ fn arms(fixture: &Json) -> Vec<Arm> {
                     .get_opt("gleba_cliff")
                     .map_or(1.0, |c: &Json| c.get(k).as_f64())
             };
-            let window = a.get_opt("window").map_or([-512, -512, 512, 512], |w| {
-                let w = w.as_array();
-                [0, 1, 2, 3].map(|i: usize| w[i].as_f64() as i64)
-            });
-            let window = ((window[0], window[2]), (window[1], window[3]));
+            let window = a.get("window");
+            let [x0, y0, x1, y1] = if matches!(window, Json::Obj(_)) {
+                let at = |k: &str| window.get(k).as_f64() as i64;
+                let side = at("side");
+                [at("x0"), at("y0"), at("x0") + side, at("y0") + side]
+            } else {
+                let w = window.as_f64_array();
+                [0, 1, 2, 3].map(|i: usize| w[i] as i64)
+            };
+            let window = ((x0, x1), (y0, y1));
             let game = a.get("cliffs").as_array().iter().map(|c| {
                 let c = c.as_array();
                 let o = CLIFF_ORIENTATION_NAMES
@@ -621,15 +626,39 @@ fn gleba_cliffs_match_with_the_sliders_moved() {
     }
 }
 
+const TOWERS_FIXTURE: &str = "test/fixtures/oracle-gleba-towers.json";
+
+/// The tower fixture reads as the cliff arms `gleba_cliff_arms_whole_window`
+/// scores. That test is run by hand, so nothing showed that it could not read
+/// this file from the day it was written (#606). The counts are the game's
+/// cliffs in the window, without the fixture's ring.
+#[test]
+fn the_tower_fixture_reads_as_cliff_arms() {
+    let arms = arms(&load_captured_at(TOWERS_FIXTURE, "2.1.23"));
+    let got: Vec<_> = arms
+        .iter()
+        .map(|a| (a.name.as_str(), a.window, a.game.len()))
+        .collect();
+    let whole = ((-512, 512), (-512, 512));
+    assert_eq!(
+        got,
+        [
+            ("default", whole, 2484),
+            ("seed2", whole, 2862),
+            ("cliffs", whole, 5140),
+        ]
+    );
+}
+
 /// The arms of any capture in that shape, over their whole windows, by hand:
-/// `FMW_ARMS=<path> cargo test --release -p fmw-noise -- --ignored
+/// `FMW_ARMS=<absolute path> cargo test --release -p fmw-noise --lib -- --ignored
 /// --nocapture gleba_cliff_arms_whole_window`. It reads the tower fixture
 /// when `FMW_ARMS` is unset. `FMW_CONTROLS=1` scores every control too.
 #[test]
 #[ignore = "a measurement: whole windows, by hand"]
 fn gleba_cliff_arms_whole_window() {
     let fixture = std::env::var("FMW_ARMS").map_or_else(
-        |_| load_captured_at("test/fixtures/oracle-gleba-towers.json", "2.1.23"),
+        |_| load_captured_at(TOWERS_FIXTURE, "2.1.23"),
         |path| crate::test_json::parse(&std::fs::read_to_string(path).expect("the capture")),
     );
     let mut rules = vec![("the game's rules", Rules::GAME)];

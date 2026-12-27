@@ -1433,7 +1433,14 @@ graded on Nauvis, and columns order on the entities and the tiles (#589).
 `gleba_cliffs_match_with_the_sliders_moved` is the gate's test: four small
 windows of `oracle-gleba-cliff-controls.json`
 (`scripts/probes/gleba-cliff-controls`), with both rules undone as controls.
-`gleba_cliff_arms_whole_window` (ignored) scores whole windows by hand.
+`gleba_cliff_arms_whole_window` (ignored) scores whole windows by hand. With
+no capture named it scores the three natural arms of the tower fixture, which
+are the first three rows of the table above. Until 2026-12-26 it stopped on
+that file with "not an array" and scored nothing, because the two fixtures
+write their `window` differently; `the_tower_fixture_reads_as_cliff_arms` now
+checks the reading in the gate. The four whole windows of
+`scripts/probes/gleba-cliff-controls`, captured again on 2.1.28, match too:
+3,895, 3,289, 5,783 and 2,420.
 
 Because entities can now remove cliffs, the `cliffs` view and the tower
 finder place every entity. So does Vulcanus's at one tile per pixel (#22).
@@ -1532,7 +1539,8 @@ fields at 1,280 positions (512 anywhere, then 256 each where
   plant carries `gleba_plants` and both nests `gleba_enemy_base`; stone and
   the stromatolites carry none (read at runtime, now pinned in
   `gleba_autoplacer_facts_match_the_game`). Measured on the whole window
-  against scratch captures (`gleba_nests_at_a_size_0_control`, by hand):
+  against scratch captures (`gleba_nests_at_a_size_0_control`, by hand, and
+  the same on 2.1.28):
 
   | control at size 0 | its groups skipped | its groups run |
   | --- | --- | --- |
@@ -1558,7 +1566,8 @@ fields at 1,280 positions (512 anywhere, then 256 each where
 | `gleba_nests_replay_the_real_surface` | three 128 windows: cliffs, nests, other entities | (0, 1, 183), (0, 6, 372), (58, 2, 1,017), all exact |
 | `gleba_nest_replay_controls` | the small nest holding its map-gen box | others 181 of 183 in the first window |
 | `gleba_nests_whole_window` (ignored, about 20 s release) | the whole window | cliffs 2,484 of 2,484; nests 67 of 67; others 35,225 of 35,227 |
-| `gleba_nests_at_a_size_0_control` (ignored, by hand) | the size-0 table above | |
+| `gleba_size_0_controls_match_the_game` | one 64 window at `gleba_plants` size 0, then `gleba_stone` size 0 (2.1.28) | (3, 6, 26), (3, 7, 74), all exact; the other way round, 0 nests right in each |
+| `gleba_nests_at_a_size_0_control` (ignored, by hand) | the size-0 table above; the enemy row with no capture named | |
 | `test/wasmGlebaEntityParity.spec.ts` | `enemies` view, the 1024 window | 0 tiles; 1,456 nest pixels |
 | same | `all` view against the nests arm | 5 tiles, the stingfrond (as the cliffs arm) |
 | same | `trees` and `resources` views | trees 10 tiles (the stingfrond and the sunnycomb), resources 0 |
@@ -1581,16 +1590,15 @@ fields at 1,280 positions (512 anywhere, then 256 each where
 | the placed small nest holding its map-gen box | the replay: 5 of 6 and 1 of 2 nests, 181 of 183 others |
 | placed nests blocking nothing | the replay (9 and 4 nests placed, a water-cane extra) and the control |
 | the nest groups run at enemy size 0 | the slice 3, 4 and 5 replays (nests where those arms have none) |
-| the plant groups run at plants size 0 | only the facts test's pin of `gleba_groups` |
+| the plant groups run at plants size 0 | `gleba_size_0_controls_match_the_game`, alone |
+| stone's group skipped at stone size 0 | `gleba_size_0_controls_match_the_game`, alone |
 | the amplitude the f64 0.1, not f32(0.1) | **nothing** |
 | the green mask `aux >= 0.375`, not `>` | **nothing** |
 
-The last three rows are gaps in the GRADE, stated rather than hidden. The
-size-0 rule for the plants is graded only by hand
-(`gleba_nests_at_a_size_0_control` against a scratch capture, the table
-above); the gate pins the code, not the game. So is the rule that stone's
-group runs at size 0: no gated arm has stone at size 0 with nests on. The
-amplitude differs by 1.5e-9 times a uniform draw, too little to move a roll
+The last two rows are gaps in the GRADE, stated rather than hidden. (Both
+size-0 rows were gaps too until 2026-12-26: only a hand-run test against a
+scratch capture graded them. `scripts/probes/gleba-size-0-controls` has the
+capture the gate reads now.) The amplitude differs by 1.5e-9 times a uniform draw, too little to move a roll
 or the 0.02 cap in the gated windows; the f32 is kept because it is what the
 op reads (`crate::random_penalty`). `aux` exactly 0.375 is an f32 no graded
 tile holds.
