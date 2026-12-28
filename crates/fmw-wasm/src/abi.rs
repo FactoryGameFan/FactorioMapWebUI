@@ -218,6 +218,7 @@
 //! bearings where Fulgora needs two, which is most of why its block is five
 //! times the size. See `fmw_noise::expressions::starting_spot_at_angle`.
 
+use core::ops::Range;
 use fmw_noise::expressions::nauvis_map_type::{NauvisElevation, NauvisOverrides};
 
 /// `'FMWR'` little-endian.
@@ -236,6 +237,23 @@ pub const COMMON_BYTES: usize = 64;
 
 /// Offset of the `accuracy` word in the common prefix.
 pub const ACCURACY_OFFSET: usize = 56;
+
+/// Where a request says which tile of the picture it is: the size and origin,
+/// and the world boxes a planet block carries. Two worker tiles of one picture
+/// differ nowhere else. `request` must have decoded.
+#[must_use]
+pub fn tile_fields(request: &[u8]) -> Vec<Range<usize>> {
+    let boxes: &[usize] = match u32_at(request, 8) {
+        PLANET_VULCANUS => &[248, 280],
+        PLANET_NAUVIS => &[112, 200],
+        PLANET_AQUILO => &[96],
+        _ => &[],
+    };
+    let boxes = boxes
+        .iter()
+        .map(|b| COMMON_BYTES + b..COMMON_BYTES + b + 32);
+    [20..28, 32..48].into_iter().chain(boxes).collect()
+}
 
 /// How closely an entity render follows a real surface, and what it costs.
 ///

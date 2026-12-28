@@ -171,6 +171,98 @@ describe("createRenderPool", () => {
     expect(calls).toHaveLength(1);
   });
 
+  const FAST = { ...REQ, accuracy: "fast" as const };
+  const HIGH = { ...REQ, accuracy: "high" as const };
+  const at = (c: { req: ElevationRenderRequest }) => `${c.req.originX},${c.req.originY}`;
+  const turn = () => new Promise((r) => setTimeout(r, 0));
+
+  it("gives a High tile to the slot that drew the Fast one", async () => {
+    const { calls, execute, settle } = controlled();
+    const pool = createRenderPool({ size: 2, plan: (f) => planTiles(f, 2), execute });
+    const fast = pool.render(FAST, () => {});
+    // Slot 1 is quicker in the Fast pass, so it draws the third tile and slot 0
+    // the last. In the High pass slot 0 is quicker, and must still get the last.
+    for (const i of [1, 0, 2, 3]) {
+      settle(i);
+      await turn();
+    }
+    expect(await fast).toBe(true);
+    expect(calls.map((c) => c.slot)).toEqual([0, 1, 1, 0]);
+
+    const high = pool.render(HIGH, () => {});
+    for (const i of [4, 5, 6, 7]) {
+      settle(i);
+      await turn();
+    }
+    expect(await high).toBe(true);
+    const slotOf = (cs: typeof calls) => Object.fromEntries(cs.map((c) => [at(c), c.slot]));
+    expect(slotOf(calls.slice(4))).toEqual(slotOf(calls.slice(0, 4)));
+  });
+
+  it("lets a slot with no tile of its own left take a waiting one", async () => {
+    const { calls, execute, settle } = controlled();
+    const pool = createRenderPool({ size: 2, plan: (f) => planTiles(f, 2), execute });
+    const fast = pool.render(FAST, () => {});
+    for (const i of [1, 2, 3, 0]) {
+      settle(i);
+      await turn();
+    }
+    await fast;
+    const high = pool.render(HIGH, () => {});
+    settle(4); // slot 0's only tile
+    await turn();
+    expect(calls).toHaveLength(7);
+    expect(calls[6].slot).toBe(0);
+    for (const i of [5, 6, 7]) {
+      settle(i);
+      await turn();
+    }
+    expect(await high).toBe(true);
+    expect(new Set(calls.slice(4).map(at)).size).toBe(4);
+  });
+
+  it("draws every tile once after a Fast pass that was cut short", async () => {
+    const { calls, execute, settle } = controlled();
+    const pool = createRenderPool({ size: 2, plan: (f) => planTiles(f, 2), execute });
+    const fast = pool.render(FAST, () => {});
+    settle(1); // so slot 1 takes the third tile
+    await turn();
+    pool.cancel();
+    settle(0);
+    settle(2);
+    expect(await fast).toBe(false);
+    expect(calls.map((c) => c.slot)).toEqual([0, 1, 1]);
+
+    const high = pool.render(HIGH, () => {});
+    for (const i of [3, 4, 5, 6]) {
+      settle(i);
+      await turn();
+    }
+    expect(await high).toBe(true);
+    // The three Fast tiles go back to their slots, and slot 0 takes the last.
+    expect(calls.slice(3).map((c) => [at(c), c.slot])).toEqual([
+      ["0,0", 0],
+      ["2,0", 1],
+      ["2,2", 0],
+      ["0,2", 1],
+    ]);
+  });
+
+  it("hands Fast tiles out in plan order, so they paint from the top", async () => {
+    const { calls, execute, settle } = controlled();
+    const pool = createRenderPool({ size: 2, plan: (f) => planTiles(f, 2), execute });
+    for (let round = 0; round < 2; round++) {
+      const from = calls.length;
+      const done = pool.render(FAST, () => {});
+      for (const i of [1, 2, 3, 0]) {
+        settle(from + i);
+        await turn();
+      }
+      await done;
+      expect(calls.slice(from).map(at)).toEqual(["0,0", "2,0", "0,2", "2,2"]);
+    }
+  });
+
   it("does not spawn more slots than there are tiles", async () => {
     const slots = new Set<number>();
     const pool = createRenderPool({

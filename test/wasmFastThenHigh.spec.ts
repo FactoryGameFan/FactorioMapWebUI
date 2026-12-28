@@ -5,6 +5,8 @@ import {
   runRenderRequest,
   type ElevationRenderRequest,
 } from "../src/noise/preview/elevationRenderRequest";
+import { createRenderPool } from "../src/components/renderPool";
+import { planForPool } from "../src/noise/preview/tiling";
 import { compileEngine, instantiateEngine, type EngineExports } from "../src/noise/wasm/engine";
 
 /**
@@ -84,7 +86,92 @@ describe.each(PLANETS)("High after Fast on %s", (planet) => {
   });
 });
 
-it("holds one Fast tile, however many are drawn", async () => {
+/**
+ * The pool and the module together, with one instance per slot as in the app.
+ * `held` counts the Fast tiles the instances hold, and `hits` the High tiles
+ * of one picture that took one over.
+ */
+describe.each([1, 2, 3, 4])("Fast then High on a pool of %i", (size) => {
+  const FULL = { ...request({}), width: 96, height: 96, originX: -64, originY: -96 };
+  async function setup() {
+    const slots: EngineExports[] = [];
+    for (let i = 0; i < size; i++) slots.push(await instantiateEngine(module));
+    let hits = 0;
+    const pool = createRenderPool({
+      size,
+      plan: (full) => planForPool(full, size),
+      execute: async (req, slot) => {
+        const before = slots[slot].tiles_taken_over();
+        const result = runRenderRequest(req, slots[slot]);
+        hits += slots[slot].tiles_taken_over() - before;
+        return result;
+      },
+    });
+    const picture = async (over: Partial<ElevationRenderRequest>) => {
+      hits = 0;
+      const tiles: string[] = [];
+      const ok = await pool.render({ ...FULL, ...over }, (t) => {
+        tiles.push(`${t.dx},${t.dy} ${Buffer.from(t.buffer).toString("base64")}`);
+      });
+      return { ok, hits, tiles: tiles.sort().join() };
+    };
+    return { slots, pool, picture, held: () => slots.reduce((n, e) => n + e.held_tiles(), 0) };
+  }
+  const tiles = planForPool(FULL, size).length;
+
+  it.each(PLANETS)("takes over every tile on %s", async (planet) => {
+    const { picture, held } = await setup();
+    const want = (await (await setup()).picture({ planet })).tiles;
+    await picture({ planet, accuracy: "fast" });
+    expect(held()).toBe(tiles);
+    const high = await picture({ planet });
+    expect(high.hits).toBe(tiles);
+    expect(high.tiles === want).toBe(true);
+    expect(held()).toBe(0);
+  });
+
+  it("draws the same after a replaced worker, a cut-short pass and another request", async () => {
+    const { slots, pool, picture, held } = await setup();
+    const planet = "gleba" as const;
+    const fresh = async (over: Partial<ElevationRenderRequest>) =>
+      (await (await setup()).picture({ planet, ...over })).tiles;
+    const want = await fresh({});
+
+    await picture({ planet, accuracy: "fast" });
+    const lost = slots[0].held_tiles();
+    slots[0] = await instantiateEngine(module);
+    const replaced = await picture({ planet });
+    expect(lost).toBeGreaterThan(0);
+    expect(replaced.hits).toBe(tiles - lost);
+    expect(replaced.tiles === want).toBe(true);
+
+    // Cancelled after the first tiles; then the same picture again.
+    const cut = picture({ planet, accuracy: "fast" });
+    pool.cancel();
+    expect((await cut).ok).toBe(false);
+    // Each slot had finished one tile, and keeps it for the High pass.
+    const afterCut = await picture({ planet });
+    expect(afterCut.hits).toBe(size);
+    expect(afterCut.tiles === want).toBe(true);
+
+    const cutAgain = picture({ planet, accuracy: "fast" });
+    pool.cancel();
+    await cutAgain;
+    await picture({ planet, accuracy: "fast" });
+    expect(held()).toBe(tiles);
+    expect((await picture({ planet })).tiles === want).toBe(true);
+
+    // The seed moves between the passes.
+    await picture({ planet, accuracy: "fast" });
+    const moved = await picture({ planet, seed0: 7 });
+    expect(held()).toBe(0);
+    expect(moved.hits).toBe(0);
+    expect(moved.tiles === want).toBe(false);
+    expect(moved.tiles === (await fresh({ seed0: 7 }))).toBe(true);
+  });
+});
+
+it("does not grow, however many pictures are drawn", async () => {
   const engine = await instantiateEngine(module);
   const sizes: number[] = [];
   for (let round = 0; round < 6; round++) {

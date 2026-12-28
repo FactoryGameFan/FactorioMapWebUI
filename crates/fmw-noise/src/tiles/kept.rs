@@ -35,6 +35,12 @@ impl<V: Copy> KeptTiles<V> {
         }
     }
 
+    /// How much memory it takes.
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        size_of_val(&*self.ids) + size_of_val(&*self.values)
+    }
+
     fn slot(&self, x: i32, y: i32) -> Option<usize> {
         let (i, j) = (x - self.cx0 * 32, y - self.cy0 * 32);
         ((0..self.chunks_wide * 32).contains(&i) && (0..self.chunks_high * 32).contains(&j))

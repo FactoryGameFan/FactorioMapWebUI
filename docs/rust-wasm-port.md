@@ -4408,29 +4408,36 @@ most of what Fast worked out. The module keeps it between the two requests
 replace it with a list of fields: a new field would then be missed silently.
 A request with no match evaluates everything, as before.
 
-**There is one slot.** Every render empties it first, a refused one too, a Fast
-entity render fills
-it, and High frees it. A cancelled pass needs no special case: a replaced worker
-starts with a new instance, and a kept one has an empty slot or a slot whose key
-decides.
+**A worker holds the tiles of one picture, up to 96 MiB** (`HELD_BYTES_MAX`). A
+pool of 1 to 3 workers draws four or six tiles, so a worker does two to four Fast
+tiles before the first High one. Every Fast entity render adds its tile, and High
+takes its own out and frees it. A render of any other picture drops everything
+held, and so does a refused request. Two requests are of one picture when they
+differ only in the fields that say which tile (`abi::tile_fields`: the size, the
+origin and the world boxes). That list decides only what is worth holding. If a
+new per-tile field is missing from it, small pools lose the speed and nothing
+else, and `test/wasmFastThenHigh.spec.ts` fails. Over the cap, the oldest tile
+goes first. A cancelled pass needs no special case: a replaced worker starts with
+nothing, and on a kept one the key decides.
 
-**A High tile must run on the worker that did the Fast one.** `createRenderPool`
-hands tile `i` to slot `i` in both passes, and `planForPool` cuts one tile per
-worker from 4 workers up, so that already holds and nothing was moved. With 3
-workers or fewer there are more tiles than workers, and most High tiles find
-another tile's state and evaluate.
+**A High tile must run on the worker that did the Fast one.** From 4 workers up
+there is one tile per worker, so `createRenderPool` hands tile `i` to slot `i` in
+both passes. With fewer workers it remembers which slot drew each Fast tile and
+gives a High render the same split. A slot with none of its own left takes a
+waiting tile of another slot, which then evaluates everything. This only affects
+speed, never the picture.
 
 Time to the finished picture before and after, `all`, seed 123456, headless Chrome
 with no DevTools attached, on hammond while other jobs ran. Alternating builds,
-medians of 15 pictures (9 for 3 workers):
+medians of 15 pictures:
 
-| planet | 15 workers | 7 workers | 4 workers | 3 workers |
-| --- | ---: | ---: | ---: | ---: |
-| Nauvis | 0.99 to 0.71 s | 1.35 to 0.90 s | 1.86 to 1.21 s | 2.50 to 2.47 s |
-| Vulcanus | 1.56 to 1.15 s | 2.14 to 1.47 s | 2.91 to 1.94 s | 4.01 to 3.94 s |
-| Gleba | 1.43 to 1.08 s | 1.94 to 1.38 s | 2.74 to 1.86 s | 3.65 to 3.77 s |
-| Fulgora | 1.15 to 0.88 s | 1.59 to 1.15 s | 2.19 to 1.51 s | 2.92 to 2.98 s |
-| Aquilo | 0.49 to 0.39 s | 0.66 to 0.47 s | 0.88 to 0.61 s | 1.16 to 1.18 s |
+| planet | 15 workers | 7 workers | 4 workers |
+| --- | ---: | ---: | ---: |
+| Nauvis | 0.99 to 0.71 s | 1.35 to 0.90 s | 1.86 to 1.21 s |
+| Vulcanus | 1.56 to 1.15 s | 2.14 to 1.47 s | 2.91 to 1.94 s |
+| Gleba | 1.43 to 1.08 s | 1.94 to 1.38 s | 2.74 to 1.86 s |
+| Fulgora | 1.15 to 0.88 s | 1.59 to 1.15 s | 2.19 to 1.51 s |
+| Aquilo | 0.49 to 0.39 s | 0.66 to 0.47 s | 0.88 to 0.61 s |
 
 The Fast picture takes as long as before, and so does a High picture drawn alone.
 
@@ -4441,7 +4448,51 @@ at 4 (76 before). It does not grow after the first round of tiles.
 
 `carry.rs` checks that a change to any byte of the request takes nothing, and that
 a queue is dropped when a tile it read changed. `test/wasmFastThenHigh.spec.ts`
-compares the pictures with those of a new instance.
+compares the pictures with those of a new instance, and checks that pools of 1 to
+4 workers take over every tile.
+
+#### Pools of 1 to 3 workers (2026-12-27)
+
+These machines gained nothing from the first version, which held one tile per
+worker: the first High tile emptied the slot before the tile it matched came up.
+Time to the finished picture, `all`, seed 123456, headless Chrome with no DevTools
+attached, held to one CPU per worker plus one with `taskset`. That is a simulation
+of a small computer on hammond's fast cores, not a small computer. Alternating
+builds, medians of 9 pictures at 3 workers and 6 at 2 and 1:
+
+| planet | 3 workers | 2 workers | 1 worker |
+| --- | ---: | ---: | ---: |
+| Nauvis | 2.38 to 1.62 s | 3.44 to 2.15 s | 6.57 to 4.18 s |
+| Vulcanus | 3.83 to 2.60 s | 5.27 to 3.52 s | 10.31 to 6.85 s |
+| Gleba | 3.56 to 2.51 s | 4.95 to 3.38 s | 9.71 to 6.68 s |
+| Fulgora | 2.86 to 2.03 s | 3.95 to 2.74 s | 7.82 to 5.35 s |
+| Aquilo | 1.12 to 0.79 s | 1.56 to 1.06 s | 3.04 to 2.58 s |
+
+The Fast picture and the first piece of it come as soon as before, and pools of 4,
+7 and 15 workers are unchanged (within 2%). Two other ways were measured:
+
+- **One slot, with each worker's last Fast tile first in the High pass.** At most
+  one tile per worker can match: 13 to 16% faster at 3 workers, 15 to 18% at 2 and
+  8 to 9% at 1.
+- **One tile per worker at every pool size.** The finished picture is 5 to 9% faster
+  again at 3 workers and 14 to 17% at 1 (Aquilo is slower there, because its one
+  tile passes the 96 MiB). But the first piece appears only when the whole Fast
+  picture is done: 0.89 s instead of 0.44 s on Nauvis at 3 workers, and 4.15 s
+  instead of 1.03 s on Vulcanus at 1.
+
+WASM memory of one worker after a Fast and a High pass, before and after, in MiB:
+
+| planet | 3 workers | 2 workers | 1 worker |
+| --- | ---: | ---: | ---: |
+| Nauvis | 15 to 24 | 18 to 32 | 20 to 46 |
+| Vulcanus | 27 to 35 | 36 to 49 | 23 to 75 |
+| Gleba | 16 to 31 | 22 to 45 | 22 to 66 |
+| Fulgora | 31 to 41 | 41 to 57 | 42 to 88 |
+| Aquilo | 70 to 98 | 97 to 137 | 97 to 178 |
+| all five in turn | 54 to 121 | 76 to 169 | 76 to 195 |
+
+It does not grow after the first round. Only Aquilo on 1 worker reaches the cap: it
+holds two of its four tiles.
 
 ### Performance
 
