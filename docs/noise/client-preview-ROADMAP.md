@@ -721,6 +721,13 @@ Done = ore patches overlaid on land, responding to the frequency/size/richness s
       already-small stage) - the fix is still correct and worth keeping, just
       don't expect it to move the total search time by much.
 
+      **Corrected 2026-12-28 (#661): at the default radius this stage was most
+      of the search.** The figure above counts pairs, and misses that the 50
+      refined islands hold up to 16 times the land pixels of the coarse ones,
+      compared pair by pair. It froze the page for 16 to 24 s in Chrome and 51 s
+      in Firefox. `chainGraph.ts` now does one lookup per
+      land pixel. A search at seed 31337 takes 2.5 to 3.4 s, with no freeze over 0.1 s.
+
       **The render window's grow-on-border-touch has a known limit.** A
       2026-08-15 review fix found that `findIslands.ts`'s render window
       (candidate bounding box + a flat pad) could cut a multi-cell island off

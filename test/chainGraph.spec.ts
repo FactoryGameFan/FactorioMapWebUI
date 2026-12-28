@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { chainComponents, minGapTiles, type PlacedMask } from "../src/noise/islands/chainGraph";
+import { chainComponents, type PlacedMask } from "../src/noise/islands/chainGraph";
 
 /** A solid `size` x `size` block of land whose top-left tile is at (ox, oy). */
 function block(ox: number, oy: number, size: number, tpp = 1): PlacedMask {
@@ -13,26 +13,24 @@ function block(ox: number, oy: number, size: number, tpp = 1): PlacedMask {
   };
 }
 
-describe("minGapTiles", () => {
-  it("is 1 for adjacent blocks", () => {
-    // block(0,0,4) spans x 0..3; block(4,0,4) spans x 4..7. Nearest land
-    // tiles are 3 and 4, so the Chebyshev distance is 1.
-    expect(minGapTiles(block(0, 0, 4), block(4, 0, 4))).toBe(1);
-  });
-
-  it("measures the Chebyshev distance between the nearest land of each", () => {
-    // Left block occupies x 0..3; right starts at x 14. Nearest land is 3 and
-    // 14, so the distance is 11 tiles.
-    expect(minGapTiles(block(0, 0, 4), block(14, 0, 4))).toBe(11);
-  });
-
-  it("respects tilesPerPixel when converting pixels to tiles", () => {
-    // At 2 tiles/px a 4px block samples tiles at x = 0, 2, 4, 6. The other
-    // starts at 17 and samples at x = 17, 19, 21, 23. Nearest land is 6 and
-    // 17, so the distance is 11 tiles.
-    expect(minGapTiles(block(0, 0, 4, 2), block(17, 0, 4, 2))).toBe(11);
-  });
-});
+/** The rule `chainComponents` follows, written the slow way: every pair of tiles. */
+function gap(a: PlacedMask, b: PlacedMask): number {
+  const land = (m: PlacedMask) =>
+    [...m.mask].flatMap((on, i) =>
+      on
+        ? [
+            [
+              m.originX + (i % m.width) * m.tilesPerPixel,
+              m.originY + Math.floor(i / m.width) * m.tilesPerPixel,
+            ] as const,
+          ]
+        : [],
+    );
+  let best = Infinity;
+  for (const [x, y] of land(a))
+    for (const [u, v] of land(b)) best = Math.min(best, Math.max(Math.abs(x - u), Math.abs(y - v)));
+  return best;
+}
 
 describe("chainComponents", () => {
   it("joins at a 30-tile gap and not at 31", () => {
@@ -49,7 +47,7 @@ describe("chainComponents", () => {
     const ids = chainComponents([block(0, 0, 4), block(30, 0, 4), block(60, 0, 4)]);
     expect(ids[0]).toBe(ids[1]);
     expect(ids[1]).toBe(ids[2]);
-    expect(minGapTiles(block(0, 0, 4), block(60, 0, 4))).toBeGreaterThan(30);
+    expect(gap(block(0, 0, 4), block(60, 0, 4))).toBeGreaterThan(30);
   });
 
   it("gives an isolated island its own component", () => {
@@ -57,14 +55,55 @@ describe("chainComponents", () => {
     expect(new Set(ids).size).toBe(2);
   });
 
-  it("measures minGapTiles in tiles (a 31-tile gap)", () => {
-    // With the old unit mismatch, minGapTiles returned distance - 1, but the
-    // box prefilter checked raw distance. A pair at exactly distance 31 would:
-    // - be skipped by prefilter (31 > 30)
-    // - but would have been joined by minGapTiles check (30 <= 30) if it ran
-    // This test verifies the metrics now agree: distance 31 means distance 31.
-    const A = block(0, 0, 4);
-    const B = block(34, 0, 4);
-    expect(minGapTiles(A, B)).toBe(31);
+  it("measures the gap in tiles, not pixels", () => {
+    // At 2 tiles/px a 4px block has land at x = 0, 2, 4, 6. The other starts at
+    // 17, so the nearest land is 11 tiles apart.
+    const pair = [block(0, 0, 4, 2), block(17, 0, 4, 2)];
+    expect(new Set(chainComponents(pair, 11)).size).toBe(1);
+    expect(new Set(chainComponents(pair, 10)).size).toBe(2);
+  });
+
+  it("joins nothing to a mask with no land", () => {
+    const empty = { ...block(0, 0, 4), mask: new Uint8Array(16) };
+    expect(new Set(chainComponents([block(0, 0, 4), empty, block(2, 0, 4)])).size).toBe(2);
+  });
+
+  it("joins a pair exactly when the slow comparison does", () => {
+    // Scattered land, both resolutions the finder mixes, and offsets that are
+    // not on a shared grid.
+    let state = 1;
+    const rand = (n: number) => {
+      state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+      return (state >>> 16) % n;
+    };
+    const mask = (): PlacedMask => {
+      const [width, height] = [1 + rand(9), 1 + rand(9)];
+      const density = 1 + rand(6);
+      return {
+        mask: Uint8Array.from({ length: width * height }, () => (rand(density) === 0 ? 1 : 0)),
+        width,
+        height,
+        originX: rand(90) - 45,
+        originY: rand(90) - 45,
+        tilesPerPixel: [1, 2, 8][rand(3)] as number,
+      };
+    };
+    const seen = { joined: 0, apart: 0 };
+    for (let k = 0; k < 4000; k++) {
+      const [a, b, reach] = [mask(), mask(), [0, 1, 7, 30][rand(4)] as number];
+      const ids = chainComponents([a, b], reach);
+      const joined = ids[0] === ids[1];
+      expect(joined, JSON.stringify({ a, b, reach })).toBe(gap(a, b) <= reach);
+      seen[joined ? "joined" : "apart"]++;
+    }
+    expect(Math.min(seen.joined, seen.apart)).toBeGreaterThan(500);
+  });
+
+  it("groups large islands without comparing every pair of tiles", () => {
+    // 360,000 land pixels each and one tile out of reach: 1.3e11 pairs.
+    const start = performance.now();
+    const ids = chainComponents([block(0, 0, 600, 2), block(1229, 0, 600, 2)]);
+    expect(new Set(ids).size).toBe(2);
+    expect(performance.now() - start).toBeLessThan(5000);
   });
 });

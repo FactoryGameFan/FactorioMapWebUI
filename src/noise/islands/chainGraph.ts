@@ -19,63 +19,90 @@ export interface PlacedMask {
   readonly tilesPerPixel: number;
 }
 
-function landTiles(m: PlacedMask): { x: number; y: number }[] {
-  const out: { x: number; y: number }[] = [];
-  for (let py = 0; py < m.height; py++)
-    for (let px = 0; px < m.width; px++)
-      if (m.mask[py * m.width + px])
-        out.push({ x: m.originX + px * m.tilesPerPixel, y: m.originY + py * m.tilesPerPixel });
-  return out;
-}
-
-function boundsOf(m: PlacedMask) {
-  return {
-    x0: m.originX,
-    y0: m.originY,
-    x1: m.originX + (m.width - 1) * m.tilesPerPixel,
-    y1: m.originY + (m.height - 1) * m.tilesPerPixel,
-  };
-}
-
-/** Chebyshev-style separation between two axis-aligned boxes, in tiles. */
-function boxGap(a: PlacedMask, b: PlacedMask): number {
-  const A = boundsOf(a);
-  const B = boundsOf(b);
-  const dx = Math.max(0, Math.max(A.x0 - B.x1, B.x0 - A.x1));
-  const dy = Math.max(0, Math.max(A.y0 - B.y1, B.y0 - A.y1));
-  return Math.max(dx, dy);
-}
-
 /**
- * Chebyshev distance in tiles between the nearest land tiles of two
- * PRE-EXTRACTED land-tile arrays. The shared body behind both the public
- * `minGapTiles` (which extracts on every call, for callers with just one pair
- * to check) and `chainComponents` (which extracts every mask's array ONCE and
- * reuses it across every pair - see the comment there).
+ * The land of one mask, cropped to its own box, with a running count
+ * (`counts`, one row and column larger) that says in one step whether any land
+ * lies in a rectangle of pixels.
  */
-function minGapTilesFromArrays(
-  A: readonly { x: number; y: number }[],
-  B: readonly { x: number; y: number }[],
-): number {
-  let best = Infinity;
-  for (const p of A)
-    for (const q of B) {
-      const d = Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y));
-      if (d < best) best = d;
-      if (best === 0) return 0;
+interface Land {
+  readonly m: PlacedMask;
+  /** The land's own box in pixels of the mask, inclusive. */
+  readonly px0: number;
+  readonly py0: number;
+  readonly px1: number;
+  readonly py1: number;
+  readonly counts: Int32Array;
+}
+
+/** `undefined` for a mask with no land, which is in reach of nothing. */
+function landOf(m: PlacedMask): Land | undefined {
+  let px0 = m.width;
+  let py0 = m.height;
+  let px1 = -1;
+  let py1 = -1;
+  for (let y = 0; y < m.height; y++)
+    for (let x = 0; x < m.width; x++)
+      if (m.mask[y * m.width + x]) {
+        if (x < px0) px0 = x;
+        if (x > px1) px1 = x;
+        if (y < py0) py0 = y;
+        py1 = y;
+      }
+  if (px1 < 0) return undefined;
+  const stride = px1 - px0 + 2;
+  const counts = new Int32Array(stride * (py1 - py0 + 2));
+  for (let y = py0; y <= py1; y++) {
+    let row = 0;
+    const at = (y - py0 + 1) * stride;
+    for (let x = px0; x <= px1; x++) {
+      if (m.mask[y * m.width + x]) row++;
+      const i = at + (x - px0 + 1);
+      counts[i] = (counts[i - stride] as number) + row;
     }
-  return best === Infinity ? Infinity : best;
+  }
+  return { m, px0, py0, px1, py1, counts };
+}
+
+/** Whether `b` has land within `reach` tiles of `(x, y)`, by Chebyshev distance. */
+function hasLandNear(b: Land, x: number, y: number, reach: number): boolean {
+  const { originX, originY, tilesPerPixel: tpp } = b.m;
+  const x0 = Math.max(b.px0, Math.ceil((x - reach - originX) / tpp)) - b.px0;
+  const x1 = Math.min(b.px1, Math.floor((x + reach - originX) / tpp)) - b.px0 + 1;
+  const y0 = Math.max(b.py0, Math.ceil((y - reach - originY) / tpp)) - b.py0;
+  const y1 = Math.min(b.py1, Math.floor((y + reach - originY) / tpp)) - b.py0 + 1;
+  if (x0 >= x1 || y0 >= y1) return false;
+  const stride = b.px1 - b.px0 + 2;
+  const c = (cx: number, cy: number) => b.counts[cy * stride + cx] as number;
+  return c(x1, y1) - c(x0, y1) - c(x1, y0) + c(x0, y0) > 0;
 }
 
 /**
- * Chebyshev distance in tiles between the nearest land tiles of two masks.
- * A big pole sits on a land tile, so reach is measured tile-centre to
- * tile-centre: two poles up to 30 tiles apart connect.
+ * Whether the nearest land of `a` and `b` is at most `reach` tiles apart, by
+ * Chebyshev distance. A big pole sits on a land tile, so reach is measured
+ * tile-centre to tile-centre: two poles up to 30 tiles apart connect.
+ *
+ * One lookup per land pixel of `a`, so the cost grows with one island's area.
+ * Comparing every tile of one with every tile of the other grows with the
+ * PRODUCT, and the refined masks made that 17 of a search's 19 seconds, on the
+ * page's own thread (#661).
  */
-export function minGapTiles(a: PlacedMask, b: PlacedMask): number {
-  return minGapTilesFromArrays(landTiles(a), landTiles(b));
+function withinReach(a: Land, b: Land, reach: number): boolean {
+  const { originX, originY, tilesPerPixel: tpp, mask, width } = a.m;
+  // Only the part of `a` within reach of `b`'s own box can hold the answer.
+  const near = (o: number, lo: number, hi: number, bo: number, blo: number, bhi: number) => [
+    Math.max(lo, Math.ceil((bo + blo * b.m.tilesPerPixel - reach - o) / tpp)),
+    Math.min(hi, Math.floor((bo + bhi * b.m.tilesPerPixel + reach - o) / tpp)),
+  ];
+  const [x0, x1] = near(originX, a.px0, a.px1, b.m.originX, b.px0, b.px1) as [number, number];
+  const [y0, y1] = near(originY, a.py0, a.py1, b.m.originY, b.py0, b.py1) as [number, number];
+  for (let y = y0; y <= y1; y++)
+    for (let x = x0; x <= x1; x++)
+      if (mask[y * width + x] && hasLandNear(b, originX + x * tpp, originY + y * tpp, reach))
+        return true;
+  return false;
 }
 
+/** The islands joined by gaps of at most `reachTiles`: one id per chain. */
 export function chainComponents(
   masks: readonly PlacedMask[],
   reachTiles: number = BIG_POLE_REACH_TILES,
@@ -89,40 +116,13 @@ export function chainComponents(
     }
     return i;
   };
-  const union = (i: number, j: number) => {
-    const a = find(i);
-    const b = find(j);
-    if (a !== b) parent[b] = a;
-  };
 
-  // Extracted ONCE per mask, not once per PAIR. `minGapTiles` re-walks a
-  // mask's whole pixel grid to rebuild its land-tile array every time it is
-  // called, and this loop calls it once per pair below - redundant work that
-  // scales with how many pairs pass the `boxGap` prefilter, not with `n`.
-  // Measured two ways (2026-08-15 review fix): on REAL Fulgora dedup data
-  // (radius 5000, 2,313 candidates), `boxGap` already discards 99.8%+ of
-  // pairs cheaply, so the whole stage costs ~200ms either way and this hoist
-  // saves only a few percent of that. On an adversarial synthetic case shaped
-  // to make most box-passing pairs land right next to each other (so far more
-  // of them reach this loop), the same hoist saves ~5-10% of a ~1.9s call.
-  // Worth doing either way - it removes real, provably redundant work at
-  // zero behavior change - but don't expect it to be the dominant cost here;
-  // the remaining O(land^2) per-pair comparison is.
-  const tiles = masks.map((m) => landTiles(m));
-
-  for (let i = 0; i < n; i++)
+  const lands = masks.map(landOf);
+  for (const [i, a] of lands.entries())
     for (let j = i + 1; j < n; j++) {
-      // Cheap box test first: a pair whose BOXES are further apart than the
-      // reach cannot possibly have land within it, and the per-tile comparison
-      // below is quadratic in island area.
-      if (boxGap(masks[i] as PlacedMask, masks[j] as PlacedMask) > reachTiles) continue;
-      if (
-        minGapTilesFromArrays(
-          tiles[i] as { x: number; y: number }[],
-          tiles[j] as { x: number; y: number }[],
-        ) <= reachTiles
-      )
-        union(i, j);
+      const b = lands[j];
+      const [ri, rj] = [find(i), find(j)];
+      if (a && b && ri !== rj && withinReach(a, b, reachTiles)) parent[rj] = ri;
     }
 
   return Array.from({ length: n }, (_, i) => find(i));
