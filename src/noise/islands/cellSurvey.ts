@@ -13,7 +13,7 @@
  */
 import type { FulgoraCtx } from "./surveyThroughWasm";
 import type { EngineExports } from "../wasm/engine";
-import { surveyCellsThroughWasm } from "./surveyThroughWasm";
+import { surveyCellsInBands } from "./surveyThroughWasm";
 import { bearingTrig } from "../wasm/request";
 
 export type IslandClass = "mesa" | "sprawl" | "vault";
@@ -73,12 +73,12 @@ interface Acc {
  * deliberately coarse step to prove the module's own step is what keeps small
  * islands from falling between samples. The app never passes it.
  */
-export function surveyIslands(
+export function* surveyIslandsInBands(
   ctx: FulgoraCtx,
   box: SearchBox,
   engine: EngineExports,
   stepOverride?: number,
-): IslandCandidate[] {
+): Generator<void, IslandCandidate[], void> {
   const acc = new Map<string, Acc>();
 
   /**
@@ -143,7 +143,7 @@ export function surveyIslands(
       trig.sinVault,
       trig.cosVault,
     );
-  surveyCellsThroughWasm(engine, ctx, box, step, fold);
+  yield* surveyCellsInBands(engine, ctx, box, step, fold);
 
   return [...acc.values()].map((a) => {
     const n = a.points.length;
@@ -182,4 +182,13 @@ export function surveyIslands(
       centroidY: bestPoint.y,
     };
   });
+}
+
+/** `surveyIslandsInBands` in one go. */
+export function surveyIslands(...args: Parameters<typeof surveyIslandsInBands>): IslandCandidate[] {
+  const bands = surveyIslandsInBands(...args);
+  for (;;) {
+    const step = bands.next();
+    if (step.done) return step.value;
+  }
 }

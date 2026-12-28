@@ -23,6 +23,13 @@ const expressions = computed(() =>
 // multiplier are raw.
 const PERCENT = 100;
 
+// The limits of the number boxes. Asked of Factorio 2.1.28 by giving it strings
+// this app exported: a price multiplier outside 0.001 to 100,000 makes the game
+// refuse the whole string, and a negative width is stored as 4,294,967,291. A
+// map is at most 2,000,000 tiles wide, and 0 means that maximum. The game's docs
+// give spoil time a range of 0.01 to 100, which is a rate of 1% to 10,000%.
+const MAP_SIZE_MAX = 2_000_000;
+
 // Linear scaled display: reads the raw wire float and shows `wire * scale`;
 // writes `display / scale`. read/write closures keep this fully typed against
 // each settings section (no generic indexing against the boolean `enabled`).
@@ -119,8 +126,24 @@ const INFO = {
   <div class="advanced">
     <h3>Map size</h3>
     <div v-if="preset" class="size-row">
-      <label>Width <FNumberInput v-model="preset.width" data-test="map-width" /></label>
-      <label>Height <FNumberInput v-model="preset.height" data-test="map-height" /></label>
+      <label
+        >Width
+        <FNumberInput
+          v-model="preset.width"
+          integer
+          :min="0"
+          :max="MAP_SIZE_MAX"
+          data-test="map-width"
+      /></label>
+      <label
+        >Height
+        <FNumberInput
+          v-model="preset.height"
+          integer
+          :min="0"
+          :max="MAP_SIZE_MAX"
+          data-test="map-height"
+      /></label>
     </div>
 
     <template v-if="difficulty">
@@ -132,6 +155,8 @@ const INFO = {
           >Price multiplier
           <FNumberInput
             v-model="difficulty.technologyPriceMultiplier"
+            :min="0.001"
+            :max="100000"
             data-test="tech-price-multiplier"
         /></label>
       </div>
@@ -219,6 +244,8 @@ const INFO = {
         :min="10"
         :max="1000"
         :step="10"
+        :box-min="1"
+        :box-max="10000"
       />
     </template>
 

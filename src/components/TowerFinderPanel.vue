@@ -260,7 +260,8 @@ async function search() {
     result.value = found;
     elapsedMs.value = Math.round(performance.now() - startedAt);
   } catch (e) {
-    error.value = e instanceof Error ? e.message : "Tower search failed.";
+    if (aborter?.signal.aborted) error.value = "Tower search cancelled.";
+    else error.value = e instanceof Error ? e.message : "Tower search failed.";
   } finally {
     running.value = false;
     aborter = null;
@@ -269,6 +270,9 @@ async function search() {
 
 function cancel() {
   aborter?.abort();
+  // A worker cannot be interrupted, and one block of a wide search runs for
+  // seconds, so stop the busy workers rather than wait for them.
+  host?.cancelBusy();
 }
 
 onBeforeUnmount(() => {

@@ -81,6 +81,8 @@ const destroyFactorDisplay = evoFactorDisplay("destroyFactor");
 const pollutionFactorDisplay = evoFactorDisplay("pollutionFactor");
 
 const TICKS_PER_MINUTE = 3600;
+// The most whole minutes a u32 tick count can hold.
+const COOLDOWN_MINUTES_MAX = Math.floor(0xffffffff / TICKS_PER_MINUTE);
 
 // Cooldowns are stored as ticks (u32) but shown in minutes. An untouched value
 // survives byte-exact (minutes is display-only); only an edit applies the
@@ -206,6 +208,7 @@ const INFO = {
         data-test="enemy-exp-min-cooldown"
         label="Minimum cooldown (minutes)"
         v-model="minCooldownMinutes"
+        :box-max="COOLDOWN_MINUTES_MAX"
         :info="INFO.minCooldown"
         :min="1"
         :max="60"
@@ -216,6 +219,7 @@ const INFO = {
         data-test="enemy-exp-max-cooldown"
         label="Maximum cooldown (minutes)"
         v-model="maxCooldownMinutes"
+        :box-max="COOLDOWN_MINUTES_MAX"
         :info="INFO.maxCooldown"
         :min="5"
         :max="180"

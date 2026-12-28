@@ -13,6 +13,22 @@ import type {
   TowerSpot,
 } from "../src/noise/towers/findTowerSpots";
 
+const cancelBusy = vi.hoisted(() => vi.fn());
+vi.mock("../src/components/useElevationPreview", async (original) => ({
+  ...(await original<typeof import("../src/components/useElevationPreview")>()),
+  // A host whose one job never answers until its worker is stopped.
+  createWorkerHost: () => {
+    let stop: (e: Error) => void = () => {};
+    cancelBusy.mockImplementation(() => stop(new Error("worker stopped")));
+    return {
+      size: 1,
+      execute: () => new Promise((_unused, reject) => (stop = reject)),
+      cancelBusy,
+      dispose: () => {},
+    };
+  },
+}));
+
 function spot(over: Partial<TowerSpot> = {}): TowerSpot {
   const grid: CellState[] = Array.from({ length: 49 }, () => "none");
   grid[0] = "plants";
@@ -177,5 +193,19 @@ describe("TowerFinderPanel", () => {
     await w.find('[data-test="tower-search"]').trigger("click");
     await flushPromises();
     expect(find.mock.calls[0]![0].radius).toBe(2048);
+  });
+
+  it("stops the busy workers on Cancel instead of waiting for them", async () => {
+    const w = setup(async (opts) => {
+      await opts.execute({} as never, 0);
+      return result();
+    });
+    await w.find('[data-test="tower-search"]').trigger("click");
+    await flushPromises();
+    await w.find('[data-test="tower-cancel"]').trigger("click");
+    await flushPromises();
+    expect(cancelBusy).toHaveBeenCalledTimes(1);
+    expect(w.find('[data-test="tower-cancel"]').exists()).toBe(false);
+    expect(w.find('[data-test="tower-error"]').text()).toBe("Tower search cancelled.");
   });
 });
