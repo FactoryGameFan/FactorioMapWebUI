@@ -95,6 +95,7 @@ function withinReach(a: Land, b: Land, reach: number): boolean {
   ];
   const [x0, x1] = near(originX, a.px0, a.px1, b.m.originX, b.px0, b.px1) as [number, number];
   const [y0, y1] = near(originY, a.py0, a.py1, b.m.originY, b.py0, b.py1) as [number, number];
+  if (x0 > x1) return false; // before the row loop, which would run for nothing
   for (let y = y0; y <= y1; y++)
     for (let x = x0; x <= x1; x++)
       if (mask[y * width + x] && hasLandNear(b, originX + x * tpp, originY + y * tpp, reach))

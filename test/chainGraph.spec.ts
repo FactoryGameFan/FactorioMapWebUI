@@ -100,10 +100,19 @@ describe("chainComponents", () => {
   });
 
   it("groups large islands without comparing every pair of tiles", () => {
-    // 360,000 land pixels each and one tile out of reach: 1.3e11 pairs.
+    // A block in the crook of an L: the boxes overlap, the land is 40 tiles
+    // apart. No pair of tiles is in reach, so comparing them all is 2.5e10
+    // steps and nothing can stop it early.
+    const size = 600;
+    const arm = 100;
+    const mask = Uint8Array.from({ length: size * size }, (_, i) =>
+      i % size < arm || i >= (size - arm) * size ? 1 : 0,
+    );
+    const ell: PlacedMask = { ...block(0, 0, 1, 2), mask, width: size, height: size };
+    const crook = block(2 * (arm - 1) + 40, 0, 480, 2);
     const start = performance.now();
-    const ids = chainComponents([block(0, 0, 600, 2), block(1229, 0, 600, 2)]);
-    expect(new Set(ids).size).toBe(2);
+    expect(new Set(chainComponents([ell, crook], 30)).size).toBe(2);
     expect(performance.now() - start).toBeLessThan(5000);
+    expect(new Set(chainComponents([ell, crook], 40)).size).toBe(1);
   });
 });
