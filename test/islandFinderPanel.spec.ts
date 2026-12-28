@@ -401,4 +401,31 @@ describe("IslandFinderPanel", () => {
     await flushPromises();
     expect(seenRadius).toBe(500);
   });
+
+  it("clears the list when the seed changes, and says so", async () => {
+    const w = setup(async () => [row()]);
+    await w.find('[data-test="island-search"]').trigger("click");
+    await flushPromises();
+    expect(w.findAll('[data-test="island-row"]').length).toBe(1);
+    usePresetsStore().activePreset!.seed = 7;
+    await flushPromises();
+    expect(w.findAll('[data-test="island-row"]').length).toBe(0);
+    expect(w.find('[data-test="island-stale"]').exists()).toBe(true);
+    await w.find('[data-test="island-search"]').trigger("click");
+    await flushPromises();
+    expect(w.findAll('[data-test="island-row"]').length).toBe(1);
+    expect(w.find('[data-test="island-stale"]').exists()).toBe(false);
+  });
+
+  it("drops islands that land after the seed changed", async () => {
+    let finish!: (r: IslandResult[]) => void;
+    const w = setup(() => new Promise<IslandResult[]>((r) => (finish = r)));
+    await w.find('[data-test="island-search"]').trigger("click");
+    await flushPromises();
+    usePresetsStore().activePreset!.seed = 7;
+    finish([row()]);
+    await flushPromises();
+    expect(w.findAll('[data-test="island-row"]').length).toBe(0);
+    expect(w.find('[data-test="island-stale"]').exists()).toBe(true);
+  });
 });

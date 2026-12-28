@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId } from "vue";
+import { computed, nextTick, ref, useId } from "vue";
 import { BUILTIN_NAMES } from "../model/builtins";
 import { usePresetsStore } from "../store/presets";
 import FButton from "../ui/FButton.vue";
@@ -51,10 +51,17 @@ function onBuiltinChange(name: string) {
 }
 
 function onSeedChange(event: Event) {
-  const raw = (event.target as HTMLInputElement).value;
+  const input = event.target as HTMLInputElement;
+  const raw = input.value;
   if (store.activePreset) {
-    store.activePreset.seed = raw === "" ? null : Number(raw);
+    // The game stores the seed as a whole u32, and 0 there means random.
+    const seed = Math.min(0xffffffff, Math.max(0, Math.round(Number(raw))));
+    store.activePreset.seed = seed || null;
   }
+  // Show the seed that was stored, also when it is the one already there.
+  void nextTick(() => {
+    input.value = String(store.activePreset?.seed ?? "");
+  });
 }
 
 // Roll a fresh concrete seed in the Factorio u32 range [1, 0xffffffff]. Setting

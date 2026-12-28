@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { useId } from "vue";
+import { nextTick, useId } from "vue";
 
-defineProps<{
+const props = defineProps<{
   modelValue: number;
   disabled?: boolean;
   /**
@@ -9,17 +9,31 @@ defineProps<{
    * <label> (the Advanced tab's Width/Height/Price multiplier boxes are).
    */
   label?: string;
+  /** The smallest and largest value to accept. A typed value past one becomes it. */
+  min?: number;
+  max?: number;
+  /** Round a typed value to a whole number. */
+  integer?: boolean;
 }>();
 const emit = defineEmits<{ "update:modelValue": [value: number] }>();
 
 const inputId = useId();
 
 function onChange(event: Event) {
-  const raw = (event.target as HTMLInputElement).value;
-  const value = Number(raw);
+  const input = event.target as HTMLInputElement;
+  const raw = input.value;
+  let value = Number(raw);
   if (raw !== "" && Number.isFinite(value)) {
+    if (props.integer) value = Math.round(value);
+    if (props.min !== undefined) value = Math.max(props.min, value);
+    if (props.max !== undefined) value = Math.min(props.max, value);
     emit("update:modelValue", value);
   }
+  // Show what was stored. Vue leaves the box alone when the value it is bound
+  // to did not change, so a refused or limited entry would stay on screen.
+  void nextTick(() => {
+    input.value = String(props.modelValue);
+  });
 }
 </script>
 

@@ -3,15 +3,23 @@ import FInfo from "../ui/FInfo.vue";
 import FNumberInput from "../ui/FNumberInput.vue";
 import FSlider from "../ui/FSlider.vue";
 
-defineProps<{
-  label: string;
-  modelValue: number;
-  min?: number;
-  max?: number;
-  step?: number;
-  disabled?: boolean;
-  info?: string;
-}>();
+withDefaults(
+  defineProps<{
+    label: string;
+    modelValue: number;
+    min?: number;
+    max?: number;
+    step?: number;
+    disabled?: boolean;
+    info?: string;
+    /** Limits for the number box, which may go past the slider's own. */
+    boxMin?: number;
+    boxMax?: number;
+  }>(),
+  // No setting shown in these rows has a meaning below zero, and a cooldown is
+  // stored unsigned, so a negative one would export as a huge number.
+  { boxMin: 0 },
+);
 const emit = defineEmits<{ "update:modelValue": [value: number] }>();
 
 function set(value: number) {
@@ -37,6 +45,8 @@ function set(value: number) {
     <FNumberInput
       :model-value="modelValue"
       :label="label"
+      :min="boxMin"
+      :max="boxMax"
       :disabled="disabled"
       @update:model-value="set"
     />

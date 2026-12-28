@@ -1,11 +1,12 @@
 <!-- src/components/IslandFinderPanel.vue -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { usePresetsStore } from "../store/presets";
 import { useUiStore } from "../store/ui";
 import type { Planet } from "../model/planets";
 import { surfaceSeedForPlanet } from "../model/planetSurfaceSeed";
 import { elevationCtxFromPreset } from "../model/elevationPreviewCtx";
+import { previewMapKey } from "../model/previewOverlay";
 import FButton from "../ui/FButton.vue";
 import FNumberInput from "../ui/FNumberInput.vue";
 import { createWorkerHost, defaultPoolSize } from "./useElevationPreview";
@@ -135,6 +136,30 @@ const results = shallowRef<IslandResult[]>([]);
  */
 const PLANET: Planet = "fulgora";
 
+/** The map the shown list was searched on, as `previewMapKey` names it. */
+const searchedMap = ref<string | null>(null);
+/** Set when the map changed under a list or a running search. */
+const stale = ref(false);
+
+/** The Fulgora map now. As in TowerFinderPanel, null before any seed exists. */
+const currentMap = computed<string | null>(() => {
+  const preset = store.activePreset;
+  const mapSeed = preset?.seed ?? store.rolledSeed;
+  if (!preset || mapSeed === null) return null;
+  return previewMapKey(
+    surfaceSeedForPlanet(PLANET, mapSeed),
+    elevationCtxFromPreset(preset).fulgoraIslandControls,
+  );
+});
+// A new seed, preset or Islands slider makes the list describe another map, so
+// drop it rather than offer positions that are not on the map in use.
+watch(currentMap, (map) => {
+  if (results.value.length && map !== searchedMap.value) {
+    results.value = [];
+    stale.value = true;
+  }
+});
+
 /**
  * Where the refined rows stop and the coarse ones begin, or -1 if every row is
  * refined.
@@ -263,6 +288,7 @@ async function search() {
   done.value = 0;
   total.value = 0;
   results.value = [];
+  stale.value = false;
   aborter = new AbortController();
   try {
     const seed0 = surfaceSeedForPlanet("fulgora", store.previewSeed());
@@ -273,6 +299,8 @@ async function search() {
     // moves those sliders would otherwise silently analyse a different map.
     // Follows the same read `ElevationPreviewPanel.vue` already uses.
     const islandControls = elevationCtxFromPreset(preset).fulgoraIslandControls;
+    const map = previewMapKey(seed0, islandControls);
+    searchedMap.value = map;
     const run = props.find ?? findIslands;
     // Loaded HERE rather than inside `findIslands`, for the reason
     // `useElevationPreview` records: a fetch inside a function every test
@@ -289,7 +317,7 @@ async function search() {
     // Worker, which does not exist in the test environment. Wrapping the call
     // in a closure defers that lookup until `execute` actually runs, which the
     // injected `find` never does.
-    results.value = await run({
+    const found = await run({
       ctx: {
         seed0,
         islandsFrequency: islandControls.frequency,
@@ -309,6 +337,12 @@ async function search() {
         total.value = t;
       },
     });
+    // The map moved while the search ran: these islands are on the old one.
+    if (currentMap.value !== map) {
+      stale.value = true;
+      return;
+    }
+    results.value = found;
   } catch (e) {
     error.value = e instanceof Error ? e.message : "Island search failed.";
   } finally {
@@ -429,6 +463,9 @@ onBeforeUnmount(() => {
         </template>
       </tbody>
     </table>
+    <p v-else-if="stale && !running" class="dim" role="status" data-test="island-stale">
+      The map changed, so the list was cleared. Search again for this map.
+    </p>
     <p v-else-if="!running" class="dim">No islands found yet - run a search.</p>
 
     <!-- The tick on the button is a visual-only cue; this is what a screen

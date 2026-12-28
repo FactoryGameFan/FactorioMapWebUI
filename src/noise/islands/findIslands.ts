@@ -28,7 +28,7 @@
  */
 import { largestRectangle, type Rect } from "./largestRectangle";
 import { countFullChunks } from "./fullChunks";
-import { surveyIslands, type IslandCandidate } from "./cellSurvey";
+import { surveyIslandsInBands, type IslandCandidate } from "./cellSurvey";
 import { floodFillFrom, landMaskFromImage } from "./islandMask";
 import { chainComponents, type PlacedMask } from "./chainGraph";
 import type { FulgoraCtx } from "./surveyThroughWasm";
@@ -407,15 +407,37 @@ async function pooled<T>(
   return out.filter((v): v is T => v !== undefined);
 }
 
+/** How long the survey may hold the page before it lets other work run. */
+const SURVEY_SLICE_MS = 30;
+
+/**
+ * Run the survey to its end in short slices. It needs the engine on this thread,
+ * and in one piece it froze the page for 8.7 s at the largest search radius.
+ * Cancelling during it returns no candidates, so the search ends with no rows.
+ */
+async function surveyInSlices(
+  bands: Generator<void, IslandCandidate[], void>,
+  signal: AbortSignal | undefined,
+): Promise<IslandCandidate[]> {
+  let sliceStart = performance.now();
+  for (;;) {
+    const step = bands.next();
+    if (step.done) return step.value;
+    if (performance.now() - sliceStart < SURVEY_SLICE_MS) continue;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (signal?.aborted) return [];
+    sliceStart = performance.now();
+  }
+}
+
 export async function findIslands(opts: FindOptions): Promise<IslandResult[]> {
   const { ctx, radius, execute, concurrency, signal } = opts;
   const refineCount = opts.refineCount ?? DEFAULT_REFINE_COUNT;
 
   if (opts.engine === undefined) throw new Error(ENGINE_REQUIRED);
-  const candidates = surveyIslands(
-    ctx,
-    { x0: -radius, y0: -radius, x1: radius, y1: radius },
-    opts.engine,
+  const candidates = await surveyInSlices(
+    surveyIslandsInBands(ctx, { x0: -radius, y0: -radius, x1: radius, y1: radius }, opts.engine),
+    signal,
   );
 
   // The total starts as the coarse-only count and is EXTENDED once the

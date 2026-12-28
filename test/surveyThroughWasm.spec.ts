@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 
 import { compileEngine, instantiateEngine, type EngineExports } from "../src/noise/wasm/engine";
-import { surveyCellsThroughWasm } from "../src/noise/islands/surveyThroughWasm";
+import { surveyCellsInBands, surveyCellsThroughWasm } from "../src/noise/islands/surveyThroughWasm";
 import { surveyIslands } from "../src/noise/islands/cellSurvey";
 import { sliderToLinear } from "./dslMathOracle";
 import { surfaceSeedForPlanet } from "../src/model/planetSurfaceSeed";
@@ -202,4 +202,27 @@ describe("the freeze covers this spec rather than merely existing", () => {
     expect(frozenCount(SECTION), "rows in the committed table").toBe(ROWS);
     expect(consultedCount(SECTION), "distinct rows this run looked up").toBe(ROWS);
   });
+});
+
+// A wide search that was the first one on the page failed with "request needs
+// 144 bytes, target has 0": the engine grew its memory during the first band,
+// which emptied the request buffer the second band wrote to.
+it("survives the engine's memory growing between two bands", async () => {
+  const wasmPath = join(import.meta.dirname, "..", "src", "noise", "wasm", "engine.wasm");
+  const fresh = await instantiateEngine(await compileEngine(readFileSync(wasmPath)));
+  const sweep = (grow: boolean) => {
+    const seen: number[] = [];
+    let bands = 0;
+    const box = { x0: -2000, y0: -2000, x1: 2000, y1: 2000 };
+    for (const _band of surveyCellsInBands(fresh, { seed0: 2967702466 }, box, 25, (...at) =>
+      seen.push(...at),
+    )) {
+      bands++;
+      if (grow) fresh.memory.grow(1);
+    }
+    expect(bands).toBeGreaterThan(1);
+    return seen;
+  };
+  const still = sweep(false);
+  expect(sweep(true)).toEqual(still);
 });

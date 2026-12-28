@@ -360,6 +360,32 @@ describe("findIslands", () => {
     expect(found.length).toBeLessThan(50);
   }, 300000);
 
+  // The survey runs on the page itself, and at the largest radius it held the
+  // page still for 8.7 s. Every render here is asked for after the survey.
+  it("lets the page run during the survey, and stops there when cancelled", async () => {
+    const ac = new AbortController();
+    let renders = 0;
+    let rendersAtTimer = -1;
+    setTimeout(() => {
+      rendersAtTimer = renders;
+      ac.abort();
+    }, 0);
+    const found = await findIslands({
+      engine,
+      ctx: { seed0: SEED0 },
+      radius: 6000,
+      execute: async (req) => {
+        renders++;
+        return runRenderRequest(req, engine);
+      },
+      concurrency: 2,
+      signal: ac.signal,
+    });
+    expect(rendersAtTimer).toBe(0);
+    expect(renders).toBe(0);
+    expect(found).toEqual([]);
+  });
+
   it("uses the documented sampling densities", () => {
     expect(COARSE_TILES_PER_PIXEL).toBe(8);
     expect(REFINE_TILES_PER_PIXEL).toBe(2);

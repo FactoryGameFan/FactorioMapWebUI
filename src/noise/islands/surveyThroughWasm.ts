@@ -60,11 +60,19 @@ export interface SurveyBox {
   readonly y1: number;
 }
 
+/**
+ * The most positions to ask the engine for in one call. The engine takes far
+ * more, but a call cannot be interrupted, and the finder runs this on the page:
+ * at the largest search radius one full buffer held the page still for seconds.
+ */
+const BAND_POSITIONS = 2048;
+
 /** Three `f64` per position: `cell_id`, `cell_x`, `cell_y`. */
 const STRIDE_F64 = 3;
 
 /**
- * Sweep `box` at `step`, calling `onPosition` for every position in order.
+ * Sweep `box` at `step`, calling `onPosition` for every position in order, and
+ * yield after each band so the caller can let the page breathe.
  *
  * The order is rows-outer, exactly as `surveyIslands` sweeps, because the
  * accumulator's `points` array carries positions in visit order and a reordered
@@ -75,13 +83,13 @@ const STRIDE_F64 = 3;
  * returned nothing would read as "no islands here", which is a legitimate
  * answer for a real box and so cannot be distinguished from a failure.
  */
-export function surveyCellsThroughWasm(
+export function* surveyCellsInBands(
   engine: EngineExports,
   ctx: FulgoraCtx,
   box: SurveyBox,
   step: number,
   onPosition: (x: number, y: number, id: number, cellX: number, cellY: number) => void,
-): void {
+): Generator<void, void, void> {
   // The same inclusive-bound arithmetic `surveyIslands` uses. Computed once
   // here rather than per band, so a band boundary cannot round differently from
   // the whole sweep and drop or duplicate a row.
@@ -90,7 +98,7 @@ export function surveyCellsThroughWasm(
   if (nx <= 0 || ny <= 0) return;
 
   const maxPositions = engine.survey_max_positions();
-  const rowsPerBand = Math.max(1, Math.floor(maxPositions / nx));
+  const rowsPerBand = Math.max(1, Math.floor(Math.min(maxPositions, BAND_POSITIONS) / nx));
   if (rowsPerBand * nx > maxPositions) {
     // One row alone exceeds the buffer. Reachable only for a box far wider than
     // the finder offers, but a silent overrun would be far worse than a throw.
@@ -98,7 +106,6 @@ export function surveyCellsThroughWasm(
   }
 
   const trig = bearingTrig(ctx.seed0);
-  const scratch = new Uint8Array(engine.memory.buffer, engine.scratch_ptr(), engine.scratch_len());
 
   for (let row = 0; row < ny; row += rowsPerBand) {
     const rows = Math.min(rowsPerBand, ny - row);
@@ -123,6 +130,12 @@ export function surveyCellsThroughWasm(
       sinVault: trig.sinVault,
       cosVault: trig.cosVault,
     } as unknown as WasmRenderRequest;
+    // A fresh view per band, for the reason given at `out` below.
+    const scratch = new Uint8Array(
+      engine.memory.buffer,
+      engine.scratch_ptr(),
+      engine.scratch_len(),
+    );
     const written = encodeRenderRequest(scratch, request);
 
     const status = engine.survey_fulgora_cells(written);
@@ -141,7 +154,13 @@ export function surveyCellsThroughWasm(
         onPosition(box.x0 + px * step, y, out[at], out[at + 1], out[at + 2]);
       }
     }
+    yield;
   }
+}
+
+/** `surveyCellsInBands` in one go. */
+export function surveyCellsThroughWasm(...args: Parameters<typeof surveyCellsInBands>): void {
+  for (const _band of surveyCellsInBands(...args));
 }
 
 /** Whether `PLANET.fulgora` is what this module surveys - pinned for the reader. */

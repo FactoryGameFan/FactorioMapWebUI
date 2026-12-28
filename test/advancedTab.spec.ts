@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { describe, expect, it } from "vite-plus/test";
 import { decodeExchangeString } from "../src/codec/mapExchangeString";
@@ -120,5 +120,33 @@ describe("AdvancedTab map settings", () => {
     // a details that starts open, passed (test-pruning audit, 2026-11-26).
     expect(wrapper.find('details [data-test="expr-dump"]').exists()).toBe(true);
     expect(wrapper.find("details").attributes("open")).toBeUndefined();
+  });
+
+  // Factorio 2.1.28 refuses a string whose price multiplier is outside 0.001 to
+  // 100,000, and reads a width of -5 as 4,294,967,291.
+  it.each([
+    ["map-width", "-5", 0],
+    ["map-width", "1e9", 2_000_000],
+    ["map-width", "100.6", 101],
+    ["map-height", "-5", 0],
+    ["tech-price-multiplier", "-5", 0.001],
+    ["tech-price-multiplier", "0", 0.001],
+    ["tech-price-multiplier", "1e9", 100_000],
+  ])("keeps %s typed as %s within what the game accepts", async (box, typed, stored) => {
+    setActivePinia(createPinia());
+    const store = usePresetsStore();
+    store.createFromBuiltin("Default", "t");
+    const w = mount(AdvancedTab);
+    const input = w.find(`[data-test="${box}"]`);
+    await input.setValue(typed);
+    await flushPromises();
+    const p = store.activePreset!;
+    const kept = {
+      "map-width": p.width,
+      "map-height": p.height,
+      "tech-price-multiplier": p.mapSettings.difficulty.technologyPriceMultiplier,
+    }[box];
+    expect(kept).toBe(stored);
+    expect((input.element as HTMLInputElement).value).toBe(String(stored));
   });
 });

@@ -149,4 +149,23 @@ describe("PresetBar builtin dropdown", () => {
     expect(store.activePreset?.name).toBe("My preset");
     expect(store.activePreset?.autoplaceControls["coal"]?.richness).toBe(2);
   });
+
+  it.each([
+    ["5000000000", 4294967295],
+    ["-5", null],
+    ["0", null],
+    ["12.6", 13],
+    ["123", 123],
+  ])("stores a typed seed of %s as one the game can hold", async (typed, stored) => {
+    setActivePinia(createPinia());
+    const store = usePresetsStore();
+    const wrapper = mount(PresetBar);
+    store.activePreset!.seed = 42;
+    await wrapper.vm.$nextTick();
+    const input = wrapper.find('[data-test="seed-input"]');
+    await input.setValue(typed);
+    await wrapper.vm.$nextTick();
+    expect(store.activePreset?.seed).toBe(stored);
+    expect((input.element as HTMLInputElement).value).toBe(stored === null ? "" : String(stored));
+  });
 });
