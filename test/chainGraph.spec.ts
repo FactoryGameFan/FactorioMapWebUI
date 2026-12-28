@@ -115,4 +115,19 @@ describe("chainComponents", () => {
     expect(performance.now() - start).toBeLessThan(5000);
     expect(new Set(chainComponents([ell, crook], 40)).size).toBe(1);
   });
+
+  it("groups a great many islands without asking about every pair", () => {
+    // Pairs of islands 10 tiles apart, each pair far from the next: 60,000
+    // islands, so 1.8e9 pairs to ask about one by one.
+    const side = 173;
+    const islands = Array.from({ length: 60_000 }, (_, i) => {
+      const pair = i % 30_000;
+      return block((pair % side) * 200 + (i < 30_000 ? 0 : 11), Math.floor(pair / side) * 200, 2);
+    });
+    const start = performance.now();
+    const ids = chainComponents(islands);
+    expect(performance.now() - start).toBeLessThan(3000);
+    expect(new Set(ids).size).toBe(30_000);
+    expect(ids[0]).toBe(ids[30_000]);
+  });
 });

@@ -103,6 +103,38 @@ function withinReach(a: Land, b: Land, reach: number): boolean {
   return false;
 }
 
+/**
+ * For each island, the later ones whose land box comes within `reach` tiles of
+ * its own, in index order. Walks the islands from left to right, so an island
+ * meets only the ones beside it. Asking about every pair instead took 10 s for
+ * the 30,000 islands of the widest search, on the page's own thread.
+ */
+function neighbours(lands: readonly (Land | undefined)[], reach: number): number[][] {
+  const near: number[][] = lands.map(() => []);
+  const boxes = lands
+    .flatMap((l, i) => {
+      if (!l) return [];
+      const { originX, originY, tilesPerPixel: tpp } = l.m;
+      return {
+        i,
+        x0: originX + l.px0 * tpp,
+        x1: originX + l.px1 * tpp,
+        y0: originY + l.py0 * tpp,
+        y1: originY + l.py1 * tpp,
+      };
+    })
+    .sort((a, b) => a.x0 - b.x0);
+  for (const [k, a] of boxes.entries())
+    for (let next = k + 1; next < boxes.length; next++) {
+      const b = boxes[next] as (typeof boxes)[number];
+      if (b.x0 - a.x1 > reach) break;
+      if (b.y0 - a.y1 > reach || a.y0 - b.y1 > reach) continue;
+      near[Math.min(a.i, b.i)]?.push(Math.max(a.i, b.i));
+    }
+  for (const list of near) list.sort((a, b) => a - b);
+  return near;
+}
+
 /** The islands joined by gaps of at most `reachTiles`: one id per chain. */
 export function chainComponents(
   masks: readonly PlacedMask[],
@@ -119,9 +151,9 @@ export function chainComponents(
   };
 
   const lands = masks.map(landOf);
-  for (const [i, a] of lands.entries())
-    for (let j = i + 1; j < n; j++) {
-      const b = lands[j];
+  for (const [i, later] of neighbours(lands, reachTiles).entries())
+    for (const j of later) {
+      const [a, b] = [lands[i], lands[j]];
       const [ri, rj] = [find(i), find(j)];
       if (a && b && ri !== rj && withinReach(a, b, reachTiles)) parent[rj] = ri;
     }
