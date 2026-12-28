@@ -455,7 +455,7 @@ export async function findIslands(opts: FindOptions): Promise<IslandResult[]> {
   // `surveyIslands` enumerates one candidate per CELL, so several neighbours
   // each re-flood an overlapping slice of the same island into their own row.
   // Two coarse results that are views of the same connected component
-  // necessarily share at least one land tile, so `minGapTiles` between their
+  // necessarily share at least one land tile, so the gap between their
   // masks is exactly 0: `chainComponents` at `reachTiles: 0` (Task 6's
   // existing function, no new algorithm) groups exactly the rows that are
   // the same island. Two genuinely separate islands whose land is merely
