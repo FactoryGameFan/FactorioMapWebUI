@@ -1733,6 +1733,9 @@ this tool.** The search is in `src/noise/buildAreas/`, the panel in
   view paints them. On three real maps, 60 listed areas held 726,067 tiles and a
   wall would not fit on 611 of them. 604 of those were in 3 areas on one map,
   each with crater segments in it. The rest were cliffs grazing an area's edge.
+- **Lava under a painted cliff reads as cliff**, so with "Cliffs removed" ticked
+  it counts as clear. On the same maps that was 1 tile of 3,450,032. Telling the
+  two apart needs a second render of the terrain, which is not worth it for that.
 
 #### Graded against real towers
 

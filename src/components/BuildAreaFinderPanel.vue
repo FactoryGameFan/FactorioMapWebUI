@@ -308,8 +308,8 @@ onBeforeUnmount(() => {
       The largest rectangles with no lava or cliffs in them. Ore and rocks count as clear: you can
       build on ore and mine rocks. Tick "Cliffs removed" to see the room you get once you have cliff
       explosives. Demolishers hold all of Vulcanus except one patch beside spawn, so the two lists
-      are split at its edge. A small crater ring is not counted, so look for one before you build.
-      Click a row to see it on the preview. The copy icon
+      are split at its edge. Small crater rings are not counted, and a cliff can clip a tile or two
+      at an edge, so look before you build. Click a row to see it on the preview. The copy icon
       <span aria-hidden="true">⧉</span> copies a <code>[gps=...]</code> tag for Factorio chat.
     </p>
 

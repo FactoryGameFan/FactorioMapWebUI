@@ -86,7 +86,9 @@ export const LAVA = 1;
 /**
  * A cliff the `cliffs` view paints. That view leaves out crater rings, the
  * `crater-cliff` segments the engine places but no view draws, so a listed
- * area can hold one.
+ * area can hold one. The view also paints each cliff as a fixed 4 x 4 block: the
+ * real one can reach a little past it, and lava under the block reads as cliff.
+ * `docs/rust-wasm-port.md` has how few tiles each of these costs.
  */
 export const CLIFF = 2;
 export const SAFE = 4;
