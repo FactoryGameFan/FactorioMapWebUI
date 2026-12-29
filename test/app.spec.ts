@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { defineComponent, watch } from "vue";
 import App from "../src/App.vue";
 import IslandFinderPanel from "../src/components/IslandFinderPanel.vue";
+import BuildAreaFinderPanel from "../src/components/BuildAreaFinderPanel.vue";
 import TowerFinderPanel from "../src/components/TowerFinderPanel.vue";
+import type { PreviewOverlay } from "../src/model/previewOverlay";
 import fixtures from "./fixtures/builtin-presets.json";
 
 const presetStrings = fixtures.presets as Record<string, string>;
@@ -212,6 +214,52 @@ describe("App shell", () => {
     stacked = false;
     w.findComponent(IslandFinderPanel).vm.$emit("jump", { x: 3, y: 4 });
     expect(scrolled).toHaveLength(2);
+  });
+
+  it("moves the preview to Vulcanus on a build area jump and keeps the target", async () => {
+    const w = mountApp();
+    await openMapTools(w);
+    w.findComponent(BuildAreaFinderPanel).vm.$emit("jump", { x: 60, y: 25 });
+    await w.vm.$nextTick();
+    const select = w.find("aside").find('[data-test="planet-select"]');
+    expect((select.element as HTMLSelectElement).value).toBe("vulcanus");
+    expect(w.find('[data-test="jump-target"]').text()).toContain("60, 25");
+  });
+
+  it("gives the preview the shown planet's marks, whichever finder spoke last", async () => {
+    const Panel = defineComponent({
+      props: { planet: String, centerX: Number, centerY: Number, overlay: Object },
+      emits: ["update:planet"],
+      setup: () => () => null,
+    });
+    const w = mount(App, {
+      global: { plugins: [createPinia()], stubs: { ElevationPreviewPanel: Panel } },
+    });
+    await openMapTools(w);
+    const marks = (planet: "gleba" | "vulcanus"): PreviewOverlay => ({
+      planet,
+      map: planet,
+      rects: [],
+    });
+    const shown = () => w.findComponent(Panel).props("overlay") as PreviewOverlay | null;
+    const show = async (planet: string) => {
+      w.findComponent(Panel).vm.$emit("update:planet", planet);
+      await w.vm.$nextTick();
+    };
+    w.findComponent(TowerFinderPanel).vm.$emit("overlay", marks("gleba"));
+    w.findComponent(BuildAreaFinderPanel).vm.$emit("overlay", marks("vulcanus"));
+    await show("gleba");
+    expect(shown()?.planet).toBe("gleba");
+    await show("vulcanus");
+    expect(shown()?.planet).toBe("vulcanus");
+    // One finder clearing its marks leaves the other's.
+    w.findComponent(TowerFinderPanel).vm.$emit("overlay", null);
+    await w.vm.$nextTick();
+    expect(shown()?.planet).toBe("vulcanus");
+    await show("gleba");
+    expect(shown()).toBeNull();
+    await show("nauvis");
+    expect(shown()).toBeNull();
   });
 
   it("drops the jump center in the same update as the planet change", async () => {

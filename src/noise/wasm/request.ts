@@ -580,6 +580,28 @@ export function bearingTrig(seed0: number): {
   };
 }
 
+/** `vulcanus_starting_direction`, `vulcanus_ashlands_angle` and `vulcanus_mountains_angle`. */
+function vulcanusAngles(seed0: number): {
+  direction: number;
+  ashlands: number;
+  mountains: number;
+} {
+  const direction = -1 + 2 * (seedSmall(seed0) & 1);
+  const ashlands = f32(seedNormalized(seed0) * 3600);
+  return { direction, ashlands, mountains: f32(ashlands + f32(120 * direction)) };
+}
+
+/**
+ * The bearing of `demolisher_starting_area`:
+ * `vulcanus_mountains_angle - 5 * vulcanus_starting_direction`. The engine does
+ * not read it, so it is not one of the ten below; the build area finder does
+ * (`src/noise/buildAreas/demolisherStart.ts`).
+ */
+export function demolisherStartTrig(seed0: number): { sin: number; cos: number } {
+  const { direction, mountains } = vulcanusAngles(seed0);
+  return trigOf(f32(mountains - f32(5 * direction)));
+}
+
 /**
  * Vulcanus's TEN bearings, in the order `fmw_wasm::abi::VulcanusBearing` names
  * them.
@@ -608,9 +630,7 @@ export function bearingTrig(seed0: number): {
  * offset of 180.)
  */
 export function vulcanusBearingTrig(seed0: number): { sin: number; cos: number }[] {
-  const direction = -1 + 2 * (seedSmall(seed0) & 1);
-  const ashlands = f32(seedNormalized(seed0) * 3600);
-  const mountains = f32(ashlands + f32(120 * direction));
+  const { direction, ashlands, mountains } = vulcanusAngles(seed0);
   const basalts = f32(ashlands + f32(240 * direction));
   const offset = (base: number, degrees: number): number => f32(base + f32(degrees * direction));
 

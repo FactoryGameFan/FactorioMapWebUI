@@ -14,7 +14,7 @@ import {
   type PreviewView,
 } from "../model/planetCapabilities";
 import { PLANET_LABELS, PLANETS, type Planet } from "../model/planets";
-import { previewMapKey, type PreviewOverlay } from "../model/previewOverlay";
+import { overlayControls, previewMapKey, type PreviewOverlay } from "../model/previewOverlay";
 import type { ElevationRenderRequest } from "../noise/preview/elevationRenderRequest";
 import { NAUVIS_MAX_STARTING_POINTS, type Accuracy } from "../noise/wasm/request";
 import { surfaceSeedForPlanet } from "../model/planetSurfaceSeed";
@@ -249,8 +249,7 @@ async function generate(reroll = false) {
     x: Math.round(props.centerX ?? 0) - half,
     y: Math.round(props.centerY ?? 0) - half,
     planet: planet.value,
-    // Only Gleba draws an overlay today, so its controls name the map.
-    map: previewMapKey(seed0, info.glebaControls),
+    map: previewMapKey(seed0, overlayControls(planet.value, info)),
   };
   const key = requestKey.value;
   const accuracy = firstPassAccuracy(ui.accuracy);

@@ -1713,6 +1713,27 @@ a list. Node alone, one thread, took about 5.2 s at 512.
 **The module** is 662,473 bytes against 648,605 at the branch point
 (+13,868): the tower rules and the view.
 
+### Vulcanus build areas (#304): the largest clear rectangles
+
+The Map Tools tab has a build area finder for Vulcanus. It adds nothing to the
+engine: it reads the picture of the `cliffs` view at one tile per pixel and High
+accuracy, and tells lava, cliffs and open ground apart by colour
+(`VULCANUS_LAVA_RGB` and `VULCANUS_CLIFF_RGB` in `src/noise/preview/palette.ts`,
+which `test/findBuildAreas.spec.ts` ties to the engine's pixels). So **a change
+to a Vulcanus lava or cliff colour, or to what the `cliffs` view paints, changes
+this tool.** The search is in `src/noise/buildAreas/`, the panel in
+`src/components/BuildAreaFinderPanel.vue`.
+
+- **Safe ground** is a chunk whose top-left corner has the game's
+  `demolisher_starting_area` above zero, worked out in `demolisherStart.ts` and
+  graded on five real maps. No chunk it calls safe has a demolisher.
+- **Areas are cut at the safe border**, so an area is wholly in one list. The
+  cost is that a rectangle lying across the border is listed as two parts.
+- **Crater rings are missed.** The engine places `crater-cliff` segments, but no
+  view paints them. On three real maps, 60 listed areas held 726,067 tiles and a
+  wall would not fit on 611 of them. 604 of those were in 3 areas on one map,
+  each with crater segments in it. The rest were cliffs grazing an area's edge.
+
 #### Graded against real towers
 
 `scripts/probes/gleba-towers` builds real towers on real surfaces

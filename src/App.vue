@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { SUPPORTED_VERSIONS_LABEL } from "./codec/mapExchangeString";
 import { FACTORIO_TARGET_VERSION } from "./model/factorioTarget";
 import { BUILD_INFO, BUILD_STAMP } from "./model/buildStamp";
 import ActionBar from "./components/ActionBar.vue";
 import AdvancedTab from "./components/AdvancedTab.vue";
+import BuildAreaFinderPanel from "./components/BuildAreaFinderPanel.vue";
 import ElevationPreviewPanel from "./components/ElevationPreviewPanel.vue";
 import EnemyTab from "./components/EnemyTab.vue";
 import ImportPanel from "./components/ImportPanel.vue";
@@ -44,25 +45,23 @@ function showStackedPreview() {
   previewBox.value?.scrollIntoView({ block: "start" });
 }
 
-function onIslandJump(target: { x: number; y: number }) {
-  // No tab switch: the preview lives in the always-visible right-hand box.
-  // The finder searches Fulgora whatever the preview shows, so the jump also
-  // moves the preview to Fulgora. The target remembers its planet so the
-  // watcher below keeps it through that very switch.
-  jumpTarget.value = { ...target, planet: "fulgora" };
-  selectedPlanet.value = "fulgora";
+// No tab switch on a jump: the preview lives in the always-visible right-hand
+// box. A finder searches its own planet whatever the preview shows, so the jump
+// also moves the preview there. The target remembers its planet so the watcher
+// below keeps it through that very switch.
+function onFinderJump(planet: Planet, target: { x: number; y: number }) {
+  jumpTarget.value = { ...target, planet };
+  selectedPlanet.value = planet;
   showStackedPreview();
 }
 
-/** The tower finder's spots, drawn over a Gleba preview (#581). */
-const overlay = ref<PreviewOverlay | null>(null);
-
-function onTowerJump(target: { x: number; y: number }) {
-  // As the island finder, for Gleba.
-  jumpTarget.value = { ...target, planet: "gleba" };
-  selectedPlanet.value = "gleba";
-  showStackedPreview();
-}
+/**
+ * Each finder's marks, kept apart by planet: the tower finder draws on Gleba
+ * (#581) and the build area finder on Vulcanus (#304), so neither can wipe or
+ * replace the other's. The preview gets the shown planet's.
+ */
+const overlays = ref<Partial<Record<Planet, PreviewOverlay | null>>>({});
+const overlay = computed(() => overlays.value[selectedPlanet.value] ?? null);
 
 // A jump target named for one planet's geography is meaningless on another -
 // switching planets without clearing it would leave a stale coordinate note
@@ -128,8 +127,15 @@ watch(selectedPlanet, (planet) => {
           <TerrainTab v-else-if="activeTab === 'Terrain'" />
           <EnemyTab v-else-if="activeTab === 'Enemy'" />
           <div v-else-if="activeTab === 'Map Tools'" class="map-tools-tab">
-            <IslandFinderPanel @jump="onIslandJump" />
-            <TowerFinderPanel @jump="onTowerJump" @overlay="overlay = $event" />
+            <IslandFinderPanel @jump="onFinderJump('fulgora', $event)" />
+            <TowerFinderPanel
+              @jump="onFinderJump('gleba', $event)"
+              @overlay="overlays.gleba = $event"
+            />
+            <BuildAreaFinderPanel
+              @jump="onFinderJump('vulcanus', $event)"
+              @overlay="overlays.vulcanus = $event"
+            />
             <p v-if="jumpTarget" class="jump-note" data-test="jump-target">
               Centered on {{ jumpTarget.x }}, {{ jumpTarget.y }}.
             </p>

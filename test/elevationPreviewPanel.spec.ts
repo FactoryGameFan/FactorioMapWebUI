@@ -10,7 +10,7 @@ import type { AccuracySetting } from "../src/model/accuracy";
 import type { Planet } from "../src/model/planets";
 import { surfaceSeedForPlanet } from "../src/model/planetSurfaceSeed";
 import { elevationCtxFromPreset } from "../src/model/elevationPreviewCtx";
-import { previewMapKey, type PreviewOverlay } from "../src/model/previewOverlay";
+import { overlayControls, previewMapKey, type PreviewOverlay } from "../src/model/previewOverlay";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -83,28 +83,31 @@ const TILES = [
 ];
 
 describe("ElevationPreviewPanel", () => {
-  it("draws a tool's overlay only over a picture of the overlay's own map", async () => {
-    stubCanvas();
-    const w = setup("nauvis", okRenderer(), { planet: "gleba" });
-    const store = usePresetsStore();
-    const map = (seed: number) =>
-      previewMapKey(
-        surfaceSeedForPlanet("gleba", seed),
-        elevationCtxFromPreset(store.activePreset!).glebaControls,
-      );
-    const overlay = (m: string): PreviewOverlay => ({
-      planet: "gleba",
-      map: m,
-      rects: [{ x: 0, y: 0, w: 3, h: 3, kind: "tower" }],
-    });
-    await setOverlay(w, overlay(map(123456)));
-    await w.find('[data-test="generate"]').trigger("click");
-    await flushPromises();
-    expect(w.find('[data-test="preview-overlay"]').exists()).toBe(true);
-    // Marks searched on another seed are not drawn over this picture.
-    await setOverlay(w, overlay(map(7)));
-    expect(w.find('[data-test="preview-overlay"]').exists()).toBe(false);
-  });
+  it.each(["gleba", "vulcanus"] as const)(
+    "draws a tool's overlay only over a picture of the overlay's own map (%s)",
+    async (planet) => {
+      stubCanvas();
+      const w = setup("nauvis", okRenderer(), { planet });
+      const store = usePresetsStore();
+      const map = (seed: number) =>
+        previewMapKey(
+          surfaceSeedForPlanet(planet, seed),
+          overlayControls(planet, elevationCtxFromPreset(store.activePreset!)),
+        );
+      const overlay = (m: string): PreviewOverlay => ({
+        planet,
+        map: m,
+        rects: [{ x: 0, y: 0, w: 3, h: 3, kind: "tower" }],
+      });
+      await setOverlay(w, overlay(map(123456)));
+      await w.find('[data-test="generate"]').trigger("click");
+      await flushPromises();
+      expect(w.find('[data-test="preview-overlay"]').exists()).toBe(true);
+      // Marks searched on another seed are not drawn over this picture.
+      await setOverlay(w, overlay(map(7)));
+      expect(w.find('[data-test="preview-overlay"]').exists()).toBe(false);
+    },
+  );
 
   it("blits each tile at its own offset even when they arrive out of order", async () => {
     const putImageData = stubCanvas();
