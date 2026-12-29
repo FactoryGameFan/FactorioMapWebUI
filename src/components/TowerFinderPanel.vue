@@ -5,7 +5,12 @@ import { usePresetsStore } from "../store/presets";
 import { useUiStore } from "../store/ui";
 import { surfaceSeedForPlanet } from "../model/planetSurfaceSeed";
 import { elevationCtxFromPreset } from "../model/elevationPreviewCtx";
-import { previewMapKey, type OverlayRect, type PreviewOverlay } from "../model/previewOverlay";
+import {
+  overlayControls,
+  previewMapKey,
+  type OverlayRect,
+  type PreviewOverlay,
+} from "../model/previewOverlay";
 import FButton from "../ui/FButton.vue";
 import FDropdown from "../ui/FDropdown.vue";
 import FNumberInput from "../ui/FNumberInput.vue";
@@ -94,7 +99,7 @@ const currentMap = computed<string | null>(() => {
   if (!preset || mapSeed === null) return null;
   return previewMapKey(
     surfaceSeedForPlanet("gleba", mapSeed),
-    elevationCtxFromPreset(preset).glebaControls,
+    overlayControls("gleba", elevationCtxFromPreset(preset)),
   );
 });
 // A new seed, preset or Gleba slider makes the list describe another map, so
@@ -228,8 +233,9 @@ async function search() {
   try {
     // The same map the preview shows: the preset's seed and Gleba levers.
     const seed0 = surfaceSeedForPlanet("gleba", store.previewSeed());
-    const glebaControls = elevationCtxFromPreset(preset).glebaControls;
-    const map = previewMapKey(seed0, glebaControls);
+    const info = elevationCtxFromPreset(preset);
+    const glebaControls = info.glebaControls;
+    const map = previewMapKey(seed0, overlayControls("gleba", info));
     searchedMap.value = map;
     const run = props.find ?? findTowerSpots;
     const found = await run({
