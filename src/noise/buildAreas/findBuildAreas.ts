@@ -3,9 +3,9 @@ import type {
   ElevationRenderRequest,
   ElevationRenderResult,
 } from "../preview/elevationRenderRequest";
-import { VULCANUS_CLIFF_RGB, VULCANUS_LAVA_RGB } from "../preview/palette";
 import { planBlocks, pooled, searchArea } from "../towers/findTowerSpots";
 import type { Rect } from "../islands/largestRectangle";
+import { BUILD_BITS } from "../wasm/request";
 import { demolisherFreeChunks, type ChunkIsSafe } from "./demolisherStart";
 import { pauseForPage, pickRectangles } from "./pickRectangles";
 
@@ -15,11 +15,12 @@ import { pauseForPage, pickRectangles } from "./pickRectangles";
  *
  * ## What is in the way
  *
- * Lava, always: it is the only Vulcanus tile a building cannot stand on. Cliffs,
- * unless the reader asks for them to be counted as removed: cliff explosives
- * need Vulcanus's own science pack, so a new arrival has to build around them.
- * Ore can be built on and rocks can be mined, so neither counts. Lava and
- * cliffs are read off the engine's `cliffs` view, by colour.
+ * Lava, always: it is the only Vulcanus tile a building cannot stand on. Cliffs
+ * and crater rings, unless the reader asks for them to be counted as removed:
+ * cliff explosives clear both, but need Vulcanus's own science pack, so a new
+ * arrival has to build around them. Ore can be built on and rocks can be mined,
+ * so neither counts. The engine's `buildTiles` view reports all three a tile at
+ * a time (#666), lava under a cliff included.
  *
  * ## The two lists
  *
@@ -51,9 +52,9 @@ export interface BuildAreaLists {
 }
 
 export interface BuildAreaResult {
-  /** Cliffs in the way. */
+  /** Cliffs and crater rings in the way. */
   readonly withCliffs: BuildAreaLists;
-  /** Cliffs counted as removed. */
+  /** Both counted as removed. */
   readonly cliffsRemoved: BuildAreaLists;
 }
 
@@ -81,17 +82,16 @@ export const DEFAULT_LIMIT = 10;
 /** One chunk. Anything narrower is a corridor, however long. */
 export const MIN_SIDE = 32;
 
-/** What a tile holds. Bit 7 belongs to `pickRectangles`. */
-export const LAVA = 1;
 /**
- * A cliff the `cliffs` view paints. That view leaves out crater rings, the
- * `crater-cliff` segments the engine places but no view draws, so a listed
- * area can hold one. The view also paints each cliff as a fixed 4 x 4 block: the
- * real one can reach a little past it, and lava under the block reads as cliff.
- * `docs/rust-wasm-port.md` has how few tiles each of these costs.
+ * What a tile holds. The first three are the engine's own bits, copied as they
+ * are; bit 7 belongs to `pickRectangles`.
  */
-export const CLIFF = 2;
-export const SAFE = 4;
+export const LAVA = BUILD_BITS.lava;
+export const CLIFF = BUILD_BITS.cliff;
+/** A `crater-cliff`, one segment of a small crater's ring. */
+export const CRATER = BUILD_BITS.crater;
+export const SAFE = 8;
+const IN_THE_WAY = LAVA | CLIFF | CRATER;
 
 export interface GroundMap {
   readonly x0: number;
@@ -101,10 +101,6 @@ export interface GroundMap {
 }
 
 type Block = { x0: number; y0: number; width: number; height: number };
-
-const packed = ([r, g, b]: readonly [number, number, number]) => (r << 16) | (g << 8) | b;
-const LAVA_COLORS = VULCANUS_LAVA_RGB.map(packed);
-const CLIFF_COLOR = packed(VULCANUS_CLIFF_RGB);
 
 /** Copy one rendered block into the map, with its chunks' safety. */
 export function absorbGround(
@@ -122,11 +118,8 @@ export function absorbGround(
     }
     const row = (y - map.y0) * map.side + (block.x0 - map.x0);
     for (let i = 0; i < block.width; i++) {
-      const p = (j * block.width + i) * 4;
-      const color =
-        ((rgba[p] as number) << 16) | ((rgba[p + 1] as number) << 8) | (rgba[p + 2] as number);
-      const kind = color === CLIFF_COLOR ? CLIFF : LAVA_COLORS.includes(color) ? LAVA : 0;
-      map.bits[row + i] = kind | (safe[i >> 5] as number);
+      const tile = (rgba[(j * block.width + i) * 4] as number) & IN_THE_WAY;
+      map.bits[row + i] = tile | (safe[i >> 5] as number);
     }
   }
 }
@@ -141,7 +134,7 @@ export function groundRequest(
     id,
     seed0: opts.seed0,
     planet: "vulcanus",
-    view: "cliffs",
+    view: "buildTiles",
     accuracy: "high",
     width: block.width,
     height: block.height,
@@ -217,7 +210,7 @@ export async function listBuildAreas(
     safe: await list(blocked, true),
     demolisher: await list(blocked, false),
   });
-  return { withCliffs: await lists(LAVA | CLIFF), cliffsRemoved: await lists(LAVA) };
+  return { withCliffs: await lists(IN_THE_WAY), cliffsRemoved: await lists(LAVA) };
 }
 
 /** Render the searched square and list its largest clear rectangles. */

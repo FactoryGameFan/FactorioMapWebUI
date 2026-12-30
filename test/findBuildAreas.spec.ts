@@ -5,8 +5,8 @@ import surface from "./fixtures/oracle-vulcanus-real-surface.seed123456.json";
 import {
   absorbGround,
   CLIFF,
+  CRATER,
   findBuildAreas,
-  groundRequest,
   LAVA,
   listBuildAreas,
   MIN_SIDE,
@@ -16,7 +16,6 @@ import {
   type GroundMap,
 } from "../src/noise/buildAreas/findBuildAreas";
 import { demolisherFreeChunks } from "../src/noise/buildAreas/demolisherStart";
-import { VULCANUS_CLIFF_RGB, VULCANUS_LAVA_RGB } from "../src/noise/preview/palette";
 import {
   runRenderRequest,
   type ElevationRenderRequest,
@@ -42,11 +41,13 @@ function ground(side: number, paint: (x: number, y: number) => number): GroundMa
 const shape = (a: BuildArea | undefined) => a && [a.x, a.y, a.width, a.height];
 
 describe("listBuildAreas", () => {
-  // Safe chunks are x 0..63, y 0..127, and a cliff runs down x = 100 through open ground.
+  // Safe chunks are x 0..63, y 0..127, and a cliff runs down x = 100 through open
+  // ground, over lava on one tile.
   const map = () =>
     ground(256, (x, y) => {
       const safe = x >= 0 && x < 64 && y >= 0 ? SAFE : 0;
-      return safe | (x === 100 ? CLIFF : 0) | (y < -64 ? LAVA : 0);
+      const lava = y < -64 || (x === 100 && y === 60) ? LAVA : 0;
+      return safe | (x === 100 ? CLIFF : 0) | lava;
     });
 
   it("cuts open ground at the demolisher border, each part in its own list", async () => {
@@ -66,7 +67,19 @@ describe("listBuildAreas", () => {
     const over = (a: BuildArea, x: number) => a.x <= x && a.x + a.width > x;
     expect(withCliffs.demolisher.some((a) => over(a, 100))).toBe(false);
     expect(cliffsRemoved.demolisher.some((a) => over(a, 100))).toBe(true);
-    for (const a of cliffsRemoved.demolisher) expect(a.y).toBeGreaterThanOrEqual(-64);
+    const holds = (a: BuildArea, x: number, y: number) =>
+      over(a, x) && a.y <= y && a.y + a.height > y;
+    for (const a of cliffsRemoved.demolisher) {
+      expect(a.y).toBeGreaterThanOrEqual(-64);
+      expect(holds(a, 100, 60)).toBe(false);
+    }
+  });
+
+  it("counts a crater ring as in the way until cliffs are removed", async () => {
+    const ring = ground(128, (x, y) => (x === 0 && y === 0 ? CRATER : 0));
+    const { withCliffs, cliffsRemoved } = await listBuildAreas(ring, 10, undefined, now);
+    expect(shape(withCliffs.demolisher[0])).toEqual([-64, -64, 128, 64]);
+    expect(shape(cliffsRemoved.demolisher[0])).toEqual([-64, -64, 128, 128]);
   });
 
   it("measures the distance to the centre and flags an area at the search edge", async () => {
@@ -102,52 +115,20 @@ describe("listBuildAreas", () => {
   });
 });
 
-describe("the colours the finder reads", () => {
-  it("no Vulcanus tile but lava has a lava colour, and none has the cliff's", () => {
-    const colors = Object.entries(surface.tiles).map(([name, t]) => [name, t.mapColor.join()]);
-    expect(colors.length).toBe(19);
-    const lava = VULCANUS_LAVA_RGB.map((c) => c.join());
-    expect(colors.filter(([, c]) => lava.includes(c!)).map(([n]) => n)).toEqual([
-      "lava",
-      "lava-hot",
-    ]);
-    expect(colors.some(([, c]) => c === VULCANUS_CLIFF_RGB.join())).toBe(false);
-  });
-
-  it("reads lava where a real surface has it, and cliffs where the engine draws them", async () => {
-    const { x0, y0, width, height } = surface.window;
-    const block = { x0, y0, width, height };
-    const request = groundRequest(0, block, { seed0: surface.surfaceSeed });
-    const pixels = async (view: ElevationRenderRequest["view"]) =>
-      new Uint8ClampedArray(
-        runRenderRequest({ ...request, view }, await engine()).buffer as ArrayBuffer,
-      );
-    const cliffs = await pixels("cliffs");
-    const terrain = await pixels("terrain");
-    const read = (rgba: Uint8ClampedArray) => {
-      const map: GroundMap = { x0, y0, side: width, bits: new Uint8Array(width * height) };
-      absorbGround(map, block, rgba, () => false);
-      return map.bits;
-    };
-    const bits = read(cliffs);
-
-    let lava = 0;
-    let lavaWrong = 0;
-    let cliff = 0;
-    let cliffWrong = 0;
-    for (let i = 0; i < bits.length; i++) {
-      const name =
-        surface.names[surface.alphabet.indexOf(surface.rows[Math.floor(i / width)]![i % width]!)]!;
-      const real = name === "lava" || name === "lava-hot";
-      if (real) lava++;
-      if (real !== (bits[i] === LAVA)) lavaWrong++;
-      const drawn = [0, 1, 2].some((c) => cliffs[4 * i + c] !== terrain[4 * i + c]);
-      if (drawn) cliff++;
-      if (drawn !== (bits[i] === CLIFF)) cliffWrong++;
-    }
-    expect(lava).toBeGreaterThan(1000);
-    expect(cliff).toBeGreaterThan(1000);
-    expect({ lavaWrong, cliffWrong }).toEqual({ lavaWrong: 0, cliffWrong: 0 });
+describe("absorbGround", () => {
+  it("keeps every bit of a tile, with its chunk's safety", () => {
+    const map: GroundMap = { x0: -32, y0: 0, side: 64, bits: new Uint8Array(64 * 64) };
+    const rgba = new Uint8ClampedArray(64 * 32 * 4);
+    rgba[0] = LAVA | CLIFF;
+    rgba[33 * 4] = CRATER;
+    absorbGround(map, { x0: -32, y0: 32, width: 64, height: 32 }, rgba, (cx, cy) => {
+      expect(cy).toBe(1);
+      return cx === 0;
+    });
+    const row = 32 * 64;
+    expect(Array.from(map.bits.slice(row, row + 2))).toEqual([LAVA | CLIFF, 0]);
+    expect(Array.from(map.bits.slice(row + 32, row + 35))).toEqual([SAFE, SAFE | CRATER, SAFE]);
+    expect(map.bits.slice(0, row).every((b) => b === 0)).toBe(true);
   });
 });
 
@@ -170,12 +151,7 @@ describe("findBuildAreas", () => {
       const res = runRenderRequest(req, await engine());
       const px = new Uint8ClampedArray(res.buffer as ArrayBuffer);
       for (let i = 0; i < req.width * req.height; i++) {
-        const c = [px[4 * i]!, px[4 * i + 1]!, px[4 * i + 2]!];
-        const kind = VULCANUS_LAVA_RGB.some((l) => l.join() === c.join())
-          ? "lava"
-          : c.join() === VULCANUS_CLIFF_RGB.join()
-            ? "cliff"
-            : null;
+        const kind = px[4 * i]! & LAVA ? "lava" : px[4 * i]! & (CLIFF | CRATER) ? "cliff" : null;
         if (kind) {
           blocked[kind].push([
             req.originX + (i % req.width),
@@ -237,7 +213,7 @@ describe("findBuildAreas", () => {
     expect(found.withCliffs.safe.length).toBeGreaterThan(1);
   });
 
-  it("sends the preset's Vulcanus levers to a High cliffs render", async () => {
+  it("sends the preset's Vulcanus levers to a High buildTiles render", async () => {
     const seen: ElevationRenderRequest[] = [];
     const volcanismControls = { frequency: 2, size: 0.5 };
     const lever = { frequency: 1, size: 1, richness: 1 };
@@ -261,7 +237,7 @@ describe("findBuildAreas", () => {
     for (const r of seen) {
       expect(r).toMatchObject({
         planet: "vulcanus",
-        view: "cliffs",
+        view: "buildTiles",
         accuracy: "high",
         tilesPerPixel: 1,
         seed0,

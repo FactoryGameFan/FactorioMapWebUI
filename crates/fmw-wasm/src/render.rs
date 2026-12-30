@@ -14,6 +14,7 @@ use core::cell::RefCell;
 use fmw_noise::at::At;
 use fmw_noise::cliffs::catalog::{modified_elevation_interval, CliffControls, CliffSettings};
 use fmw_noise::cliffs::catalog::{CLIFF_MAP_COLOR, CLIFF_MARK_BACK_PX, CLIFF_MARK_SIZE_PX};
+use fmw_noise::cliffs::collision::{tiles_reached, FixedBox, RotationWord};
 use fmw_noise::cliffs::fields::NauvisCliffFields;
 use fmw_noise::cliffs::placement::{CliffBands, CliffPlacement};
 use fmw_noise::cliffs::standing::StandingCliff;
@@ -243,6 +244,30 @@ pub const TOWER_BIT_CELL_PLANTS: u8 = 2;
 /// yumako (`<< 3`) or jellynut (`<< 4`) soil.
 pub const TOWER_BIT_CELL_SOIL: u8 = 8;
 
+/// Vulcanus only: what stops a building on each tile, for the Map Tools build
+/// area finder (#666), one tile per pixel on a whole-tile origin, not a picture.
+///
+/// - **R**: [`BUILD_BIT_LAVA`], [`BUILD_BIT_CLIFF`] and [`BUILD_BIT_CRATER`].
+///   A tile can have more than one: lava is read off the corrected terrain,
+///   whatever stands on it.
+/// - **G**, **B**: 0. **A**: 255.
+///
+/// The cliffs and crater rings are the ones left once every chunk is applied,
+/// so an ore patch has already removed those it reaches, and each marks the
+/// tiles its turned box really reaches (`collision::tiles_reached`), not the
+/// tiles the map paints for it.
+///
+/// Like [`VIEW_TOWER_SCORES`], it ignores the accuracy word and always reads
+/// the High reach, and any other zoom or a fractional origin is refused.
+pub const VIEW_BUILD_TILES: u32 = 14;
+
+/// [`VIEW_BUILD_TILES`]: the tile is lava.
+pub const BUILD_BIT_LAVA: u8 = 1;
+/// [`VIEW_BUILD_TILES`]: a cliff's box reaches into the tile.
+pub const BUILD_BIT_CLIFF: u8 = 2;
+/// [`VIEW_BUILD_TILES`]: a crater ring segment's box reaches into the tile.
+pub const BUILD_BIT_CRATER: u8 = 4;
+
 /// The land colour, `FULGORA_LANDMASK_LAND_RGB` in
 /// `src/noise/preview/renderFulgoraTerrain.ts`.
 ///
@@ -319,10 +344,13 @@ fn tile_color(tile: FulgoraTile) -> [u8; 3] {
 /// lifetime rather than allocating.
 pub fn render(request: &[u8], out: &mut [u8]) -> Status {
     let held = take_held();
-    let req = match abi::decode(request) {
+    let mut req = match abi::decode(request) {
         Ok(r) => r,
         Err(status) => return status,
     };
+    if req.view == VIEW_BUILD_TILES {
+        req.accuracy = Accuracy::High;
+    }
     // The planet/view pair is checked BEFORE the buffer size, so an unsupported
     // view reports as one rather than as a size problem. Vulcanus has no ocean
     // and no scrap, so the land mask and the scrap footprint are meaningless
@@ -344,7 +372,7 @@ pub fn render(request: &[u8], out: &mut [u8]) -> Status {
             VIEW_LANDMASK | VIEW_TERRAIN | VIEW_SCRAP_FOOTPRINT | VIEW_RESOURCES | VIEW_ALL
         ) | (
             PLANET_VULCANUS,
-            VIEW_TERRAIN | VIEW_CLIFFS | VIEW_ROCKS | VIEW_RESOURCES | VIEW_ALL
+            VIEW_TERRAIN | VIEW_CLIFFS | VIEW_ROCKS | VIEW_RESOURCES | VIEW_ALL | VIEW_BUILD_TILES
         ) | (
             PLANET_NAUVIS,
             VIEW_TERRAIN
@@ -371,7 +399,8 @@ pub fn render(request: &[u8], out: &mut [u8]) -> Status {
                 | VIEW_TOWER_SCORES
         )
     );
-    if !supported || (req.view == VIEW_TOWER_SCORES && !on_whole_tiles(&req)) {
+    let per_tile = matches!(req.view, VIEW_TOWER_SCORES | VIEW_BUILD_TILES);
+    if !supported || (per_tile && !on_whole_tiles(&req)) {
         return Status::UnsupportedPlanetOrView;
     }
     let Some(needed) = (req.width as usize)
@@ -751,6 +780,11 @@ fn render_vulcanus(req: &Request, p: &VulcanusParams, carry: &mut Carry, out: &m
     let biomes = vulcanus_biomes(&base, p);
     let stack = vulcanus_stack(&base, &biomes, p);
 
+    if req.view == VIEW_BUILD_TILES {
+        VulcanusRealSurface::new(req, &ctx, &stack, carry).build_tiles(req, out);
+        return;
+    }
+
     // At one tile per pixel on a whole-tile origin, the tiles a real surface
     // holds: the argmax, then tile correction over the window's chunks plus a
     // margin (`vulcanus_correction`). At any other zoom a pixel is not one
@@ -849,7 +883,8 @@ const VULCANUS_KEPT_CHUNKS_MAX: i64 = 324;
 /// (`fmw_noise::placement::vulcanus`) run over the window's chunks and
 /// [`VULCANUS_ENTITY_RING_CHUNKS`] around them, on the corrected tiles of all
 /// of them. The chimneys, crater rings and trees are placed too, because they
-/// share the stream and block the rocks, but no view draws them yet.
+/// share the stream and block the rocks. No view draws them, but
+/// [`VIEW_BUILD_TILES`] reports the crater rings.
 struct VulcanusRealSurface {
     /// The corrected tiles of the generated area, row-major from `(ox, oy)`.
     tiles: Vec<VulcanusTile>,
@@ -929,6 +964,35 @@ impl VulcanusRealSurface {
             tiles.extend_from_slice(&self.tiles[row..row + req.width as usize]);
         }
         tiles
+    }
+
+    /// [`VIEW_BUILD_TILES`].
+    fn build_tiles(&self, req: &Request, out: &mut [u8]) {
+        let (x0, y0) = (req.origin_x as i64, req.origin_y as i64);
+        let (w, h) = (i64::from(req.width), i64::from(req.height));
+        for (px, tile) in out
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(self.window_tiles(req))
+        {
+            let lava = matches!(tile, VulcanusTile::Lava | VulcanusTile::LavaHot);
+            *px = [if lava { BUILD_BIT_LAVA } else { 0 }, 0, 0, 255];
+        }
+        let mut mark = |(b, rot): (FixedBox, RotationWord), bit: u8| {
+            tiles_reached(&b, rot, &mut |tx, ty| {
+                let (i, j) = (tx - x0, ty - y0);
+                if (0..w).contains(&i) && (0..h).contains(&j) {
+                    out[(j * w + i) as usize * 4] |= bit;
+                }
+            });
+        };
+        for c in &self.surface.cliffs {
+            mark(c.oriented(), BUILD_BIT_CLIFF);
+        }
+        for c in &self.surface.craters {
+            mark(c.oriented(), BUILD_BIT_CRATER);
+        }
     }
 
     /// Draw what the view shows, in the order the game's map does.

@@ -1904,6 +1904,53 @@ mod aquilo_render_tests {
     }
 }
 
+/// The Vulcanus build tiles (#666), through the real decoder. What they say is
+/// graded against the game by `test/wasmVulcanusBuildTiles.spec.ts`.
+#[cfg(test)]
+mod vulcanus_build_tiles_tests {
+    use crate::abi::{self, Status, COMMON_BYTES, PLANET_VULCANUS, VULCANUS_PARAMS_BYTES};
+    use crate::render::{render, VIEW_BUILD_TILES, VIEW_TOWER_SCORES};
+
+    fn request(view: u32, tiles_per_pixel: f64, origin_x: f64) -> Vec<u8> {
+        let mut b = vec![0u8; COMMON_BYTES + VULCANUS_PARAMS_BYTES];
+        let words = [
+            abi::MAGIC,
+            abi::ABI_VERSION,
+            PLANET_VULCANUS,
+            view,
+            1_249_936_247,
+            2,
+            2,
+            VULCANUS_PARAMS_BYTES as u32,
+        ];
+        for (i, w) in words.iter().enumerate() {
+            b[4 * i..4 * i + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        // Every slider at 1, and bearings that only have to be numbers here.
+        for slot in b[COMMON_BYTES..].as_chunks_mut::<8>().0 {
+            *slot = 1.0f64.to_le_bytes();
+        }
+        b[32..40].copy_from_slice(&origin_x.to_le_bytes());
+        b[48..56].copy_from_slice(&tiles_per_pixel.to_le_bytes());
+        b
+    }
+
+    /// They are defined on tiles, so a zoomed or fractional request is refused,
+    /// and so is Gleba's per-tile view on this planet.
+    #[test]
+    fn only_whole_tiles_are_served() {
+        for (view, tpp, x, want) in [
+            (VIEW_BUILD_TILES, 1.0, 0.0, Status::Ok),
+            (VIEW_BUILD_TILES, 2.0, 0.0, Status::UnsupportedPlanetOrView),
+            (VIEW_BUILD_TILES, 1.0, 0.5, Status::UnsupportedPlanetOrView),
+            (VIEW_TOWER_SCORES, 1.0, 0.0, Status::UnsupportedPlanetOrView),
+        ] {
+            let got = render(&request(view, tpp, x), &mut [0u8; 16]);
+            assert_eq!(got, want, "view {view} at {tpp} tiles per pixel from {x}");
+        }
+    }
+}
+
 /// The Gleba render entry, through the real decoder.
 #[cfg(test)]
 mod gleba_render_tests {

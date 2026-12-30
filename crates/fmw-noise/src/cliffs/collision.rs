@@ -187,6 +187,29 @@ pub fn entity_boxes_meet(
     }
 }
 
+/// Calls `mark` with every tile whose INSIDE the oriented box reaches: the tiles
+/// a player cannot count on building on (#666).
+///
+/// Stricter than the game by up to a tenth of a tile. A building's box stops
+/// short of its tiles' edges, by 0.1 for a belt and most machines and 0.21 for
+/// a wall, so the game can still place one on a tile this marks. The other way
+/// round cannot happen: no building's box leaves its tiles, so one on unmarked
+/// tiles is clear. The square is pulled in by 1/256 because the game's own test
+/// counts boxes that only touch, and a box that ends on a tile line would mark
+/// the free tile beyond it.
+pub fn tiles_reached(boxed: &FixedBox, rot: RotationWord, mark: &mut dyn FnMut(i64, i64)) {
+    let aabb = get_aabb(boxed, rot);
+    // One tile more each way: `get_aabb` truncates, and the box test decides.
+    for ty in (aabb[1] >> 8) - 1..=(aabb[3] >> 8) + 1 {
+        for tx in (aabb[0] >> 8) - 1..=(aabb[2] >> 8) + 1 {
+            let inside = [tx * 256 + 1, ty * 256 + 1, tx * 256 + 255, ty * 256 + 255];
+            if box_collide(boxed, rot, &inside, NO_ROTATION) {
+                mark(i64::from(tx), i64::from(ty));
+            }
+        }
+    }
+}
+
 /// `Surface::checkTileCollisions` (Surface.cpp:2187) for one box: scan the
 /// AABB's tiles, and count a blocking tile outright when the box has no `sin`
 /// word, else only when [`box_collide`] says the oriented box reaches the
@@ -237,6 +260,41 @@ pub fn code_tile_collides(code: u8, x: f64, y: f64, lava: &dyn TileCollision) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reached(b: FixedBox, rot: RotationWord) -> Vec<(i64, i64)> {
+        let mut out = Vec::new();
+        tiles_reached(&b, rot, &mut |x, y| out.push((x, y)));
+        out
+    }
+
+    /// A box that ends on a tile line does not reach the tile beyond it, and one
+    /// 1/256 past the line does. Both sides of the origin.
+    #[test]
+    fn a_box_reaches_a_tile_only_past_its_edge() {
+        assert_eq!(reached([0, 0, 512, 256], NO_ROTATION), [(0, 0), (1, 0)]);
+        assert_eq!(
+            reached([0, 0, 513, 256], NO_ROTATION),
+            [(0, 0), (1, 0), (2, 0)]
+        );
+        assert_eq!(reached([-256, -256, 0, 0], NO_ROTATION), [(-1, -1)]);
+    }
+
+    /// A turned box reaches fewer tiles than the bounds the map paints: a 1 x 4
+    /// tile box at 45 degrees leaves the corners of its bounds free.
+    #[test]
+    fn a_turned_box_leaves_the_corners_of_its_bounds() {
+        let b = [-128, -512, 128, 512];
+        let [l, t, r, bottom] = get_aabb(&b, ROTBB_TAG);
+        let bounds = ((r - 1) / 256 - (l / 256 - 1) + 1) * ((bottom - 1) / 256 - (t / 256 - 1) + 1);
+        assert_eq!(bounds, 16);
+        let tiles = reached(b, ROTBB_TAG);
+        assert_eq!(tiles.len(), 10);
+        let corner = |x: i64, y: i64| tiles.contains(&(x, y));
+        // Two opposite corners of the bounds are on its line and two are off it.
+        assert_ne!(corner(-2, -2), corner(1, -2));
+        assert_eq!(corner(-2, -2), corner(1, 1));
+        assert_eq!(corner(1, -2), corner(-2, 1));
+    }
 
     struct Lava(Vec<(i64, i64)>);
     impl TileCollision for Lava {

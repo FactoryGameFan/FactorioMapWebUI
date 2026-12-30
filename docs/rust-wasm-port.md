@@ -1713,30 +1713,6 @@ a list. Node alone, one thread, took about 5.2 s at 512.
 **The module** is 662,473 bytes against 648,605 at the branch point
 (+13,868): the tower rules and the view.
 
-### Vulcanus build areas (#304): the largest clear rectangles
-
-The Map Tools tab has a build area finder for Vulcanus. It adds nothing to the
-engine: it reads the picture of the `cliffs` view at one tile per pixel and High
-accuracy, and tells lava, cliffs and open ground apart by colour
-(`VULCANUS_LAVA_RGB` and `VULCANUS_CLIFF_RGB` in `src/noise/preview/palette.ts`,
-which `test/findBuildAreas.spec.ts` ties to the engine's pixels). So **a change
-to a Vulcanus lava or cliff colour, or to what the `cliffs` view paints, changes
-this tool.** The search is in `src/noise/buildAreas/`, the panel in
-`src/components/BuildAreaFinderPanel.vue`.
-
-- **Safe ground** is a chunk whose top-left corner has the game's
-  `demolisher_starting_area` above zero, worked out in `demolisherStart.ts` and
-  graded on five real maps. No chunk it calls safe has a demolisher.
-- **Areas are cut at the safe border**, so an area is wholly in one list. The
-  cost is that a rectangle lying across the border is listed as two parts.
-- **Crater rings are missed.** The engine places `crater-cliff` segments, but no
-  view paints them. On three real maps, 60 listed areas held 726,067 tiles and a
-  wall would not fit on 611 of them. 604 of those were in 3 areas on one map,
-  each with crater segments in it. The rest were cliffs grazing an area's edge.
-- **Lava under a painted cliff reads as cliff**, so with "Cliffs removed" ticked
-  it counts as clear. On the same maps that was 1 tile of 3,450,032. Telling the
-  two apart needs a second render of the terrain, which is not worth it for that.
-
 #### Graded against real towers
 
 `scripts/probes/gleba-towers` builds real towers on real surfaces
@@ -1814,6 +1790,68 @@ alone, and 0 of 75 holding a chest, a stromatolite or a small nest.
 `fixtures::gleba_towers::stone_in_a_planting_cell_does_not_block_it` grades
 the finder's cells against that, and making stone block turns it red.
 The other gates still cannot see that break.
+
+### Vulcanus build areas (#304, #666): the largest clear rectangles
+
+The Map Tools tab has a build area finder for Vulcanus. The search is in
+`src/noise/buildAreas/`, the panel in `src/components/BuildAreaFinderPanel.vue`.
+It reads one data view of the module.
+
+- **Safe ground** is a chunk whose top-left corner has the game's
+  `demolisher_starting_area` above zero, worked out in `demolisherStart.ts` and
+  graded on five real maps. No chunk it calls safe has a demolisher.
+- **Areas are cut at the safe border**, so an area is wholly in one list. The
+  cost is that a rectangle lying across the border is listed as two parts.
+
+**The view.** `VIEW_BUILD_TILES` (14) is Vulcanus only and not a picture. R holds
+bit 0 "lava", bit 1 "a cliff's box reaches into this tile" and bit 2 "a crater
+ring segment's box does". A tile can have more than one. A is 255. Like
+`towerScores`, the module refuses it off one tile per pixel or off a whole-tile
+origin (status 4), and it always reads the High reach, whatever the accuracy word
+says. The cliffs and rings are the ones left after every chunk is applied, so the
+ones an ore patch removes are gone. It is one more view code: no layout moved and
+`ABI_VERSION` stays 3. `BUILD_BITS` in `src/noise/wasm/request.ts` mirrors it. The
+module is 719,636 bytes against 714,549 before (+5,087).
+
+**Which tiles a box blocks**: every tile whose inside the turned box reaches
+(`collision::tiles_reached`). A building's box never leaves its own tiles, so a
+building on unmarked tiles always fits, whatever its size. The rule is a little
+strict: a belt's box stops 0.1 short of its tile's edge, so the game still takes
+one where a cliff reaches in by less than that. Up to #666 the finder read the
+`cliffs` picture by colour. That missed crater rings, which no view paints. It
+also took each cliff's painted block, the bounds of its turned box, for the
+cliff: lava under the block read as cliff, and a cliff could still block a tile
+at the block's edge.
+
+**Graded against the game** at 2.1.28 with `scripts/probes/vulcanus-build-tiles`,
+which asks `can_place_entity` for a wall and a belt on every tile of three real
+maps (seeds 123456, 777001, 1000003, tiles -1024 to 1023) after removing
+everything but the cliffs. The listed areas, 60 of each kind:
+
+| | tiles listed | blocked, before | tiles listed | blocked, now |
+| --- | ---: | ---: | ---: | ---: |
+| cliffs in the way | 726,067 | 611 (604 crater ring, 7 cliff edge) | 722,397 | 0 |
+| cliffs removed | 3,450,032 | 1 (lava) | 3,450,000 | 0 |
+
+Over the whole squares, 12.6 million tiles:
+
+- Lava is right on every tile.
+- Of the 901,651 tiles a cliff or ring stops a belt on, the view misses 69. All
+  69 are demolishers: one crushes a cliff as its chunk is generated, and the cliff
+  next to it turns. On the same maps with no demolishers it misses 0. So a listed
+  area could still hold a tile or two of this kind. None of the 60 did.
+- It marks 6,104 tiles where a belt fits, 4,945 of them with no demolishers. Those
+  4,945 are the strict rule above, and the rest are crushed cliffs.
+
+`test/wasmVulcanusBuildTiles.spec.ts` keeps a 384 x 384 window of each map, the
+one with the most crater ring tiles.
+
+**Cliff explosives remove crater rings**, so "Cliffs removed" clears both. In the
+game data `crater-cliff` is a `cliff` prototype with `cliff_explosive =
+"cliff-explosives"`, the same as `cliff-vulcanus` (`scaled_cliff` in
+`base/prototypes/entity/entity-util.lua`). In the game, one projectile thrown at a
+segment destroyed it, and a segment left alone stood
+(`scripts/probes/vulcanus-build-tiles/explosives.py`).
 
 ### Nauvis: the terrain graded against a real surface (2026-11-26)
 
