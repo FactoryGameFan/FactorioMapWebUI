@@ -674,7 +674,8 @@ marked as deliberate rather than stale.
 
 **The worker's `vitest` is coupled to `vite-plus`.** vite-plus pins the whole
 `@vitest/*` family at its own version (0.2.9 carries 4.1.10, 0.3.0 carries
-4.1.11, 1.3.0 carries 5.0.5, 1.8.0 carries 5.1.1), so the worker's `vitest` has
+4.1.11, 1.3.0 carries 5.0.5, 1.8.0 carries 5.1.1, 1.12.0
+carries 5.1.2), so the worker's `vitest` has
 to move **with** vite-plus rather than ahead of it. Taking a vitest bump alone
 leaves `pnpm peers check` reporting an unmet `@vitest/browser-preview`, and
 `pnpm run verify` does not catch the split (measured 2026-08-25).
