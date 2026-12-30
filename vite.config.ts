@@ -1,6 +1,7 @@
 import vue from "@vitejs/plugin-vue";
 import { defineConfig, type Plugin } from "vite-plus";
 
+import { assetHeadersPlugin } from "./scripts/assetHeaders.ts";
 import { buildStampPlugin } from "./scripts/buildStamp.ts";
 
 export default defineConfig({
@@ -19,7 +20,8 @@ export default defineConfig({
   // consumers from it: the `__BUILD_INFO__` define the titlebar reads, and the
   // emitted `/version.json` that `pnpm run verify:deploy` fetches. Keep it a
   // single plugin instance for exactly that reason - see scripts/buildStamp.ts.
-  plugins: [vue() as Plugin, buildStampPlugin()],
+  // `assetHeadersPlugin` writes the per-file caching rules into `dist/_headers`.
+  plugins: [vue() as Plugin, buildStampPlugin(), assetHeadersPlugin()],
   // NOTE: there are deliberately NO build log suppressions here, and a clean
   // `vp build` is the baseline - anything it prints is new and worth reading.
   // Two used to live in `build.rollupOptions.onLog`, both for `zlib-asm`: an

@@ -1000,7 +1000,11 @@ project (`factoriomapwebui`) until #433. Things worth knowing:
   Domain, `map.factorygamefan.com`, and the app makes no outbound calls, so a
   `workers.dev` or preview URL has no use and only adds a second public address.
 - **`public/_headers` works the same as it did on Pages.** Vite copies it into
-  `dist/`, Cloudflare applies it, and it is not served as a file. Check the CSP
+  `dist/`, Cloudflare applies it, and it is not served as a file. The build then
+  adds one caching rule per file in `dist/assets/` (`scripts/assetHeaders.ts`).
+  Never use an `/assets/*` rule for that: it also puts the one-year header on a
+  404, which a browser can meet during a deploy (#671). Cloudflare allows 100
+  rules, and the build fails if there would be more. Check the CSP
   on a live response after any change to how the app is deployed, because a
   missing CSP fails silently.
 
