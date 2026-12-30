@@ -98,13 +98,15 @@
 # Referrer-Policy is the one Pages used, which sends other sites only the origin.
 # Cloudflare's static assets docs recommend both.
 #
-# Everything Vite writes to /assets/ carries a content hash in its name
-# (index-<hash>.js, engine-<hash>.wasm, the planet and resource icons), so a
-# changed file always gets a new URL and a cached copy can never go stale. The
-# default would make every repeat visit revalidate each one. index.html,
+# The one-year caching rules for /assets/ are NOT here. scripts/assetHeaders.ts
+# adds one rule per built file to dist/_headers. Every name Vite writes there
+# carries a content hash (index-<hash>.js, engine-<hash>.wasm, the icons), so a
+# changed file gets a new URL and a cached copy can never go stale. index.html,
 # /version.json and the root files stay on the default.
-/assets/*
-  Cache-Control: public, max-age=31536000, immutable
+#
+# Do not put an /assets/* rule back. Rules match the path, not the result, so a
+# wildcard also marks a 404 as good for a year, and a browser that met one during
+# a deploy could keep it (#671). The build fails if a pattern sets Cache-Control.
 
 # /version.json carries the git build stamp and exists to answer "did my deploy
 # land?" (`pnpm run verify:deploy`). A cached copy would answer that question
