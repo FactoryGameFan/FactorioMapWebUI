@@ -51,16 +51,3 @@ export const FULGORA_OCEAN_RGB: readonly (readonly [number, number, number])[] =
   FULGORA_SHALLOW_RGB,
   FULGORA_DEEP_RGB,
 ];
-
-/**
- * Vulcanus's two lava tiles, the only ones a building cannot stand on, and the
- * colour a cliff is drawn in. The build area finder (#304) reads the engine's
- * `cliffs` view against these three, which works because no other Vulcanus
- * tile has any of them (`VulcanusTile::color`, and
- * `test/findBuildAreas.spec.ts` against the engine and a real surface).
- */
-export const VULCANUS_LAVA_RGB: readonly (readonly [number, number, number])[] = [
-  [150, 49, 30],
-  [255, 138, 57],
-];
-export const VULCANUS_CLIFF_RGB: readonly [number, number, number] = [144, 119, 87];

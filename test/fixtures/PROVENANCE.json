@@ -957,6 +957,10 @@
     "oracle-vulcanus-demolisher-territories.seeds5.json": {
       "factorioVersion": "2.1.28",
       "evidence": "captured 2026-12-29 by `node --experimental-strip-types scripts/probes/vulcanus-demolisher-territories/capture.ts` through factorio-oracle, with FMW_FACTORIO naming the 2.1.28 headless build and --version 2.1.28 (its buildLine reads 'Version: 2.1.28 (build 88205, linux64, headless)'). REAL SURFACES, not the map preview: game.planets.vulcanus.create_surface() per arm, no data-stage mod. For each chunk from -32 to 31 on both axes it keeps whether get_territory_for_chunk returned nothing. Five default arms at map seeds 123456, 777001, 42, 2967702466 and 1000003, plus one map made with no_enemies_mode (57 territories, 0 demolishers) and one with peaceful_mode (57 territories, 57 demolishers). sha256 706332b34080f74162f10ff55ecb06594f1bab58a621754caf7a4e830577dc47, 66627 bytes."
+    },
+    "oracle-vulcanus-build-tiles.seeds3.json": {
+      "factorioVersion": "2.1.28",
+      "evidence": "captured 2026-12-29 by `node --experimental-strip-types scripts/probes/vulcanus-build-tiles/capture.ts` through factorio-oracle, with the 2.1.28 headless build and --version 2.1.28 (its buildLine reads 'Version: 2.1.28 (build 88205, linux64, headless)'). REAL SURFACES, not the map preview: game.planets.vulcanus.create_surface() for map seeds 123456, 777001 and 1000003, no data-stage mod. Every entity but the cliffs was destroyed, then LuaSurface.can_place_entity (build_check_type manual) was asked for a stone-wall and a transport-belt on each tile, and again for the blocked tiles once every crater-cliff was destroyed. One 384 x 384 window a map is kept. Demolishers were on, so the few cliffs they crush are missing. sha256 892492d44a47f38498aabed1116f220e6cad57e1d7cd8717d48f908d2f3d91ff, 30523 bytes."
     }
   },
   "notFixtures": {

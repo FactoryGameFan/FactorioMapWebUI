@@ -193,6 +193,26 @@ export const VIEW = {
    * only; the module refuses anything else. See `crates/fmw-wasm/src/render.rs`.
    */
   towerScores: 13,
+  /**
+   * Vulcanus only: what stops a building on each tile, for the Map Tools build
+   * area finder (#666), not a picture. R holds the bits in {@link BUILD_BITS}.
+   * One tile per pixel on a whole-tile origin only, and always at High. See
+   * `crates/fmw-wasm/src/render.rs`.
+   */
+  buildTiles: 14,
+} as const;
+
+/**
+ * The R channel of a `buildTiles` pixel. Mirrors `BUILD_BIT_*` in
+ * `crates/fmw-wasm/src/render.rs`.
+ */
+export const BUILD_BITS = {
+  /** Lava, whatever stands on it. */
+  lava: 1,
+  /** A cliff's own turned box reaches into the tile. */
+  cliff: 2,
+  /** A crater ring segment's box does. */
+  crater: 4,
 } as const;
 
 /**

@@ -134,7 +134,8 @@ export interface ElevationRenderRequest {
     | "rocks"
     | "all"
     | "landmask"
-    | "towerScores";
+    | "towerScores"
+    | "buildTiles";
   /**
    * Per-resource control levers (control:<res>:frequency|size|richness), keyed by
    * controlName - consumed only when `view: "resources"`. Missing entries default
@@ -391,7 +392,7 @@ export function placementMarkSweepBox(req: ElevationRenderRequest): WorldBox {
 function renderVulcanusThroughWasm(
   req: ElevationRenderRequest,
   engine: EngineExports,
-  view: "terrain" | "cliffs" | "rocks" | "resources" | "all",
+  view: "terrain" | "cliffs" | "rocks" | "resources" | "all" | "buildTiles",
 ): ElevationRenderResult {
   const levers = (c: { frequency?: number; size?: number } | undefined) => ({
     frequency: c?.frequency ?? 1,
@@ -770,6 +771,11 @@ export function runRenderRequest(
   if (view === "towerScores") {
     if (planet !== "gleba") throw new Error(unsupportedPair(planet, view));
     return renderGlebaThroughWasm(req, requireEngine(engine), view);
+  }
+  // The build area finder's tiles (#666) are Vulcanus's alone, the same way.
+  if (view === "buildTiles") {
+    if (planet !== "vulcanus") throw new Error(unsupportedPair(planet, view));
+    return renderVulcanusThroughWasm(req, requireEngine(engine), view);
   }
   if (
     view === "terrain" ||

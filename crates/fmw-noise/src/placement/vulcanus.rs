@@ -604,6 +604,12 @@ impl CraterSegment {
         entity_boxes_meet(&self.bounds, self.rotation, other, rotation)
     }
 
+    /// Its oriented box and the box's rotation word.
+    #[must_use]
+    pub const fn oriented(&self) -> (FixedBox, RotationWord) {
+        (self.bounds, self.rotation)
+    }
+
     /// The tiles a map paints for it: those under its box's AABB, as a cliff's
     /// (`StandingCliff::footprint`). Returns (x0, x1, y0, y1), inclusive.
     #[must_use]
