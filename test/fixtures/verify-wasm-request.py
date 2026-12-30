@@ -62,6 +62,7 @@ VIEW = {
     "elevationIsland": 11,
     "entityFootprint": 12,
     "towerScores": 13,
+    "buildTiles": 14,
 }
 
 BEARING_NAMES = [
