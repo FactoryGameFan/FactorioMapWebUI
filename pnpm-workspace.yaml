@@ -79,7 +79,7 @@ overrides:
   # for ^13.0.6, so no parent upgrade reaches it yet. js-beautify only calls
   # glob from its CLI (`globSync` and `hasMagic`), which nothing here runs, and
   # glob 14 kept both. Remove this when js-beautify declares glob >= 14.0.6.
-  "glob@<14.0.6": "^14.0.6"
+  "glob@<14.0.6": "^15.0.0"
   vite@*: "catalog:"
   vitest@*: "catalog:"
 # The catalog, the vite and vitest overrides above and the vitest peer rule
